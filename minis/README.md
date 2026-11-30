@@ -1,5 +1,9 @@
 # siboot for Open Minis
 
+> [!NOTE]
+> Apple removed Open Minis from the App Store, so new installs of siboot go through
+> [rootshell](../rootshell#readme). This build keeps working where Open Minis is still installed.
+
 Installs SideInstaller onto the iPhone it runs on, signed with your own Apple
 Account, from the Linux shell of [Open Minis](https://apps.apple.com/app/id6759188481)
 (free, App Store): no computer, no certificate, no other app to pair with. Since
