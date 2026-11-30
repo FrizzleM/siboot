@@ -1079,7 +1079,9 @@ impl App {
     // ------------------------------------------------------------ Tools
 
     /// Tools › Sideloaded apps: apps installed with a profile, each with
-    /// the profile that expires last.
+    /// the profile that expires last. My apps shows the ones siboot
+    /// installed (`by_siboot`), which can all be refreshed: a new profile
+    /// needs no IPA, and signing again uses the one siboot kept.
     pub async fn load_apps(&self) -> Result<String, String> {
         let s = self.device_for_tool().await?;
         self.status("Reading the iPhone's apps and profiles");
@@ -1106,8 +1108,10 @@ impl App {
                 json!({
                     "bundle_id": id, "name": display_name(a),
                     "version": text(a, "CFBundleShortVersionString"), "app_id": app_id, "expires": expires,
-                    "refreshable": record.is_some_and(|r| std::path::Path::new(&r.ipa).is_file()),
+                    "refreshable": record.is_some(),
                     "by_siboot": record.is_some(),
+                    "build": record.map(|r| r.build.as_str()).unwrap_or(""),
+                    "original_id": record.map(|r| r.original_id.as_str()).unwrap_or(""),
                 })
             }).collect();
         list.sort_by_key(|a| (a["expires"].as_u64().unwrap_or(u64::MAX), a["name"].as_str().unwrap_or("").to_string()));
@@ -1185,7 +1189,10 @@ impl App {
                 Err(e) => failed.push(format!("{}: {e}", entry.name)),
             }
         }
-        lock(&self.inner).apps = None;
+        // Read again, so the list shows the new days.
+        if self.load_apps().await.is_err() {
+            lock(&self.inner).apps = None;
+        }
         if failed.is_empty() {
             Ok(format!("Refreshed {}.", if done.is_empty() { "nothing".into() } else { done.join(", ") }))
         } else {

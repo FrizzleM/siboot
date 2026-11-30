@@ -1,7 +1,6 @@
 # siboot for rootshell (App Store). In a rootshell tab:
-#   sh -c "$(curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/rootshell/rootshell/install.sh)"
-# This is the test line, on the rootshell branch: BRANCH below is where it
-# downloads from (main once it's the official line).
+#   sh -c "$(curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/rootshell/install.sh)"
+# BRANCH below is where it downloads from.
 # Puts siboot in ~/bin/siboot.wasm, the siboot command in ~/.rootshellrc, and
 # runs it. Run it again to update.
 #
@@ -10,9 +9,9 @@
 # loops and no &&. siboot.wasm checks the download against SHA256 (rootshell
 # has no sha256sum); where raw.githubusercontent.com is blocked, the same
 # file comes from jsDelivr.
-SHA256=ae36465c9800c3e3657ae4d35fe8c51665835237676ad335600bd24053e46f77
+SHA256=85f35d3d48c05e4015f2ecbc413c4b214982605251b38b9b6b38f99bf4cac3a4
 FILE=rootshell/bin/siboot.wasm
-BRANCH=rootshell
+BRANCH=main
 cd ~ || exit 1
 # rootshell holds this tab's curl and mkdir while siboot runs in another tab:
 # then only its page opens.

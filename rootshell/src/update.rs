@@ -8,9 +8,8 @@ use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// The branch siboot for rootshell is published on, as install.sh's BRANCH:
-/// the test line's until it's the official one on main.
-const BRANCH: &str = "rootshell";
+/// The branch siboot for rootshell is published on, as install.sh's BRANCH.
+const BRANCH: &str = "main";
 
 /// Where install.sh and the build are published, raw.githubusercontent.com
 /// first and jsDelivr where it's blocked, as install.sh tries them.

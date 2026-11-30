@@ -12,7 +12,7 @@
 <!--
   siboot's app, served by siboot itself on this iPhone's loopback (src/web.rs)
   while it runs in rootshell, and shown in Safari: SideInstaller's Install,
-  Tools and About tabs and its Settings, in SideInstaller's design
+  My apps, Tools and About tabs and its Settings, in SideInstaller's design
   (Theme.swift in FrizzleM/SideInstaller). It polls api/state, sends taps to
   api/action, uploads an IPA to api/upload and reads api/log. What it shows
   from siboot is set as text, never parsed as markup.
@@ -404,6 +404,10 @@ const ICONS = {
   heart: 'M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z',
 };
 
+/** Four app tiles, for My apps (SideInstaller's square.grid.2x2). */
+ICONS.apps = [[4, 4], [13.5, 4], [4, 13.5], [13.5, 13.5]].map(([x, y]) => `M${x + 1.8} ${y}h2.9a1.8 1.8 0 0 1 1.8 1.8v2.9` +
+  'a1.8 1.8 0 0 1-1.8 1.8h-2.9a1.8 1.8 0 0 1-1.8-1.8v-2.9a1.8 1.8 0 0 1 1.8-1.8z').join('');
+
 /** SideInstaller's gearshape, drawn as eight teeth around a hole. */
 ICONS.gear = (() => {
   let d = '';
@@ -733,6 +737,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { pi
 function track(old, next) {
   if (!old) return;
   if (JSON.stringify(old.choice) !== JSON.stringify(next.choice)) ui.versionsAsked = null;
+  // A list read again (after an install, say) is read when its page next opens.
+  if (old.apps && !next.apps) { delete ui.loaded.myapps; delete ui.loaded['tools/apps']; }
   if (next.run.running) ui.runPopup = false;
   else if (old.run.running && (next.run.done || (next.run.error && !cancelled(next.run.error)))) ui.runPopup = true;
   const t = old.task, n = next.task;
@@ -744,6 +750,7 @@ function toolShown(tool) {
   if (tool === 'settings') return ui.settings;
   if (tool === 'about') return ui.settings || r === 'about';
   if (tool === 'install') return r === 'install' || r.startsWith('tools/sources');
+  if (tool === 'apps') return r === 'myapps' || r === 'tools/apps';
   return r === 'tools/' + tool;
 }
 
@@ -763,7 +770,7 @@ function toast(text, bad) {
 function readHash() {
   let r = decodeURIComponent(location.hash.slice(1)) || 'install';
   if (r === 'certs') r = 'tools/certs';
-  const ok = ['install', 'tools', 'about'].includes(r) || TOOLS.some(t => r === 'tools/' + t.id)
+  const ok = ['install', 'myapps', 'tools', 'about'].includes(r) || TOOLS.some(t => r === 'tools/' + t.id)
              || r.startsWith('tools/sources/');
   ui.route = ok ? r : 'install';
   ui.picker = false;
@@ -833,6 +840,10 @@ function render() {
     fill('surface', J([S.run, S.choice, S.custom, busy(), !!ui.upload, S.builds, ui.runPopup]), surface);
     fill('advanced', J([ui.advanced, S.choice, S.versions, S.builds, S.run.running]), advanced);
     fill('footer', 'footer', () => h('p', {class: 'footer'}, 'an app by Frizzle'));
+  } else if (r === 'myapps') {
+    fill('top', 'top', topBar);
+    fill('header', J(myApps()), myAppsHeader);
+    fill('body', J([S.task, S.run.running, S.device.paired, S.apps, S.installed.length, S.catalog.length]), myAppsBody);
   } else if (r === 'tools') {
     fill('top', 'top', topBar);
     fill('title', 'title', () => h('h1', {class: 'page-title'}, 'Tools'));
@@ -871,7 +882,7 @@ function autoload(r) {
   if (ui.loaded[r] || busy()) return;
   const d = S.device, a = S.account;
   const load = (action, when) => { if (when) { ui.loaded[r] = true; act(action, null, true); } };
-  if (r === 'tools/apps') load('apps', S.apps == null && d.paired);
+  if (r === 'myapps' || r === 'tools/apps') load('apps', S.apps == null && d.paired);
   if (r === 'tools/jit') load('jit_apps', S.jit_apps == null && d.paired);
   if (r === 'tools/pairing') load('targets', S.targets == null && d.paired);
   if (r === 'tools/certs') load('certs', S.certs == null && a.email);
@@ -886,7 +897,8 @@ function topBar(backLabel, backRoute) {
 
 // ---------------------------------------------------------------- tab bar
 
-const TABS = [['install', 'Install', 'install'], ['tools', 'Tools', 'tools'], ['about', 'About', 'about']];
+const TABS = [['install', 'Install', 'install'], ['myapps', 'My apps', 'apps'], ['tools', 'Tools', 'tools'],
+              ['about', 'About', 'about']];
 function drawTabbar() {
   const bar = document.getElementById('tabbar');
   if (!bar.firstChild) {
@@ -1069,6 +1081,66 @@ function loadVersions() {
   if ((S.versions && S.versions.key === key) || ui.versionsAsked === key) return;
   ui.versionsAsked = key;
   act('load_versions', null, true);
+}
+
+// ------------------------------------------------------------- My apps tab
+
+/** What siboot installed that's still on this iPhone: Tools › Sideloaded apps' list, siboot's own. */
+const myApps = () => S.apps ? S.apps.filter(a => a.by_siboot) : null;
+const needsRefresh = a => ['warning', 'negative'].includes(expiry(a.expires).tone);
+
+function myAppsHeader() {
+  const mine = myApps();
+  let dot = null;
+  if (mine && mine.length) {
+    const soon = mine.filter(needsRefresh).length;
+    dot = soon ? dotLine(soon === 1 ? '1 app needs refreshing' : soon + ' apps need refreshing', 'warning')
+               : dotLine(mine.length === 1 ? '1 app' : mine.length + ' apps', 'positive');
+  }
+  return brand('AppsLogo', 'My apps', dot);
+}
+
+/** An app's own art when it's one of siboot's, its source's icon when it came from one. */
+function myAppIcon(a) {
+  if (ART[a.build]) return h('img', {class: 'appicon', src: appArt(a.build), alt: ''});
+  const c = a.original_id && S.catalog.find(x => x.bundle_id === a.original_id);
+  return remoteIcon(c && c.icon);
+}
+
+function myAppsBody() {
+  const mine = myApps();
+  const lasts = meta(S.account.free === false ? 'Apps on a paid team last a year.'
+                                              : 'Apps on a free Apple ID last 7 days. Refresh starts them again.');
+  if (!S.device.paired) {
+    return [taskBox('apps'), S.installed.length
+      ? card(meta('Pair this iPhone again to see the apps siboot installed.'),
+          h('div', {class: 'btns'}, secondary('Pairing', () => go('tools/pairing'), {icon: 'link'})))
+      : card(meta('Apps siboot installs show up here, with how long they have left.'),
+          h('div', {class: 'btns'}, secondary('Go to Install', () => go('install'), {icon: 'install'})))];
+  }
+  if (!mine) {
+    return [taskBox('apps'), card(lasts, h('div', {class: 'btns'}, primary('Load apps', () => act('apps'), {disabled: busy()})))];
+  }
+  if (!mine.length) {
+    return [taskBox('apps'), card(meta('None of the apps siboot installed is on this iPhone.'),
+      h('div', {class: 'btns'}, secondary('Go to Install', () => go('install'), {icon: 'install'}),
+        secondary('Reload', () => act('apps'), {disabled: busy()})))];
+  }
+  const row = a => {
+    const e = expiry(a.expires);
+    return h('div', {class: 'row', 'data-k': a.bundle_id}, myAppIcon(a),
+      h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, a.name),
+        h('div', {class: 'meta'}, a.version && a.version + ' · ', h('span', {class: e.tone}, e.text))),
+      secondary('Refresh', () => act('refresh', {bundle_id: a.bundle_id}), {small: true, disabled: busy()}));
+  };
+  return [
+    taskBox('apps'),
+    card(h('div', {class: 'btns'},
+        primary(mine.length > 1 ? 'Refresh all' : 'Refresh', () => act('refresh'), {icon: 'refresh', disabled: busy()}),
+        secondary('Reload', () => act('apps'), {disabled: busy()})),
+      lasts),
+    card(h('div', {class: 'rows'}, mine.map(row))),
+  ];
 }
 
 // -------------------------------------------------------------------- Tools

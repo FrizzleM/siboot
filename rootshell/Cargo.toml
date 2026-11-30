@@ -1,6 +1,6 @@
 [package]
 name = "siboot"
-version = "0.23.0"
+version = "1.0.0"
 edition = "2021"
 description = "Installs SideInstaller onto the iPhone it runs on, from rootshell (App Store): pairs, signs and installs on the iPhone itself"
 license = "MIT"

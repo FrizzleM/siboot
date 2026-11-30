@@ -33,13 +33,8 @@ Needs iOS 27 or later, Wi-Fi, and, from the App Store, rootshell and
 Then paste this line into rootshell and press Return:
 
 ```sh
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/rootshell/rootshell/install.sh)"
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/rootshell/install.sh)"
 ```
-
-This is the test line, on this repository's `rootshell` branch: it installs and
-updates from that branch, apart from main, the Open Minis line and
-sideinstaller.net. Once it's the official line, install.sh's and
-`src/update.rs`'s `BRANCH` become `main`.
 
 The first time, the terminal shows the same list; press Return. siboot opens its
 page in Safari ([below](#the-app)); without Open Links from Programs, touch and
@@ -55,8 +50,8 @@ Account email, password and verification code, and, if the account is on more
 than one developer team, which team signs. siboot keeps the sign-in Apple gives
 back, never the password, and asks again only once that runs out. After the
 first install, trust your Apple Account in Settings › General › VPN & Device
-Management. A free account's apps last 7 days (Tools › Sideloaded apps
-refreshes them); a paid team's last a year.
+Management. A free account's apps last 7 days (My apps refreshes them); a
+paid team's last a year.
 
 [`install.sh`](install.sh) downloads [`bin/siboot.wasm`](bin) from this
 repository (from jsDelivr where raw.githubusercontent.com is blocked), has it
@@ -121,6 +116,16 @@ Memory Limit is asked for wherever it's safe: not for SideStore, AltStore or
 StikStore, which register their own App IDs when they refresh themselves. A
 free account can register 10 App IDs in 7 days.
 
+### My apps
+
+The apps siboot installed that are still on this iPhone, each with its icon,
+version and how long it has left (amber within two days, red once expired).
+**Refresh** on an app, or **Refresh all**, starts its days again: a new profile
+when it's signed with the certificate siboot signs with, else signed and
+installed again from the IPA siboot kept. It keeps its data. The list is read
+again afterwards, so it shows the new days. It's Tools › Sideloaded apps' list,
+cut to siboot's own apps, and read when the tab opens once the iPhone is paired.
+
 ### Tools
 
 | Tool | |
@@ -129,7 +134,7 @@ free account can register 10 App IDs in 7 days.
 | **JIT** | Starts an app with the debugger attached, as StikDebug does, and serves the apps that ask for JIT the iOS 26 way. The first time it puts Apple's Developer Disk Image on the iPhone (asked first). |
 | **Certificates** | The account's development certificates: revoke one, export siboot's as a .p12, or **Use SideStore's certificate**, so on a free account siboot and SideStore stop revoking each other's. |
 | **Entitlements** | Asks Apple for the capabilities a free account can have, App ID by App ID (memory ones first). |
-| **Sideloaded apps** | Every sideloaded app with when it expires. **Refresh** gives siboot's apps a new profile, or signs and installs them again from the IPA it kept when they're signed with another certificate; **Delete** removes an app. |
+| **Sideloaded apps** | Every sideloaded app with when it expires, siboot's or not. **Refresh** (siboot's apps) works as on My apps; **Delete** removes an app. |
 | **Sources** | FrizzleM's source and the ones added (SideStore's, AltStore's and LiveContainer's are a tap away): their apps, with descriptions, screenshots and versions. **Get** downloads one, checks its SHA-256, and puts it on the Install tab. Updates to apps siboot installed are counted on the tile. |
 
 Side by Side and Location spoofing stay in SideInstaller.
@@ -229,11 +234,11 @@ and two of them from `env` (`set_recv_timeout`, `bonjour_lookup`), so an older
 rootshell still starts it and siboot says to update rootshell. The page and its
 art are built in.
 
-Pushing the `rootshell` branch publishes it: install.sh and `bin/siboot.wasm`
+Pushing main publishes it: install.sh and `bin/siboot.wasm`
 are read from it (its `BRANCH`), by the install line and by `siboot update`. raw.githubusercontent.com caches
 each file for about 5 minutes and jsDelivr for 12 hours, so after a push, purge
 both files on jsDelivr
-(`https://purge.jsdelivr.net/gh/FrizzleM/siboot@rootshell/rootshell/install.sh` and
+(`https://purge.jsdelivr.net/gh/FrizzleM/siboot@main/rootshell/install.sh` and
 `…/rootshell/bin/siboot.wasm`). A copy that doesn't match install.sh's SHA-256
 is passed over for the next host.
 
@@ -271,6 +276,13 @@ signatures off the iPhone.
 
 ## What's been tested
 
+- **1.0.0** (November 2026), My apps, on a Mac: 81 tests natively and 70 as
+  WebAssembly. Through rootshell's worker, with the page in a browser at iPhone
+  size: the tab bar's four tabs; My apps unpaired (Go to Install); with a list of apps fed to the
+  page, only siboot's shown, each with its art and days, the dot counting those
+  that need refreshing; **Refresh** on one app reaching siboot and its answer
+  shown at the top of the tab. Not run on an iPhone: reading its apps and
+  refreshing one.
 - **0.23.0** (November 2026), on a Mac: 80 tests natively and 69 as WebAssembly
   in rootshell's worker. Through that worker, with the page in a browser at
   iPhone size: every tab, Settings and its log; the app menu and the channels;

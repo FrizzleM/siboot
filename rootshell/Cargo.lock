@@ -942,7 +942,7 @@ dependencies = [
 
 [[package]]
 name = "siboot"
-version = "0.23.0"
+version = "1.0.0"
 dependencies = [
  "aes",
  "aes-gcm",
