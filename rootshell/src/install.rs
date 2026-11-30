@@ -115,12 +115,11 @@ pub async fn certificate(ctx: &Context<'_>) -> Result<DevCert, String> {
             }).collect();
             let mut options = labels.clone();
             options.push(KEEP_IT.into());
-            let message = format!("Your Apple ID already has {} development certificate{}, the most Apple allows. \
-                Revoke one so siboot can make its own? Apps signed with it stop opening, on every device, until \
-                they're signed again.", certs.len(), if certs.len() == 1 { "" } else { "s" });
-            let pick = (ctx.ask)("Certificate limit reached".into(), message, options).await;
+            let message = "Revoke one so siboot can make its own? Apps signed with it stop opening until they're \
+                signed again.".to_string();
+            let pick = (ctx.ask)("No room for another certificate".into(), message, options).await;
             let Some(index) = pick.and_then(|p| labels.iter().position(|l| *l == p)) else {
-                return Err("Stopped: no certificate was revoked. Tools › Certificates lists them.".into());
+                return Err("Stopped. Nothing was revoked.".into());
             };
             (ctx.status)("Revoking the certificate".into());
             logf!("install: revoking certificate {} ({})", certs[index].serial, certs[index].name);
@@ -138,8 +137,7 @@ pub async fn shared(ctx: &Context<'_>) -> Result<Shared, String> {
     let team = ctx.team.id.as_str();
     let (cert, device, app_ids) = tokio::join!(certificate(ctx), ctx.portal.ensure_device(team, ctx.udid, ctx.device_name),
                                                ctx.portal.app_ids(team));
-    device.map_err(|e| format!("Apple wouldn't register this iPhone with your team ({e}), so it won't issue a profile \
-                                for it."))?;
+    device.map_err(|e| format!("Apple wouldn't register this iPhone ({e})."))?;
     Ok(Shared { cert: cert?, app_ids: app_ids.map_err(|e| e.to_string())? })
 }
 
@@ -258,9 +256,8 @@ pub async fn sign(ctx: &Context<'_>, shared: &mut Shared, ipa_path: &Path, build
         None => {
             if ctx.team.free && shared.app_ids.len() >= FREE_APP_IDS {
                 let next = shared.app_ids.iter().map(|a| a.expires).filter(|e| *e > 0).min();
-                return Err(format!("Your Apple ID has used all {FREE_APP_IDS} App IDs a free account gets in 7 days.{} \
-                    Wait for one to expire, or install with another Apple ID.",
-                    next.map(|e| format!(" The next one frees up on {}.", date(e))).unwrap_or_default()));
+                return Err(format!("This Apple ID has used all {FREE_APP_IDS} App IDs for this week.{}",
+                    next.map(|e| format!(" Another frees up on {}.", date(e))).unwrap_or_default()));
             }
             (ctx.status)(format!("Registering an App ID for {}", main.name));
             let added = ctx.portal.add_app_id(team, &main_new, &main.name).await.map_err(|e| {
@@ -400,10 +397,9 @@ pub async fn install(session: &Session, prepared: &Prepared, status: &dyn Fn(&st
     sent.map_err(|e| {
         let m = e.to_lowercase();
         if m.contains("maximum number of installed apps") || m.contains("maximum number of apps for free") {
-            "A free Apple ID can have 3 apps installed at once, and this iPhone has 3 already. Delete one you \
-             installed with it, then try again.".to_string()
+            "A free Apple ID can have 3 apps at once. Delete one, then try again.".to_string()
         } else if m.contains("applicationverificationfailed") {
-            format!("iOS refused the app's signature ({e}). Try again: it's signed anew.")
+            format!("iOS refused the app's signature ({e}). Try again.")
         } else {
             format!("iOS wouldn't install the app ({e}).")
         }

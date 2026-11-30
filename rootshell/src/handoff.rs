@@ -258,8 +258,7 @@ pub async fn hand_over(session: &Session, build: Build, bundle_id: &str, record:
                 p.insert("importedPairingFileName".into(), Value::String("siboot.plist".into()));
             }).await {
                 Ok(()) => {}
-                Err(e) => handed.notes.push(format!("SideInstaller has the pairing file, but couldn't be told it's \
-                                                     imported ({e}): it may offer to pair again.")),
+                Err(e) => handed.notes.push(format!("SideInstaller may offer to pair again ({e}).")),
             }
             handed.pairing = true;
         }
@@ -281,9 +280,8 @@ pub async fn hand_over(session: &Session, build: Build, bundle_id: &str, record:
                 }).await {
                     Ok(()) if !changed.is_empty() => logf!("handoff: SideStore's anisette: {}", changed.join(", ")),
                     Ok(()) => {}
-                    Err(e) => handed.notes.push(format!("Couldn't set SideStore's settings ({e}). If its sign-in fails \
-                        with -80046 or HTTP 503, turn off On-device Anisette and Auto Rotation in its settings, and pick \
-                        “SideStore (New)”.")),
+                    Err(e) => handed.notes.push(format!("Couldn't set SideStore's anisette server ({e}). If its sign-in \
+                        fails, pick “SideStore (New)” in its settings.")),
                 }
             }
             let executable = signed.sidestore_executable.unwrap_or(signed.main_executable);
@@ -292,12 +290,11 @@ pub async fn hand_over(session: &Session, build: Build, bundle_id: &str, record:
                     let path = vended(&format!("{docs}Account.sideconf"), whole).unwrap_or_default();
                     match write_checked(&mut afc, &path, account_config(s).as_bytes()).await {
                         Ok(()) => handed.certificate = true,
-                        Err(e) => handed.notes.push(format!("Couldn't hand SideStore the signing certificate ({e}): it \
-                                                             asks to sign itself again at its first sign-in.")),
+                        Err(e) => handed.notes.push(format!("Couldn't give SideStore the certificate ({e}). It signs itself \
+                                                             at its first sign-in.")),
                     }
                 }
-                Some(_) => handed.notes.push("This SideStore asks for a file password before it imports a \
-                    certificate, so none was handed over: it offers to sign itself again at its first sign-in.".into()),
+                Some(_) => handed.notes.push("This SideStore signs itself at its first sign-in.".into()),
                 None => {}
             }
         }
@@ -306,30 +303,28 @@ pub async fn hand_over(session: &Session, build: Build, bundle_id: &str, record:
             let path = vended("Documents/ALTPairingFile.plist", whole).unwrap_or_default();
             write_checked(&mut afc, &path, &rp).await?;
             handed.pairing = true;
-            handed.notes.push("AltStore takes the pairing in as its Remote AltServer is set up, which then skips \
-                               pairing.".into());
+            handed.notes.push("In AltStore, set up Remote AltServer: it uses the pairing file siboot left.".into());
         }
         Build::Madeira => {
             let (mut afc, whole) = container(session, bundle_id).await?;
             let path = vended("Documents/StikJIT/pairingFile.plist", whole).unwrap_or_default();
             match write_checked(&mut afc, &path, &rp).await {
                 Ok(()) => handed.pairing = true,
-                Err(e) => handed.notes.push(format!("Couldn't hand Madeira the pairing file ({e}). Pair it under its \
-                                                     Settings › JIT › JIT setup, or write it again from Tools › Pairing.")),
+                Err(e) => handed.notes.push(format!("Couldn't give Madeira the pairing file ({e}). Write it from Tools \
+                                                     › Pairing.")),
             }
             let reads_sign_in = signed.info.get(MADEIRA_SIGNING_KEY).is_some();
             match (sign_in.and_then(madeira_signing), reads_sign_in, whole) {
                 (Some(account), true, true) => {
                     match write_checked(&mut afc, "/Library/Application Support/SigningAccount.plist", &plist_xml(&account)).await {
                         Ok(()) => handed.sign_in = true,
-                        Err(e) => handed.notes.push(format!("Couldn't hand Madeira the sign-in ({e}): it won't renew \
-                                                             its own signing. Refresh it under Tools › Sideloaded apps.")),
+                        Err(e) => handed.notes.push(format!("Couldn't give Madeira the sign-in ({e}). Refresh it from \
+                                                             Tools › Sideloaded apps.")),
                     }
                 }
-                (_, false, _) => handed.notes.push("This Madeira build doesn't renew its own signing: refresh it under \
-                                                    Tools › Sideloaded apps.".into()),
-                _ => handed.notes.push("The sign-in for Madeira couldn't be handed over: it won't renew its own \
-                                        signing. Refresh it under Tools › Sideloaded apps.".into()),
+                (_, false, _) => handed.notes.push("This Madeira can't refresh itself. Refresh it from Tools › Sideloaded \
+                                                    apps.".into()),
+                _ => handed.notes.push("Madeira didn't get the sign-in. Refresh it from Tools › Sideloaded apps.".into()),
             }
         }
         Build::Custom => {}

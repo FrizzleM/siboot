@@ -194,9 +194,8 @@ fn display_name(d: &Dictionary) -> String {
         .into_iter().find(|n| !n.is_empty()).unwrap_or_default()
 }
 
-const DEVMODE_OFF: &str = "Developer Mode is off on this iPhone, and iOS installs and opens no signed app without it.";
-const NO_DEVICE: &str = "siboot has no pairing with this iPhone yet: install something first, or pair under Tools › \
-                         Pairing.";
+const DEVMODE_OFF: &str = "Developer Mode is off.";
+const NO_DEVICE: &str = "This iPhone isn't paired yet. Pair it in Tools › Pairing.";
 
 impl App {
     pub fn new() -> App {
@@ -377,7 +376,7 @@ impl App {
             // would both pass it.
             let i = lock(&self.inner);
             if self.busy() || i.run.running || i.task.as_ref().is_some_and(|t| t.running) {
-                return Err("siboot is busy with something else: wait for it to finish.".into());
+                return Err("siboot is busy. Try again when it’s done.".into());
             }
         }
         let app = self.clone();
@@ -515,17 +514,16 @@ impl App {
     /// A new pairing: announced to Settings, the code shown when it asks.
     async fn pair_now(&self) -> Result<PairingRecord, String> {
         let go = self.ask(Question {
-            kind: "pairing".into(), title: "Pair this iPhone with siboot".into(), button: "Start pairing".into(),
+            kind: "pairing".into(), title: "Pair this iPhone".into(), button: "Start pairing".into(),
             steps: vec![
                 "Tap Start pairing, then open Settings › Privacy & Security › Developer Mode.".into(),
-                "Scroll to the bottom and tap Pair with siboot.".into(),
-                "Enter your passcode, then the 6-digit code siboot shows. It comes as a notification too.".into(),
-                "Come back to Safari once Settings says it's paired.".into(),
+                "Tap Pair with siboot at the bottom.".into(),
+                "Enter your passcode, then siboot's code.".into(),
+                "Come back here.".into(),
             ],
             notes: vec![
-                "No Developer Mode under Privacy & Security? It shows once siboot is waiting to pair: look again after \
-                 tapping Start pairing.".into(),
-                "rootshell keeps siboot running while you're in Settings only with its Location Diary Mode on.".into(),
+                "No Developer Mode in Settings? It appears once pairing starts.".into(),
+                "Keep rootshell's Location Diary Mode on, or siboot stops while you're in Settings.".into(),
             ],
             ..Default::default()
         }).await == Some(json!(true));
@@ -539,16 +537,15 @@ impl App {
                 match ev {
                     flow::Event::Waiting => {
                         lock(&app.inner).pairing = Some(None);
-                        app.status("Waiting for Settings: tap Pair with siboot");
+                        app.status("Waiting for Settings");
                     }
                     flow::Event::Code { code, attempt } => {
                         lock(&app.inner).pairing = Some(Some(code));
-                        app.status(if attempt > 1 { "Type the new code in Settings" } else { "Type the code in Settings" });
+                        app.status(if attempt > 1 { "Enter the new code in Settings" } else { "Enter the code in Settings" });
                     }
                     flow::Event::WrongCode { attempts_left } => {
                         lock(&app.inner).pairing = Some(None);
-                        app.status(format!("That code was wrong. Tap Pair with siboot again: a new code comes \
-                                            ({attempts_left} tries left)."));
+                        app.status(format!("Wrong code. Tap Pair with siboot again for a new one ({attempts_left} tries left)."));
                     }
                     flow::Event::Paired { name } => app.status(format!("Paired with {name}")),
                 }
@@ -594,8 +591,7 @@ impl App {
         let email = saved.map(|a| a.email).unwrap_or_default();
         let answer = self.ask(Question {
             kind: "signin".into(), title: "Sign in with your Apple ID".into(), email,
-            message: "Your password goes only to Apple, as a proof it can check, and is never saved. siboot keeps the \
-                      sign-in Apple gives back, so it asks again only once that runs out.".into(),
+            message: "Your password goes only to Apple and is never saved.".into(),
             ..Default::default()
         }).await.ok_or("Sign-in cancelled.")?;
         let email = answer["email"].as_str().unwrap_or("").trim().to_lowercase();
@@ -634,13 +630,12 @@ impl App {
         self.status("Reading your developer teams");
         let teams = portal::Portal { gs: &apple.0, account: &apple.1 }.teams().await.map_err(|e| e.to_string())?;
         let team = match teams.len() {
-            0 => return Err("This Apple ID is on no developer team, so Apple signs nothing for it.".into()),
+            0 => return Err("This Apple ID has no developer team.".into()),
             1 => teams[0].clone(),
             _ => {
                 let labels: Vec<String> = teams.iter().map(|t| format!("{} · {} ({})", if t.free { "Free" } else { "Paid" },
                                                                       t.name, t.id)).collect();
-                let pick = self.choose("Which team signs?", "A free team's apps last 7 days; a paid team's last a year. \
-                                       siboot asks once for this Apple ID (Settings › Account › Team asks again).",
+                let pick = self.choose("Which team signs?", "Free teams' apps last 7 days, paid teams' a year.",
                                        labels.clone()).await.ok_or("Cancelled.")?;
                 teams.into_iter().zip(labels).find(|(_, l)| *l == pick).map(|(t, _)| t).ok_or("Cancelled.")?
             }
@@ -737,7 +732,7 @@ impl App {
     /// Downloads an IPA from a link as Custom.
     pub async fn custom_from_link(&self, url: &str) -> Result<String, String> {
         if !url.starts_with("https://") && !url.starts_with("http://") {
-            return Err("That isn't a link to an IPA. Paste the whole https:// address.".into());
+            return Err("Paste the IPA's full https:// link.".into());
         }
         let dest = catalog::downloads_dir().join("Custom.ipa");
         crate::rootshell::files::make_dirs(&catalog::downloads_dir()).map_err(|e| e.to_string())?;
@@ -749,7 +744,7 @@ impl App {
         }).await?;
         if !catalog::is_zip(&part) {
             let _ = std::fs::remove_file(&part);
-            return Err("What that link gave isn't an IPA.".into());
+            return Err("That link isn't an IPA.".into());
         }
         crate::rootshell::files::replace(&part, &dest).map_err(|e| e.to_string())?;
         let custom = self.set_custom(&dest)?;
@@ -766,7 +761,7 @@ impl App {
     /// Starts the Install tab's run.
     pub fn start_install(&self) -> Result<(), String> {
         if self.busy() {
-            return Err("siboot is busy with something else: wait for it to finish.".into());
+            return Err("siboot is busy. Try again when it’s done.".into());
         }
         let (choice, custom) = {
             let i = lock(&self.inner);
@@ -774,7 +769,7 @@ impl App {
              i.custom.clone())
         };
         if choice.build == Build::Custom && custom.is_none() {
-            return Err("Pick an IPA, or paste its link, first.".into());
+            return Err("Choose an IPA first.".into());
         }
         {
             let mut i = lock(&self.inner);
@@ -799,8 +794,10 @@ impl App {
                 }
                 Err((error, guide)) => {
                     logf!("install: stopped: {error}");
+                    // A cancel (a popup closed) isn't a failure: the step is left undone.
+                    let state = if error.ends_with("cancelled.") { StepState::Pending } else { StepState::Failed };
                     if let Some(s) = i.run.steps.iter_mut().find(|s| matches!(s.state, StepState::Active | StepState::Waiting)) {
-                        s.state = StepState::Failed;
+                        s.state = state;
                     }
                     i.run.error = error;
                     i.run.guide = guide;
@@ -856,7 +853,7 @@ impl App {
             i.run.running = false;
             i.run.progress = None;
             if let Some(s) = i.run.steps.iter_mut().find(|s| matches!(s.state, StepState::Active | StepState::Waiting)) {
-                s.state = StepState::Failed;
+                s.state = StepState::Pending;
             }
             i.run.error = "Install cancelled.".into();
         }
@@ -899,8 +896,8 @@ impl App {
                     }
                     self.set_step("network", StepState::Waiting);
                     let go = self.guide("Connect LocalDevVPN", &[
-                        "Open LocalDevVPN and tap Connect. It takes the place of any other VPN that's on.",
-                        "Come back to Safari and tap Continue.",
+                        "Open LocalDevVPN and tap Connect.",
+                        "Come back and tap Continue.",
                     ], &[], "Continue").await;
                     if !go {
                         return Err(fail("Install cancelled.".into()));
@@ -909,7 +906,7 @@ impl App {
                 }
                 Err(why) => return Err((why.to_string(), Some(Guide {
                     title: "Connect LocalDevVPN".into(),
-                    steps: vec!["Join Wi-Fi: on mobile data the iPhone refuses LocalDevVPN's connections.".into(),
+                    steps: vec!["Join Wi-Fi.".into(),
                                 "Open LocalDevVPN and tap Connect.".into(), "Tap Install again.".into()],
                     action: None,
                 }))),
@@ -951,17 +948,16 @@ impl App {
                     self.set_step("connect", StepState::Pending);
                 }
                 Some(Err(OpenError::NoVpn(why))) => return Err(fail(why)),
-                Some(Err(e)) => return Err(fail(format!("Couldn't open the device link: {e}. Check LocalDevVPN, then \
-                                                        tap Install again."))),
+                Some(Err(e)) => return Err(fail(format!("Couldn't reach this iPhone ({e}). Check LocalDevVPN and try again."))),
                 None => unreachable!(),
             }
         };
         if lock(&self.inner).device.devmode == Some(false) {
             return Err((DEVMODE_OFF.into(), Some(Guide {
                 title: "Turn on Developer Mode".into(),
-                steps: vec!["Open Settings › Privacy & Security › Developer Mode and turn it on.".into(),
-                            "The iPhone restarts. Once it's unlocked, tap Turn On.".into(),
-                            "Open rootshell, type siboot, and install again.".into()],
+                steps: vec!["Turn on Settings › Privacy & Security › Developer Mode.".into(),
+                            "The iPhone restarts. Unlock it and tap Turn On.".into(),
+                            "Type siboot in rootshell and install again.".into()],
                 action: Some(("Show Developer Mode in Settings".into(), "devmode_show".into())),
             })));
         }
@@ -1008,10 +1004,9 @@ impl App {
         if let (Build::Custom, Some(c)) = (build, &custom) {
             if let Some((new, left, next)) = install::app_id_cost(&shared, &c.bundle_id, &team) {
                 self.set_step("sign", StepState::Waiting);
-                let when = next.map(|e| format!(" The next one frees up on {}.", day(e))).unwrap_or_default();
-                let message = format!("Signing {} registers {new} App ID. A free Apple ID gets {} in 7 days, and {left} \
-                                       {} left.{when}", c.name, portal::FREE_APP_IDS, if left == 1 { "is" } else { "are" });
-                if !self.confirm("Uses an App ID", &message, "Sign and install").await {
+                let when = next.map(|e| format!(" Another frees up on {}.", day(e))).unwrap_or_default();
+                let message = format!("{} uses {new} of your {left} App IDs left this week.{when}", c.name);
+                if !self.confirm("Use an App ID?", &message, "Install").await {
                     return Err(fail("Install cancelled.".into()));
                 }
                 self.set_step("sign", StepState::Active);
@@ -1048,7 +1043,7 @@ impl App {
                     return Err(fail(format!("{} is installed, but couldn't be given the pairing file ({e}). Write it \
                                              from Tools › Pairing.", prepared.name)));
                 }
-                Err(e) => notes.push(format!("Couldn't hand {} the pairing file ({e}).", prepared.name)),
+                Err(e) => notes.push(format!("Couldn't give {} the pairing file ({e}).", prepared.name)),
             }
         }
         let first = install::installed().iter().all(|e| e.team != team.id);
@@ -1116,9 +1111,8 @@ impl App {
                 })
             }).collect();
         list.sort_by_key(|a| (a["expires"].as_u64().unwrap_or(u64::MAX), a["name"].as_str().unwrap_or("").to_string()));
-        let count = list.len();
         lock(&self.inner).apps = Some(list);
-        Ok(format!("{count} sideloaded app{}.", if count == 1 { "" } else { "s" }))
+        Ok(String::new())
     }
 
     /// Refreshes apps siboot installed: a new profile when it's signed with
@@ -1216,9 +1210,8 @@ impl App {
         let team = self.team(&apple).await?;
         self.status("Reading the certificates");
         let list = portal::Portal { gs: &apple.0, account: &apple.1 }.certificate_list(&team.id).await.map_err(|e| e.to_string())?;
-        let n = list.len();
         lock(&self.inner).certs = Some(list);
-        Ok(format!("{n} certificate{}.", if n == 1 { "" } else { "s" }))
+        Ok(String::new())
     }
 
     /// Tools › Certificates › Use SideStore's certificate: SideStore's
@@ -1232,22 +1225,21 @@ impl App {
         self.status("Checking the certificate");
         let portal = portal::Portal { gs: &apple.0, account: &apple.1 };
         let Some(cert) = portal.certificate_with_key(&team.id, &key).await.map_err(|e| e.to_string())? else {
-            return Err("That certificate isn't one of this Apple ID's: it has been revoked, or it belongs to another \
-                        Apple ID (SideStore may be signed in with a different one). Nothing was changed.".into());
+            return Err("That certificate isn't on this Apple ID. It may be revoked, or SideStore may use another \
+                        Apple ID.".into());
         };
         if portal::signs_with(&key) {
-            return Ok(format!("siboot signs with “{}” already.", cert.name));
+            return Ok(format!("siboot already uses “{}”.", cert.name));
         }
-        let message = format!("siboot signs with “{}” (…{}), SideStore's certificate, from now on instead of a \
-            certificate of its own. Nothing is revoked, so the apps signed with either keep working.",
+        let message = format!("siboot will sign with “{}” (…{}). Nothing is revoked.",
             cert.name, &cert.serial[cert.serial.len().saturating_sub(6)..]);
-        if !self.confirm("Sign with this certificate?", &message, "Sign with it").await {
-            return Err("Nothing was changed.".into());
+        if !self.confirm("Use SideStore's certificate?", &message, "Use it").await {
+            return Err("Nothing changed.".into());
         }
         portal::use_key(&key)?;
         logf!("certs: signing with {} ({}) from now on", cert.name, cert.serial);
         let _ = self.load_certs().await;
-        Ok(format!("siboot signs with “{}” from now on. Nothing was revoked.", cert.name))
+        Ok(format!("siboot now signs with “{}”.", cert.name))
     }
 
     pub async fn revoke(&self, serial: &str) -> Result<String, String> {
@@ -1256,7 +1248,7 @@ impl App {
         self.status("Revoking");
         portal::Portal { gs: &apple.0, account: &apple.1 }.revoke(&team.id, serial).await.map_err(|e| e.to_string())?;
         self.load_certs().await?;
-        Ok("Revoked. Apps signed with it stop opening until they're signed again.".into())
+        Ok("Revoked.".into())
     }
 
     /// The certificate siboot signs with, as a .p12 for another signer.
@@ -1279,9 +1271,8 @@ impl App {
         let apps = services::installed_apps(&s).await?;
         let list: Vec<Json> = handoff::match_targets(&apps).into_iter()
             .map(|(t, id, shown)| json!({"target": t.name, "bundle_id": id, "name": shown})).collect();
-        let n = list.len();
         lock(&self.inner).targets = Some(list);
-        Ok(format!("{n} app{} can take the pairing file.", if n == 1 { "" } else { "s" }))
+        Ok(String::new())
     }
 
     pub async fn write_pairing(&self, bundle_id: Option<String>) -> Result<String, String> {
@@ -1296,10 +1287,9 @@ impl App {
             written.push(shown.clone());
         }
         if written.is_empty() {
-            return Err("No app here takes a pairing file.".into());
+            return Err("None of your apps uses a pairing file.".into());
         }
-        Ok(format!("Written into {}. An app that's open picks it up once it's closed in the app switcher and opened \
-                    again.", written.join(", ")))
+        Ok(format!("Written to {}. Reopen it to use it.", written.join(", ")))
     }
 
     pub fn export_pairing(&self) -> Result<Json, String> {
@@ -1323,9 +1313,8 @@ impl App {
         let ids = portal::Portal { gs: &apple.0, account: &apple.1 }.app_ids(&team.id).await.map_err(|e| e.to_string())?;
         let list: Vec<Json> = ids.iter().map(|a| json!({"id": a.id, "identifier": a.identifier, "name": a.name,
                                                         "expires": a.expires})).collect();
-        let n = list.len();
         lock(&self.inner).app_ids = Some(list);
-        Ok(format!("{n} App ID{}.", if n == 1 { "" } else { "s" }))
+        Ok(String::new())
     }
 
     pub async fn add_capabilities(&self, app_id: &str, capabilities: Vec<String>) -> Result<String, String> {
@@ -1363,9 +1352,8 @@ impl App {
             .map(|a| json!({"bundle_id": text(a, "CFBundleIdentifier"),
                             "name": display_name(a)})).collect();
         list.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-        let n = list.len();
         lock(&self.inner).jit_apps = Some(list);
-        Ok(format!("{n} app{} can get JIT.", if n == 1 { "" } else { "s" }))
+        Ok(String::new())
     }
 
     pub async fn enable_jit(&self, bundle_id: &str, name: &str) -> Result<String, String> {
@@ -1373,9 +1361,8 @@ impl App {
         if !jit::ddi_installed(&s).await.unwrap_or(false) && !state::path("ddi").join("BuildManifest.plist").is_file() {
             let size = jit::ddi_download_size().await.unwrap_or(0);
             let mb = if size > 0 { format!(" ({} MB)", size / 1_000_000) } else { String::new() };
-            if !self.confirm("Developer Disk Image", &format!("JIT needs Apple's Developer Disk Image on this iPhone. siboot \
-                downloads it once{mb} from doronz88/DeveloperDiskImage, as StikDebug does, and Apple personalizes it for \
-                this iPhone."), "Download it").await {
+            if !self.confirm("Download the Developer Disk Image?", &format!("JIT needs it on this iPhone. siboot \
+                downloads it once{mb}."), "Download").await {
                 return Err("JIT cancelled.".into());
             }
         }
@@ -1409,11 +1396,11 @@ impl App {
     pub fn add_source(&self, url: &str) -> Result<(), String> {
         let url = url.trim().trim_end_matches('/');
         if !url.starts_with("https://") && !url.starts_with("http://") {
-            return Err("That isn't a source link. Paste the whole https:// address of the source.".into());
+            return Err("Paste the source's full https:// link.".into());
         }
         let mut list = sources::sources();
         if list.iter().any(|s| s.url == url) {
-            return Err("That source is in the list already.".into());
+            return Err("You already have that source.".into());
         }
         list.push(sources::Source { url: url.into(), name: catalog::host_of(url), error: String::new() });
         sources::save_sources(&list);
@@ -1449,15 +1436,15 @@ impl App {
         }).await?;
         if !v.sha256.is_empty() && v.sha256.to_lowercase() != sha {
             let _ = std::fs::remove_file(&part);
-            return Err(format!("The download isn't the file {} lists (SHA-256), so it isn't installed.", v.source));
+            return Err(format!("The download doesn't match {}'s checksum.", v.source));
         }
         if !catalog::is_zip(&part) {
             let _ = std::fs::remove_file(&part);
-            return Err("What the source gave isn't an IPA.".into());
+            return Err("That download isn't an IPA.".into());
         }
         crate::rootshell::files::replace(&part, &dest).map_err(|e| e.to_string())?;
         self.set_custom(&dest)?;
-        Ok(format!("{} {} is ready: tap Install on the Install tab.", app.name, v.version))
+        Ok(format!("{} {} is ready to install.", app.name, v.version))
     }
 
     // ------------------------------------------------------------ Settings
@@ -1495,16 +1482,14 @@ impl App {
     pub async fn developer_mode(&self, turn_on: bool) -> Result<String, String> {
         let s = self.device_for_tool().await?;
         if services::developer_mode(&s).await.ok().flatten() == Some(true) {
-            return Ok("Developer Mode is on already.".into());
+            return Ok("Developer Mode is already on.".into());
         }
         let request = if turn_on { services::DeveloperMode::TurnOn } else { services::DeveloperMode::Show };
         match services::developer_mode_request(&s, request).await {
-            Ok(()) if turn_on => Ok("This iPhone restarts now, and siboot stops with it. Once it's unlocked, tap Turn \
-                                     On.".into()),
-            Ok(()) => Ok("Developer Mode now shows under Settings › Privacy & Security, near the bottom. Turn it on \
-                          there; the iPhone restarts.".into()),
-            Err(e) if turn_on => Err(format!("iOS turns Developer Mode on from here only while the iPhone has no \
-                                              passcode ({e}). Show it in Settings instead.")),
+            Ok(()) if turn_on => Ok("The iPhone is restarting. Unlock it and tap Turn On.".into()),
+            Ok(()) => Ok("Developer Mode is now in Settings › Privacy & Security.".into()),
+            Err(e) if turn_on => Err(format!("iOS only allows this without a passcode ({e}). Show it in Settings \
+                                              instead.")),
             Err(e) => Err(e),
         }
     }
@@ -1535,20 +1520,20 @@ fn sign_failure(e: &str) -> (String, Option<Guide>) {
     let m = e.to_lowercase();
     let guide = if m.contains("app id") && (m.contains("all 10") || m.contains("no app id left")) {
         Some(Guide { title: "Out of App IDs".into(), action: None, steps: vec![
-            "A free Apple ID can register 10 App IDs in 7 days; each app siboot installs uses one.".into(),
-            "Wait for one to expire, or sign in with another Apple ID (Settings › Account).".into()] })
+            "A free Apple ID gets 10 App IDs a week, one per app.".into(),
+            "Wait for one to expire, or use another Apple ID.".into()] })
     } else if m.contains("1102") {
         Some(Guide { title: "Apple won't sign for this Apple ID".into(), action: None, steps: vec![
-            "Apple's developer services need the Apple ID's owner to be old enough for them.".into(),
-            "Sign in with another Apple ID.".into()] })
+            "Apple's developer services aren't available to this Apple ID.".into(),
+            "Use another Apple ID.".into()] })
     } else if m.contains("2160") {
         Some(Guide { title: "Verify the Apple ID's email".into(), action: None, steps: vec![
-            "Apple signs nothing until the Apple ID's email address is verified.".into(),
-            "Verify it at account.apple.com, then install again.".into()] })
+            "Verify your email at account.apple.com.".into(),
+            "Then install again.".into()] })
     } else if m.contains("register this iphone") || m.contains("8220") {
         Some(Guide { title: "Apple wouldn't register this iPhone".into(), action: None, steps: vec![
-            "A team can register 100 devices a year; a free one registers devices as it signs.".into(),
-            "Try again in a while, or sign in with another Apple ID.".into()] })
+            "A team can register 100 devices a year.".into(),
+            "Try again later, or use another Apple ID.".into()] })
     } else {
         None
     };

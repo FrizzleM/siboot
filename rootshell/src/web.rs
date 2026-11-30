@@ -37,6 +37,7 @@ const CSP: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'un
                    img-src 'self' data: https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 /// SideInstaller's art.
 const ART: &[(&str, &[u8])] = &[
+    ("SibootLogo", include_bytes!("../assets/art/SibootLogo.png")),
     ("AppLogo", include_bytes!("../assets/art/AppLogo.png")),
     ("SideStoreLogo", include_bytes!("../assets/art/SideStoreLogo.png")),
     ("LiveContainerLogo", include_bytes!("../assets/art/LiveContainerLogo.png")),
@@ -427,7 +428,7 @@ async fn upload(stream: &mut TcpStream, app: &App, first: &[u8], length: usize) 
         return fail("The file is empty.");
     }
     if app.busy() {
-        return fail("siboot is busy with something else: wait for it to finish.");
+        return fail("siboot is busy. Try again when it’s done.");
     }
     let dir = crate::catalog::downloads_dir();
     let _ = crate::rootshell::files::make_dirs(&dir);

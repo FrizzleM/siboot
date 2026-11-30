@@ -74,8 +74,8 @@ pub fn note_wifi() {
     let _ = WIFI.set(joined);
 }
 
-pub const NO_WIFI: &str = "This iPhone isn't on Wi-Fi. Join Wi-Fi, then stop siboot and type siboot in rootshell again.";
-pub const NO_VPN: &str = "LocalDevVPN isn't connected: open it and tap Connect, then come back.";
+pub const NO_WIFI: &str = "This iPhone isn't on Wi-Fi. Join Wi-Fi, then quit siboot and open it again.";
+pub const NO_VPN: &str = "LocalDevVPN isn't connected. Open it and tap Connect.";
 
 /// Wi-Fi (as siboot started) and LocalDevVPN, or which one is missing.
 /// LocalDevVPN hands every IPv4 packet for 10.7.0.1 back to the device with
@@ -158,7 +158,7 @@ async fn knock(host: &str, port: u16, answer: Duration) -> Knock {
     if answered { Knock::Answered } else { Knock::Closed }
 }
 
-pub const NO_ROUTE: &str = "No connection to this iPhone: check that it's on Wi-Fi and LocalDevVPN is connected.";
+pub const NO_ROUTE: &str = "Can't reach this iPhone. Check Wi-Fi and LocalDevVPN.";
 
 /// The ports Bonjour lists for `_remotepairing._tcp` (rootshell 1.0.16-177
 /// browses it): this device's RemotePairing service among them, the ports
@@ -220,8 +220,7 @@ pub async fn endpoint() -> Result<(String, u16), OpenError> {
             return Err(OpenError::NoVpn(NO_ROUTE.into()));
         }
     }
-    Err(OpenError::Failed("LocalDevVPN is connected, but the device does not answer. Restart the device and try \
-        again.".into()))
+    Err(OpenError::Failed("LocalDevVPN is on, but this iPhone doesn't answer. Restart it and try again.".into()))
 }
 
 pub struct Tunnel {

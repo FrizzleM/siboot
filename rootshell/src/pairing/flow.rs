@@ -55,8 +55,8 @@ pub async fn run(events: mpsc::UnboundedSender<Event>) -> Result<PairingRecord, 
         .map_err(|e| format!("cannot save the host identity: {e}"))?;
     let (addresses, from) = mdns::own_addresses();
     if addresses.is_empty() {
-        return Err("siboot can't tell this iPhone's Wi-Fi address, which pairing needs. Join Wi-Fi, then stop siboot \
-                    and type siboot in rootshell again.".into());
+        return Err("siboot can't find this iPhone's Wi-Fi address. Join Wi-Fi, then quit siboot and open it \
+                    again.".into());
     }
     let shown: Vec<String> = addresses.iter().map(|a| std::net::Ipv4Addr::from(*a).to_string()).collect();
     logf!("pair: this device's address {} (from {from})", shown.join(", "));
