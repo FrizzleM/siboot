@@ -19,9 +19,11 @@
 //! accepts it, or else from a new pairing, here in Minis.
 //!
 //! Either way the iPhone has to accept the file before anything is signed.
+//! An iPhone that has never been paired doesn't run its pairing service, so
+//! step 1 may not have found it: then siboot looks again once it's paired.
 
 use std::future::Future;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -34,6 +36,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::bridge::{Advertisement, Bridge, BridgeError, PAIRABLE_HOST_TYPE};
 use crate::fail::{chain, Fail, Result};
 use crate::keepalive::{self, KeepAlive};
+use crate::preflight::Device;
 use crate::{mobile, tunnel, ui, Args};
 
 /// "Pair with siboot" in Settings.
@@ -80,19 +83,35 @@ pub enum Source {
     Minis,
 }
 
-pub async fn ensure(args: &Args, path: &Path) -> Result<Source> {
+/// A pairing this iPhone accepts, in `path`, and where its pairing service
+/// answered, which the later steps dial.
+pub async fn ensure(args: &Args, path: &Path, device: &mut Device) -> Result<(Source, SocketAddr)> {
     let mut saved_refused = None;
     if path.exists() {
-        ui::activity("trying the pairing file saved on an earlier run");
-        match tunnel::verify(args.device, path).await {
-            Ok(()) => {
-                ui::ok("this iPhone accepts the pairing file saved on an earlier run");
-                return Ok(Source::Saved);
+        match device.answered() {
+            Some(at) => {
+                ui::activity("trying the pairing file saved on an earlier run");
+                match tunnel::verify(at, path).await {
+                    Ok(()) => {
+                        ui::ok("this iPhone accepts the pairing file saved on an earlier run");
+                        return Ok((Source::Saved, at));
+                    }
+                    Err(f) => {
+                        ui::note(
+                            "This iPhone doesn't accept the saved pairing file, so siboot pairs \
+                             again.",
+                        );
+                        ui::detail(&f.raw);
+                        saved_refused = Some(f);
+                    }
+                }
             }
-            Err(f) => {
-                ui::note("This iPhone doesn't accept the saved pairing file, so siboot pairs again.");
-                ui::detail(&f.raw);
-                saved_refused = Some(f);
+            // Step 1 looked on every port, and said why siboot pairs again.
+            None => {
+                saved_refused = Some(Fail::new(
+                    "",
+                    format!("nothing answered as the pairing service: {}", device.missed()),
+                ))
             }
         }
     }
@@ -113,15 +132,42 @@ pub async fn ensure(args: &Args, path: &Path) -> Result<Source> {
     };
     ui::ok("Open Minis can pair this iPhone");
     pair_here(args, path, &bridge, notify).await?;
+    let at = find_once_paired(device, "Paired").await?;
     ui::activity("checking the new pairing with this iPhone");
-    tunnel::verify(args.device, path).await.map_err(|f| {
+    tunnel::verify(at, path).await.map_err(|f| {
         Fail::new(
             format!("Paired, but this iPhone doesn't accept the new pairing: {}", f.advice),
             f.raw,
         )
     })?;
     ui::ok("this iPhone accepts the new pairing");
-    Ok(Source::Minis)
+    Ok((Source::Minis, at))
+}
+
+/// How long after a fruitless look siboot looks once more: the service may
+/// have started on a port the look had already passed.
+const LOOK_AGAIN: Duration = Duration::from_secs(3);
+
+/// The pairing service, once the iPhone has paired: on every port, since iOS
+/// may have only started it now, on whichever port it was handed. `paired`
+/// opens the advice when it isn't anywhere.
+async fn find_once_paired(device: &mut Device, paired: &str) -> Result<SocketAddr> {
+    if let Some(at) = device.look(true).await? {
+        return Ok(at);
+    }
+    ui::detail(&format!("looking once more in {} s", LOOK_AGAIN.as_secs()));
+    tokio::time::sleep(LOOK_AGAIN).await;
+    if let Some(at) = device.look(true).await? {
+        return Ok(at);
+    }
+    Err(Fail::new(
+        format!(
+            "{paired}, but nothing on it answers as its pairing service, so siboot can't use the \
+             pairing yet. Check Developer Mode is on (Settings › Privacy & Security › Developer \
+             Mode) and LocalDevVPN shows Connected, then run siboot again: the pairing is kept."
+        ),
+        device.missed().to_string(),
+    ))
 }
 
 /// Whether this Open Minis can advertise a pairing host: Ok with whether it
@@ -284,6 +330,7 @@ pub async fn run_host(
     if mobile::is_on() {
         notes.push(AIRPLANE_NOTE);
     }
+    notes.push(NO_DEVELOPER_MODE);
     if setup.advertise {
         withdraw_leftovers(&setup.bridge).await;
     }
@@ -485,6 +532,11 @@ const AIRPLANE_NOTE: &str = "Mobile Data Mode: leave Airplane Mode on while you 
 const PLAYER_NOTE: &str = "When you start, a player opens over Minis. It plays silence, which \
      keeps Minis running while you're in Settings: leave it open. siboot closes it once you're \
      back.";
+/// Pairing happens on Developer Mode's page, which iOS doesn't show until a
+/// computer has been at this iPhone.
+const NO_DEVELOPER_MODE: &str = "No Developer Mode under Privacy & Security? Then this \
+     iPhone can't pair yet. iOS adds it once the iPhone has been connected to Xcode, or a \
+     sideloading tool on a computer has installed an app on it.";
 
 /// What the user does in Settings, in order.
 fn ready_steps(setup: &HostSetup) -> Vec<String> {

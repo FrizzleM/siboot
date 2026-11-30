@@ -9,11 +9,13 @@
 //! cargo run --example screens -- saved         # two saved Apple Accounts
 //! cargo run --example screens -- saved run-out # whose saved sign-in has run out
 //! cargo run --example screens -- moved         # the pairing service on 55021
-//! cargo run --example screens -- nowhere       # and on no port at all
+//! cargo run --example screens -- unpaired      # none until the iPhone pairs
+//! cargo run --example screens -- nowhere       # and none once it has
 //! cargo run --example screens -- mobile        # on mobile data: Mobile Data Mode (beta)
 //! cargo run --example screens -- vpn           # another VPN on, then LocalDevVPN
 //! cargo run --example screens -- blocked       # GitHub blocked, SideInstaller kept
 //! cargo run --example screens -- developer-mode
+//! cargo run --example screens -- developer-mode unpaired
 //! cargo run --example screens -- --plain       # the same, as plain lines
 //! cargo run --example screens -- --web         # the same, as the page
 //! ```
@@ -68,6 +70,8 @@ fn main() {
     let stop = has("stop");
     let port = if has("moved") {
         Port::Moved
+    } else if has("unpaired") {
+        Port::Unpaired
     } else if has("nowhere") {
         Port::Nowhere
     } else if has("mobile") {
@@ -95,7 +99,8 @@ fn main() {
     } else {
         1
     };
-    if (stop || port == Port::Nowhere) && ui::confirm("copy the log to the clipboard?", true) {
+    let stopped = stop || port == Port::Nowhere || (devmode && port == Port::Unpaired);
+    if stopped && ui::confirm("copy the log to the clipboard?", true) {
         let log = ui::recorded().join("\n");
         let copied = std::process::Command::new("pbcopy")
             .env("LANG", "en_US.UTF-8")
@@ -139,14 +144,18 @@ fn old_minis() {
     );
 }
 
-/// Where step 1 finds the iPhone's pairing service (preflight.rs).
+/// Where siboot finds the iPhone's pairing service (preflight.rs).
 #[derive(Clone, Copy, PartialEq)]
 enum Port {
     /// On 49152, as nearly always.
     Usual,
-    /// 49152 refuses, and the look through the other ports finds it.
+    /// 49152 refuses, and, siboot having paired this iPhone before, the look
+    /// through the other ports finds it.
     Moved,
-    /// Nothing answers as it on any port.
+    /// An iPhone that has never been paired: 49152 resets, and the service
+    /// shows up on 54833 once the iPhone pairs.
+    Unpaired,
+    /// The same, but nothing answers as it even then.
     Nowhere,
     /// Every port refuses, as on mobile data without Wi-Fi: siboot offers
     /// Mobile Data Mode (mobile.rs).
@@ -263,9 +272,13 @@ fn get_sideinstaller(github: Github) {
     ui::ok("downloaded SideInstaller 2.1.1 (10.5 MB)");
 }
 
+const RESET: &str = "device socket io failed: Connection reset by peer (os error 104)";
+
 /// Step 1's dial of the pairing service, and the look through the iPhone's
-/// other ports that follows a refusal.
-fn reach(port: Port, github: Github) -> bool {
+/// other ports that follows a refusal or when siboot paired it before.
+/// `Some(false)` when nothing answers as the service, `None` once the run
+/// has stopped.
+fn reach(port: Port, github: Github) -> Option<bool> {
     ui::activity("reaching this iPhone at 10.7.0.1:49152");
     wait(500);
     if github == Github::OtherVpn {
@@ -284,45 +297,82 @@ fn reach(port: Port, github: Github) -> bool {
             "Continue",
         ) {
             ui::failure("Stopped before LocalDevVPN was connected.", "");
-            return false;
+            return None;
         }
         ui::activity("reaching this iPhone at 10.7.0.1:49152");
         wait(500);
     }
-    if port == Port::Usual {
-        ui::ok("this iPhone answers on 10.7.0.1:49152 (RPPairing, wire protocol 26)");
-        return true;
+    const REFUSED: &str =
+        "no pairing service at 10.7.0.1:49152: Connection refused (os error 111) (ConnectionRefused)";
+    match port {
+        Port::Usual => {
+            ui::ok("this iPhone answers on 10.7.0.1:49152 (RPPairing, wire protocol 26)");
+            Some(true)
+        }
+        Port::Moved => {
+            ui::detail(REFUSED);
+            knock(35);
+            ui::detail("found it on port 55021 after 5869 of 16382 ports, in 1.4 s");
+            ui::ok("this iPhone answers on 10.7.0.1:55021 (RPPairing, wire protocol 26)");
+            Some(true)
+        }
+        Port::Mobile => {
+            ui::detail(REFUSED);
+            knock(100);
+            ui::detail(
+                "no other port answered as it (16382 knocked on in 4.1 s; took the connection: \
+                 none)",
+            );
+            mobile_mode_on().then_some(true)
+        }
+        Port::Unpaired | Port::Nowhere => {
+            ui::detail(&format!("no pairing service at 10.7.0.1:49152: {RESET}"));
+            Some(false)
+        }
     }
-    ui::detail(
-        "no pairing service at 10.7.0.1:49152: Connection refused (os error 111) \
-         (ConnectionRefused)",
-    );
+}
+
+/// The look through the iPhone's other ports, up to `last` percent.
+fn knock(last: u64) {
     ui::status("looking for this iPhone's pairing service on its other ports");
-    // 55021 is 5869 of the 16382 ports in; nowhere knocks on all of them.
-    let last = if port == Port::Moved { 35 } else { 100 };
     for percent in 0..=last {
         ui::percent("ports checked", percent);
         wait(40);
     }
     ui::progress_end();
-    if port == Port::Mobile {
-        ui::detail("no other port answered as it (16382 knocked on in 4.1 s; took the connection: 54666, 58772)");
-        return mobile_mode_on();
+}
+
+/// Step 2's look for the service once the iPhone has paired (pairing.rs). False
+/// when it isn't anywhere, after siboot's second look.
+fn find_once_paired(port: Port) -> bool {
+    ui::activity("reaching this iPhone at 10.7.0.1:49152");
+    wait(500);
+    ui::detail(&format!("no pairing service at 10.7.0.1:49152: {RESET}"));
+    if port == Port::Unpaired {
+        // 54833 is 5681 of the 16382 ports in.
+        knock(35);
+        ui::detail("found it on port 54833 after 5681 of 16382 ports, in 3.3 s");
+        ui::ok("this iPhone answers on 10.7.0.1:54833 (RPPairing, wire protocol 26)");
+        return true;
     }
-    if port == Port::Nowhere {
-        ui::failure(
-            "The iPhone refused the connection at 10.7.0.1:49152, and no other port on it answers \
-             as its pairing service. Turn on Developer Mode (Settings › Privacy & Security › \
-             Developer Mode), and check Wi-Fi is on. If both are on, restart the iPhone, connect \
-             LocalDevVPN again and run siboot again.",
-            "Connection refused (os error 111) (ConnectionRefused); no other port answered as it \
-             (16382 knocked on in 4.1 s; took the connection: 54666)",
-        );
-        return false;
-    }
-    ui::detail("found it on port 55021 after 5869 of 16382 ports, in 1.4 s");
-    ui::ok("this iPhone answers on 10.7.0.1:55021 (RPPairing, wire protocol 26)");
-    true
+    let nowhere = "no other port answered as it (16382 knocked on in 9.3 s; took the connection: \
+                   49182, 49234, 49397)";
+    knock(100);
+    ui::detail(nowhere);
+    ui::detail("looking once more in 3 s");
+    wait(1500);
+    ui::activity("reaching this iPhone at 10.7.0.1:49152");
+    wait(500);
+    ui::detail(&format!("no pairing service at 10.7.0.1:49152: {RESET}"));
+    knock(100);
+    ui::detail(nowhere);
+    ui::failure(
+        "Paired, but nothing on it answers as its pairing service, so siboot can't use the \
+         pairing yet. Check Developer Mode is on (Settings › Privacy & Security › Developer \
+         Mode) and LocalDevVPN shows Connected, then run siboot again: the pairing is kept.",
+        &format!("10.7.0.1:49152: {RESET}; {nowhere}"),
+    );
+    false
 }
 
 fn run(
@@ -353,16 +403,48 @@ fn run(
         ui::ok("Apple's sign-in server answers");
         get_sideinstaller(github);
     }
-    if !reach(port, if devmode { Github::Answers } else { github }) {
+    let Some(answers) = reach(port, if devmode { Github::Answers } else { github }) else {
         return false;
+    };
+    if !answers {
+        if devmode {
+            // devmode.rs's NO_PAIRING_SERVICE.
+            ui::failure(
+                "Nothing on this iPhone answers as its pairing service, so siboot can't reach it \
+                 to change Developer Mode. That's what an iPhone that has never been paired does, \
+                 and pairing happens under Settings › Privacy & Security › Developer Mode. If \
+                 Developer Mode is there, turn it on there, then run siboot (without \
+                 developer-mode): it pairs this iPhone first. If it isn't there, siboot can't show \
+                 it on this iPhone. iOS adds it once the iPhone has been connected to Xcode, or a \
+                 sideloading tool on a computer has installed an app on it.",
+                &format!("10.7.0.1:49152: {RESET}"),
+            );
+            return false;
+        }
+        // preflight.rs's NOT_YET.
+        ui::note(
+            "Nothing on this iPhone answers as its pairing service yet, as on any iPhone that has \
+             never been paired. siboot pairs it first, then looks again.",
+        );
     }
-    ui::done(if devmode { "the iPhone answers" } else { "SideInstaller 2.1.1 · the iPhone answers" });
+    let iphone = if answers { "the iPhone answers" } else { "LocalDevVPN reaches the iPhone" };
+    ui::done(&if devmode { iphone.to_string() } else { format!("SideInstaller 2.1.1 · {iphone}") });
 
     ui::step(2, "Pairing this iPhone with siboot");
-    ui::activity("checking that Open Minis can pair this iPhone");
-    wait(500);
-    if !pair_here() {
-        return false;
+    if port == Port::Moved {
+        ui::activity("trying the pairing file saved on an earlier run");
+        for (what, took) in [("greeting the iPhone", 300), ("checking the pairing with it", 500)] {
+            ui::activity(what);
+            wait(took);
+        }
+        ui::ok("this iPhone accepts the pairing file saved on an earlier run");
+        ui::done("the saved pairing still works");
+    } else {
+        ui::activity("checking that Open Minis can pair this iPhone");
+        wait(500);
+        if !pair_here(port) {
+            return false;
+        }
     }
     ui::step(3, "Connecting to this iPhone through LocalDevVPN");
     for (what, took) in [
@@ -673,7 +755,7 @@ fn sign_and_install(id: &str, kind: team::Kind, first: bool) -> bool {
 }
 
 /// Step 2 as Minis 1.16 does it: siboot pairs this iPhone with itself.
-fn pair_here() -> bool {
+fn pair_here(port: Port) -> bool {
     ui::ok("Open Minis can pair this iPhone");
     ui::status("start pairing when you're ready");
     if !ui::get_ready(
@@ -694,6 +776,9 @@ fn pair_here() -> bool {
             } else {
                 ""
             },
+            "No Developer Mode under Privacy & Security? Then this iPhone can't pair yet. iOS \
+             adds it once the iPhone has been connected to Xcode, or a sideloading tool on a \
+             computer has installed an app on it.",
         ]
         .into_iter()
         .filter(|note| !note.is_empty())
@@ -715,6 +800,9 @@ fn pair_here() -> bool {
     ui::status("paired: go back to Minis to carry on");
     wait(1500);
     ui::ok("paired with Frizzle's iPhone (iPhone18,1)");
+    if matches!(port, Port::Unpaired | Port::Nowhere) && !find_once_paired(port) {
+        return false;
+    }
     ui::activity("checking the new pairing with this iPhone");
     wait(700);
     ui::ok("this iPhone accepts the new pairing");

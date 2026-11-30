@@ -502,32 +502,70 @@ async fn pipeline(args: &Args) -> Result<()> {
     } else {
         ui::step(1, "Checking the internet, LocalDevVPN and this iPhone");
     }
-    let checked = preflight::run(args).await.map_err(note)?;
+    let mut checked = preflight::run(args).await.map_err(note)?;
+    let pairing_path = args.pairing_path();
+    // LocalDevVPN reaches the iPhone, but nothing on it answers as its
+    // pairing service: what an iPhone that has never been paired does.
+    let answers = checked.device.answered().is_some();
+    if !answers {
+        if devmode {
+            return Err(devmode::no_pairing_service(checked.device.missed()));
+        }
+        if args.command != Command::Check {
+            ui::note(if pairing_path.exists() {
+                preflight::NOT_ANY_MORE
+            } else {
+                preflight::NOT_YET
+            });
+        }
+    }
+    let iphone = if answers { "the iPhone answers" } else { "LocalDevVPN reaches the iPhone" };
     ui::done(&match &checked.ipa {
-        Some(ipa) if args.command == Command::All => format!("{} · the iPhone answers", ipa.name()),
-        _ if checked.online => "online, and the iPhone answers".into(),
-        _ => "the iPhone answers".into(),
+        Some(ipa) if args.command == Command::All => format!("{} · {iphone}", ipa.name()),
+        _ if checked.online => format!("online, and {iphone}"),
+        _ => iphone.into(),
     });
     if args.command == Command::Check {
-        ui::finish("Ready", &["Run siboot to install SideInstaller."]);
+        if answers {
+            ui::finish("Ready", &["Run siboot to install SideInstaller."]);
+        } else if pairing_path.exists() {
+            ui::finish(
+                "LocalDevVPN works",
+                &[
+                    "Nothing on this iPhone answers as its pairing service, though siboot paired \
+                     it before, so it may have forgotten that pairing.",
+                    "Run siboot: it pairs this iPhone again, then looks again.",
+                ],
+            );
+        } else {
+            ui::finish(
+                "LocalDevVPN works",
+                &[
+                    "Nothing on this iPhone answers as its pairing service yet, as on any iPhone \
+                     that has never been paired.",
+                    "Run siboot: it pairs this iPhone first, then looks again.",
+                ],
+            );
+        }
         return Ok(());
     }
-    // The rest dials where the iPhone answered, which isn't the port asked
-    // for when its pairing service started on another one.
-    let args = &Args {
-        device: checked.device,
-        ..args.clone()
-    };
     // Got in step 1, before LocalDevVPN had to be the VPN that's on.
-    let ipa = checked.ipa;
+    let ipa = checked.ipa.take();
 
     ui::step(2, "Pairing this iPhone with siboot");
-    let pairing_path = args.pairing_path();
-    let source = pairing::ensure(args, &pairing_path).await.map_err(note)?;
+    let (source, device) = pairing::ensure(args, &pairing_path, &mut checked.device)
+        .await
+        .map_err(note)?;
     ui::done(match source {
         pairing::Source::Saved => "the saved pairing still works",
         pairing::Source::Minis => "paired here in Minis",
     });
+    // The rest dials where the iPhone answered, which isn't the port asked
+    // for when its pairing service started on another one.
+    let args = &Args {
+        device,
+        ..args.clone()
+    };
 
     ui::step(3, "Connecting to this iPhone through LocalDevVPN");
     let mut connection = tunnel::open(args.device, &pairing_path).await.map_err(note)?;

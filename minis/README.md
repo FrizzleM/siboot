@@ -14,7 +14,11 @@ Open Minis 1.16 (App Store, 2026-11-14) siboot pairs the iPhone with itself too
 
 Needs iOS 27 or later, Developer Mode on, LocalDevVPN (App Store) connected,
 Open Minis 1.16 or later, and Wi-Fi, or mobile data with Mobile Data Mode
-(beta, [below](#on-mobile-data)). Then, in Open Minis's terminal:
+(beta, [below](#on-mobile-data)). Developer Mode shows under Settings ›
+Privacy & Security only once the iPhone has been connected to Xcode, or a
+sideloading tool on a computer has installed an app on it; until then siboot
+can't pair the iPhone, since pairing happens on that page
+([below](#developer-mode)). Then, in Open Minis's terminal:
 
 ```sh
 wget -qO- https://raw.githubusercontent.com/FrizzleM/siboot/main/minis/install.sh | sh
@@ -193,8 +197,8 @@ file is.
 
 | # | Step | How |
 |---|---|---|
-| 1 | Check | Apple's sign-in server answers; SideInstaller's latest release is downloaded, or the copy kept from an earlier run when that's the latest or GitHub doesn't answer ([above](#where-github-is-blocked)); the iPhone answers RPPairing on `10.7.0.1:49152` through LocalDevVPN, or on the port its pairing service has instead ([below](#the-pairing-port)), and when nothing answers, siboot asks for LocalDevVPN and dials again; when every port refuses while Apple answers, siboot offers Mobile Data Mode ([below](#on-mobile-data)) |
-| 2 | Pairing | the file saved in `~/.siboot` on an earlier run, while the iPhone accepts it; else a new pairing, made here ([below](#pairing-in-minis)); then pair-verified with the iPhone |
+| 1 | Check | Apple's sign-in server answers; SideInstaller's latest release is downloaded, or the copy kept from an earlier run when that's the latest or GitHub doesn't answer ([above](#where-github-is-blocked)); the iPhone answers RPPairing on `10.7.0.1:49152` through LocalDevVPN, or on the port its pairing service has instead ([below](#the-pairing-port)); on an iPhone that has never been paired nothing answers yet, and step 2 looks again ([below](#an-iphone-that-has-never-been-paired)); when nothing answers at all, siboot asks for LocalDevVPN and dials again; when every port refuses while Apple answers, siboot offers Mobile Data Mode ([below](#on-mobile-data)) |
+| 2 | Pairing | the file saved in `~/.siboot` on an earlier run, while the iPhone accepts it; else a new pairing, made here ([below](#pairing-in-minis)); then the pairing service looked for on every port if step 1 didn't find it, and the file pair-verified with it |
 | 3 | Connect | pair-verify → `createListener` → TLS-PSK → CDTunnel → software TCP → RSD, as `tunnel_create_rppairing_multihost` does; lockdownd gives the UDID |
 | 4 | Apple ID | the Apple Account picked from those saved, or typed, and its saved token before any password ([below](#saved-apple-accounts)); then rust-core's `apple_session.rs`, compiled unchanged: saved token first, then GrandSlam + 2FA, Mac-ADI anisette servers in SideInstaller's Auto order; then the team, picked when Apple lists more than one ([below](#more-than-one-team)) |
 | 5 | Sign | the `SideInstaller.ipa` from step 1, signed with isideload's `sign_app` (device registered, app group, no Increased Memory Limit), as Side by Side does |
@@ -238,6 +242,38 @@ Minis keeps running out of connections.
 Minis's shell can't browse Bonjour itself. `minis-bonjour browse` and
 `resolve` might give the advertised port, but whether `resolve` reaches the
 iPhone's own service hasn't been tried, so siboot doesn't count on it.
+
+### An iPhone that has never been paired
+
+The knock didn't help everyone. From 2026-11-12 to 11-19, iPhones and iPads on
+iOS and iPadOS 27.0.1 to 27.2.1 stopped at step 1 with LocalDevVPN connected:
+49152 took the connection and reset it ("Connection reset by peer", os error
+104) or closed it ("early eof") at the first message, and with 0.19.1 no other
+port answered as the pairing service either, with 1 to 13 ports taking the
+connection (siboot#1, #3 and #6, SideInstaller#136, #138 and #139). Each report
+that said how the iPhone had been set up said it had never been paired with a
+computer, or that Developer Mode had never shown in Settings. The iPhones that
+answered had all been paired, this one with Macs, and those in SideInstaller's
+reports by pairing there. So an iPhone that has never been paired doesn't seem
+to run the service at all, and 49152 is then something else's. That's inferred
+from reports: it hasn't been seen on an iPhone siboot can test.
+
+Until 0.22.1, step 1 stopped there, before step 2 could pair. Pairing doesn't
+need the service (the iPhone dials siboot), so now, when LocalDevVPN carries
+the connection (49152 refuses it, or takes it) but nothing answers as the
+service, siboot says so and goes on to pair. Once the iPhone is paired, it
+looks again: 49152, then every other port, and after 3 s once more, since
+iOS may only just have started the service on whichever port it was handed.
+Step 1 knocks on the other ports only when that can find something: when
+49152 refuses the connection (on mobile data every port does,
+[below](#on-mobile-data), while those iPhones reset it), when siboot has
+paired this iPhone before (it may have forgotten that pairing, and siboot
+pairs again), or for `siboot check`. A 49152 that neither takes nor
+refuses the connection within 8 s sends siboot knocking too, rather than
+blaming LocalDevVPN, since the other ports tell whether anything gets through:
+it did that on an iPhone 17 Pro whose service was on 54833 (playport#55,
+2026-10-22). If nothing answers even after pairing, siboot stops, keeping the
+pairing, and says to check Developer Mode and LocalDevVPN.
 
 ## On mobile data
 
@@ -416,11 +452,18 @@ iPhone has no passcode. With one, it refuses, and siboot shows the switch
 instead.
 
 It needs what the install needs: a pairing the iPhone accepts (made first, the
-same way, if there isn't one), and a tunnel that opens. So it can't bring the
-switch back on an iPhone that has never been paired, since pairing happens under
-that same Developer Mode page. Whether
-iOS 27 still answers on its pairing port with Developer Mode off hasn't been
-tried.
+same way, if there isn't one), and a tunnel that opens. So it can't show the
+switch on an iPhone that has never been paired, since pairing happens under
+that same Developer Mode page, and such an iPhone doesn't answer on its pairing
+port at all ([above](#an-iphone-that-has-never-been-paired)): that was
+siboot#3 and #6, an iPhone 17 Pro Max and an iPhone 16 on iOS 27.2.x, never
+paired with a computer, with Developer Mode never shown. Since 0.22.1, when
+nothing on the iPhone answers as its pairing service, `developer-mode` stops at
+step 1 and says so: if Developer Mode is in Settings, turn it on there and run
+siboot, which pairs first; if it isn't, iOS adds it once the iPhone has been
+connected to Xcode, or a sideloading tool on a computer has installed an app on
+it. Whether an iPhone that *has* been paired still answers with Developer Mode
+off hasn't been tried.
 
 ## Building
 
@@ -470,7 +513,12 @@ leftover one withdrawn first, Local Network refused once and asked again, a
 Minis that can't advertise or has no `minis-bonjour`, the silence playing until
 Minis is in front again, its player closed and opened again, a mistyped code,
 three, a connection dropped before the code, nobody tapping), the pairing file
-saved readable by this user only, argument parsing, `developer-mode` against stand-ins for lockdownd and AMFI (on already,
+saved readable by this user only, the look for the pairing service against stand-ins on the loopback
+(the service, a port that refuses, one that takes the connection and says
+nothing, one that answers something else, one that resets it as an iPhone that
+has never been paired does and later, "paired", answers; step 1 looking no
+further than 49152, every port refusing told from one, nowhere, too many ports
+taking the connection), argument parsing, `developer-mode` against stand-ins for lockdownd and AMFI (on already,
 off, unreadable, a declined restart, the passcode refusal, a hang-up), the bundle walk, 2FA answers, server order, the sign-in errors that
 stop it, which teams in a listTeams answer are free or paid and how the
 question lists them, the saved Apple Accounts (the order, at most seven,
@@ -498,10 +546,13 @@ closing.
 `cargo run --example screens` plays pairing in Minis as the page and the live
 screen show it (`-- teams` asks which of two teams signs, `-- saved` offers two saved Apple
 Accounts, `-- saved run-out` one whose saved sign-in has run out,
-`-- moved` and `-- nowhere` look for a pairing service that isn't on 49152,
+`-- moved` finds a pairing service that isn't on 49152, `-- unpaired` one that
+only answers once the iPhone is paired, `-- nowhere` none even then,
 `-- mobile` finds every port refusing and plays Mobile Data Mode,
 `-- vpn` downloads SideInstaller over another VPN and then asks for
-LocalDevVPN, and `-- blocked` installs the SideInstaller an earlier run kept).
+LocalDevVPN, `-- blocked` installs the SideInstaller an earlier run kept, and
+`-- developer-mode unpaired` shows where `developer-mode` stops on an iPhone
+that has never been paired).
 
 ## What's been tested
 
@@ -665,6 +716,25 @@ LocalDevVPN, and `-- blocked` installs the SideInstaller an earlier run kept).
   a dial fails) and through the
   screens example's `-- mobile` run on the page. Not run on an iPhone yet, on
   mobile data or otherwise.
+- **0.22.1** no longer stops at step 1 when LocalDevVPN reaches the iPhone but
+  nothing on it answers as its pairing service, as on an iPhone that has never
+  been paired: it pairs first and looks for the service then
+  ([above](#an-iphone-that-has-never-been-paired)). `developer-mode` stops
+  there instead, saying why and what shows Developer Mode, and the pairing
+  card says what a missing Developer Mode means. Written on 0.20.0 on
+  2026-11-20 and never published then; there it was tested on macOS and Alpine
+  aarch64 (123 tests, the new ones against a stand-in that resets the
+  connection as those iPhones did, and a pairing service that starts later),
+  and under Alpine the debug build ran against a resetting 49152 and a
+  stand-in service that started only once a pairing file existed: `connect`
+  went on to pair, the fake iPhone paired through the stand-ins for Minis's
+  commands, the first look missed the service and the second found it on
+  50123. Merged onto 0.22.0 on 2026-11-30: a refusal at 49152 still sends
+  step 1 knocking, so every port refusing still offers Mobile Data Mode, and
+  the LocalDevVPN card and the kept SideInstaller work as before. The merge was
+  tested on macOS (138 tests) and through `examples/screens.rs`; the static
+  build ran `--version` in Alpine. Not run on an iPhone; that pairing brings an unpaired iPhone's service up is
+  inferred from the reports, not seen.
 
 Not tested yet: other iPhones and iOS versions, an Apple Account on more than
 one team, one at its certificate or App ID limit (siboot then asks which
