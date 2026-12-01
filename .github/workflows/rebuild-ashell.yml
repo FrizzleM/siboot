@@ -33,5 +33,5 @@ jobs:
             echo "No changes to commit"
             exit 0
           fi
-          git commit -m "Rebuild ashell/bin/siboot.zip ($(python3 -c 'import re; print(re.search(r\"VERSION = \\\"([^\\\"]+)\"\"', open(\"ashell/siboot/__init__.py\").read()).group(1))')"
+          git commit -m "Rebuild ashell/bin/siboot.zip"
           git push
