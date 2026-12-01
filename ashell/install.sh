@@ -1,6 +1,6 @@
 #!/bin/sh
 # siboot for a-Shell (App Store). Paste into a-Shell and press Return:
-#   curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/Mr3242-Scripter/siboot/main/ashell/install.sh | sh
 # It installs siboot and opens it. BRANCH below is where it downloads from.
 #
 # Puts siboot (ashell/bin/siboot.zip, checked against SHA256 below) in
@@ -21,7 +21,7 @@ SHA256=9c914ce8d5c3a2bcea33dd8078c1303eeb0c0800f5a880b0a5a7a3e4dc61b5e7
 VERSION=2.0.0
 BRANCH=main
 FILE=ashell/bin/siboot.zip
-BASES="${SIBOOT_BASE:-https://raw.githubusercontent.com/FrizzleM/siboot/$BRANCH https://cdn.jsdelivr.net/gh/FrizzleM/siboot@$BRANCH https://fastly.jsdelivr.net/gh/FrizzleM/siboot@$BRANCH https://gcore.jsdelivr.net/gh/FrizzleM/siboot@$BRANCH}"
+BASES="${SIBOOT_BASE:-https://raw.githubusercontent.com/Mr3242-Scripter/siboot/$BRANCH https://cdn.jsdelivr.net/gh/Mr3242-Scripter/siboot@$BRANCH https://fastly.jsdelivr.net/gh/Mr3242-Scripter/siboot@$BRANCH https://gcore.jsdelivr.net/gh/Mr3242-Scripter/siboot@$BRANCH}"
 
 DOCS="$HOME/Documents"
 WORK="$DOCS/.siboot/install"
@@ -33,10 +33,6 @@ if ! mkdir -p "$WORK" "$DOCS/bin" 2>/dev/null; then
   ok=0
 fi
 if [ "$ok" = 1 ]; then
-  # check.py: the SHA-256 checked, then the build put in place (siboot's
-  # modules an earlier run left loaded in a-Shell's Python let go first).
-  # Written with dash's own printf: a heredoc fed to cat, an a-Shell
-  # command, read the terminal instead, and the line hung (2026-12-01).
   printf '%s\n' \
     'import hashlib' \
     'import sys' \
@@ -63,8 +59,6 @@ if [ "$ok" = 1 ]; then
     '    print("siboot %s is installed." % version)' \
     > "$WORK/check.py"
   echo "Downloading siboot $VERSION..."
-  # Each copy is checked, and the next host tried, by what check.py leaves
-  # (the done file), not by exit statuses.
   for base in $BASES; do
     if [ ! -f "$WORK/done" ]; then
       rm -f "$WORK/siboot.zip"
