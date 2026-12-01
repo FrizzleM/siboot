@@ -17,7 +17,7 @@
 # the same file comes from jsDelivr; every copy is checked against SHA256 by
 # the Python below, before anything in it runs. SIBOOT_NO_START=1 installs
 # without starting it.
-SHA256=9c914ce8d5c3a2bcea33dd8078c1303eeb0c0800f5a880b0a5a7a3e4dc61b5e7
+SHA256=2e24bb94dacb75b40c174caa8aa1ba51a440c3cfac2804a28f0d5e15b3244021
 VERSION=2.0.0
 BRANCH=main
 FILE=ashell/bin/siboot.zip
