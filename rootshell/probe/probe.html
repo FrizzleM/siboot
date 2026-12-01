@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>siboot probe</title>
+<style>
+  :root { --bg: #f6f5f2; --fg: #1d1c1a; --dim: #6b6862; --line: #dcd9d2; --pass: #1f7a3a; --fail: #b3261e; --accent: #1f5fbf; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161513; --fg: #ecebe7; --dim: #9a978f; --line: #34322e; --pass: #6fcf8a; --fail: #f2867d; --accent: #8fb6f0; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.45 -apple-system, system-ui, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--dim); margin: 0 0 20px; }
+  #status { font-weight: 600; margin: 0 0 16px; }
+  #step { border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin: 0 0 20px; }
+  #step[hidden] { display: none; }
+  #step p { margin: 0 0 12px; }
+  button { font: inherit; font-weight: 600; color: #fff; background: var(--accent); border: 0; border-radius: 10px; padding: 12px 18px; }
+  @media (prefers-color-scheme: dark) { button { color: #10161f; } }
+  button.quiet { background: transparent; color: var(--accent); border: 1px solid var(--line); }
+  ol { list-style: none; margin: 0 0 20px; padding: 0; border-top: 1px solid var(--line); }
+  li { padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }
+  li b { display: inline-block; min-width: 3.2em; }
+  .pass b { color: var(--pass); }
+  .fail b { color: var(--fail); }
+  .info b { color: var(--dim); }
+</style>
+</head>
+<body>
+<main>
+  <h1>siboot probe</h1>
+  <p class="sub">Checks what siboot would need from rootshell without WebAssembly. Keep the rootshell tab running.</p>
+  <p id="status">Starting…</p>
+  <section id="step" hidden>
+    <p id="steptext"></p>
+    <button id="stepbtn"></button>
+  </section>
+  <ol id="results"></ol>
+  <button id="copy" class="quiet">Copy results</button>
+</main>
+<script>
+"use strict";
+// Ports: probe.sh serves this page on B and listens on the ones after it.
+const B = Number(location.port);
+const CTL = B + 1, RES = B + 2, UP = B + 3, DL = B + 4, STREAM = B + 5;
+const ID = Math.random().toString(36).slice(2, 8);
+const $ = (id) => document.getElementById(id);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const results = [];
+const shown = new Set();
+
+function status(text) { $("status").textContent = text; }
+
+// kind: pass, fail or info. key: the test's number, which probe.sh uses too.
+function report(key, kind, text) {
+  const line = `${key} ${kind === "fail" ? "FAIL" : kind}: ${text}`;
+  if (shown.has(line)) return;
+  shown.add(line);
+  results.push(line);
+  const li = document.createElement("li");
+  li.className = kind;
+  const b = document.createElement("b");
+  b.textContent = kind === "fail" ? "FAIL" : kind;
+  li.append(b, ` ${key} · ${text}`);
+  $("results").append(li);
+  save();
+}
+function reportLine(line) {
+  const m = line.match(/^(\S+) (pass|FAIL|info): (.*)$/);
+  if (m) report(m[1], m[2] === "FAIL" ? "fail" : m[2], m[3]);
+}
+
+// The results and the background test's place survive Safari reloading the page.
+function save() {
+  try { sessionStorage.setItem("probe", JSON.stringify({ results, phase })); } catch (e) {}
+}
+
+// nc listens for one connection at a time, so a port can refuse for a moment.
+async function fetchRetry(url, opts = {}, ms = 8000) {
+  const end = performance.now() + ms;
+  for (;;) {
+    try { return await fetch(url, { cache: "no-store", ...opts }); }
+    catch (e) {
+      if (e.name === "AbortError" || performance.now() > end) throw e;
+      await sleep(20);
+    }
+  }
+}
+
+// A command: GET /<seq>/<cmd>/<a>/<b> to CTL, which answers at once with
+// nothing; then its result from RES once probe.sh has it. probe.sh does one
+// command at a time, so commands queue here.
+let seqN = 0;
+let queue = Promise.resolve();
+function command(cmd, a = "-", b = "-", { binary = false, ms = 20000 } = {}) {
+  const run = async () => {
+    const seq = `${ID}-${++seqN}`;
+    await fetchRetry(`http://127.0.0.1:${CTL}/${seq}/${cmd}/${a}/${b}`);
+    // An answer left over from a command the page gave up on comes first;
+    // its first line is that command's seq.
+    for (let tries = 0; tries < 4; tries++) {
+      const r = await fetchRetry(`http://127.0.0.1:${RES}/${seq}`, {}, ms);
+      if (binary) return new Uint8Array(await r.arrayBuffer());
+      const text = await r.text();
+      const nl = text.indexOf("\n");
+      if (text.slice(0, nl) === seq) return text.slice(nl + 1).trim();
+    }
+    throw new Error(`no answer for command ${seq}`);
+  };
+  const p = queue.then(run, run);
+  queue = p.catch(() => {});
+  return p;
+}
+
+const mbps = (bytes, ms) => (bytes / 1048576 / (ms / 1000)).toFixed(1);
+
+async function environment() {
+  const parts = [`secure context ${self.isSecureContext}`, `cross-origin isolated ${self.crossOriginIsolated}`];
+  try {
+    // (module (func (export "add") (param i32 i32) (result i32) local.get 0 local.get 1 i32.add))
+    const bytes = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 7, 1, 96, 2, 127, 127, 1, 127, 3, 2, 1, 0, 7, 7, 1, 3, 97, 100, 100, 0, 0, 10, 9, 1, 7, 0, 32, 0, 32, 1, 106, 11]);
+    const { instance } = await WebAssembly.instantiate(bytes);
+    parts.push(`WebAssembly ${instance.exports.add(2, 3) === 5 ? "runs" : "wrong"}`);
+  } catch (e) { parts.push(`WebAssembly fails (${e.message})`); }
+  if (typeof SharedArrayBuffer === "function") {
+    try {
+      const src = "const a=new Int32Array(new SharedArrayBuffer(4));postMessage(Atomics.wait(a,0,0,20))";
+      const w = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+      const r = await Promise.race([new Promise((res) => { w.onmessage = (e) => res(e.data); w.onerror = (e) => res("error " + e.message); }), sleep(3000).then(() => "no answer")]);
+      w.terminate();
+      parts.push(`Atomics.wait in a worker: ${r}`);
+    } catch (e) { parts.push(`worker fails (${e.message})`); }
+  } else parts.push("no SharedArrayBuffer");
+  report("3.0", "info", parts.join(", "));
+}
+
+async function latency() {
+  const times = [];
+  for (let i = 0; i < 5; i++) {
+    const t = performance.now();
+    await command("hello");
+    times.push(performance.now() - t);
+  }
+  const avg = times.reduce((a, b) => a + b, 0) / times.length;
+  report("3.1", "pass", `a command and its answer through nc: ${Math.round(avg)} ms (5 tries, slowest ${Math.round(Math.max(...times))} ms)`);
+}
+
+// One lockdown message from c<n>.down: a 4-byte big-endian length, then a
+// plist. The page reads the file from where it got to.
+async function message(n, state, ms) {
+  const end = performance.now() + ms;
+  for (;;) {
+    const chunk = await command("read", n, state.offset, { binary: true });
+    state.offset += chunk.length;
+    const next = new Uint8Array(state.buf.length + chunk.length);
+    next.set(state.buf); next.set(chunk, state.buf.length);
+    state.buf = next;
+    if (state.buf.length >= 4) {
+      const len = new DataView(state.buf.buffer).getUint32(0);
+      if (state.buf.length >= 4 + len) {
+        const text = new TextDecoder().decode(state.buf.slice(4, 4 + len));
+        state.buf = state.buf.slice(4 + len);
+        return text;
+      }
+    }
+    if (performance.now() > end) throw new Error(`no answer in ${ms / 1000} s (${state.buf.length} bytes)`);
+    await sleep(30);
+  }
+}
+
+// Safari to lockdownd: rootshell relays one connection. What the page sends
+// reaches nc through a file `tail -f` follows (tail) or an nc -l -k (nck).
+async function relay(key, n, how) {
+  const label = `Safari ↔ lockdownd through ${how === "nck" ? "nc -l -k" : "tail -f"}`;
+  try {
+    await command("conn", n, how);
+    const state = { offset: 0, buf: new Uint8Array(0) };
+    const times = [];
+    for (let k = 0; k < 2; k++) {
+      const t = performance.now();
+      await command("send", n, how);
+      const msg = await message(n, state, 10000);
+      if (!msg.includes("com.apple.mobile.lockdown")) throw new Error(`unexpected answer: ${msg.slice(0, 120)}`);
+      times.push(Math.round(performance.now() - t));
+    }
+    report(key, "pass", `${label}: 2 answers on one connection, ${times.join(" and ")} ms`);
+  } catch (e) {
+    report(key, "fail", `${label}: ${e.message}`);
+  }
+}
+
+function randomBytes(size) {
+  const out = new Uint8Array(size);
+  for (let i = 0; i < size; i += 65536) crypto.getRandomValues(out.subarray(i, Math.min(size, i + 65536)));
+  return out;
+}
+
+// Safari's bytes into rootshell and back, compared byte for byte.
+// sink: nc never answers the POST; the page drops it once rootshell has it all.
+// upa: nc answers the POST as soon as the page connects.
+async function upload(key, how, size) {
+  const label = `${size >= 1048576 ? size / 1048576 + " MB" : size / 1024 + " KB"} ${how === "upa" ? "answered at once" : "dropped once received"}`;
+  try {
+    const body = randomBytes(size);
+    const url = `http://127.0.0.1:${UP}/up/${size}`;
+    const t0 = performance.now();
+    let info;
+    if (how === "upa") {
+      await command("upa");
+      await fetchRetry(url, { method: "POST", body });
+      info = await command("gotnow", size, "back");
+    } else {
+      await command("sink");
+      const ac = new AbortController();
+      const posted = fetchRetry(url, { method: "POST", body, signal: ac.signal }).catch(() => {});
+      info = await command("got", size, "back");
+      ac.abort();
+      await posted;
+    }
+    const up = performance.now() - t0;
+    const t1 = performance.now();
+    const back = new Uint8Array(await (await fetchRetry(`http://127.0.0.1:${DL}/`)).arrayBuffer());
+    const down = performance.now() - t1;
+    let same = back.length === size;
+    for (let i = 0; same && i < size; i++) if (back[i] !== body[i]) same = false;
+    const [whole, all] = info.split(" ");
+    if (same) report(key, "pass", `upload ${label}: intact; up ${mbps(size, up)} MB/s, back ${mbps(size, down)} MB/s`);
+    else report(key, "fail", `upload ${label}: rootshell got ${whole === "whole" ? "the whole" : "part of the"} request (${all} bytes), ${back.length} bytes came back${back.length === size ? " but different" : ""}`);
+  } catch (e) {
+    report(key, "fail", `upload ${label}: ${e.message}`);
+  }
+}
+
+// What an open-ended answer would give: `tail -f file | nc -l` while
+// rootshell adds a line every 0.2 s.
+async function streaming() {
+  try {
+    await command("stream");
+    const r = await fetchRetry(`http://127.0.0.1:${STREAM}/`);
+    const reader = r.body.getReader();
+    const dec = new TextDecoder();
+    let text = "";
+    const t0 = performance.now();
+    const adding = command("lines");
+    const until = performance.now() + 4000;
+    while (performance.now() < until && (text.match(/^line /gm) || []).length < 5) {
+      const { value, done } = await Promise.race([reader.read(), sleep(until - performance.now()).then(() => ({ value: null, done: false }))]);
+      if (done) break;
+      if (value) text += dec.decode(value, { stream: true });
+    }
+    reader.cancel().catch(() => {});
+    await adding;
+    const n = (text.match(/^line /gm) || []).length;
+    report("3.6", n === 5 ? "pass" : "fail", `an answer that stays open (tail -f | nc -l): ${n} of 5 lines in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+  } catch (e) {
+    report("3.6", "fail", `an answer that stays open (tail -f | nc -l): ${e.message}`);
+  }
+}
+
+// The background test. iOS stops Safari's pages soon after Safari leaves the
+// screen; siboot's pairing needs its page to keep going while Settings shows.
+let phase = "tests";
+let audio = null;
+let ticking = null;
+let hiddenAt = 0, hiddenTicks = [], ticksBefore = 0;
+
+function silence() {
+  const rate = 8000, n = rate * 2, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const str = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVE"); str(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, "data"); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, i % 2 ? 1 : -1, true);
+  return URL.createObjectURL(new Blob([buf], { type: "audio/wav" }));
+}
+
+async function shellTicks() {
+  try { return Number(await command("ticks")) || 0; } catch (e) { return -1; }
+}
+
+function showStep(text, button, onTap) {
+  $("step").hidden = false;
+  $("steptext").textContent = text;
+  $("stepbtn").textContent = button;
+  $("stepbtn").hidden = !button;
+  $("stepbtn").onclick = onTap;
+}
+
+function backgroundStep() {
+  const withSound = phase === "bg2";
+  showStep(withSound
+    ? "Background test, part 2 of 2. Same again, but the page plays silence, which may keep iOS from pausing it. Tap Start, switch to Settings for about 30 seconds, then come back here."
+    : "Background test, part 1 of 2. Tap Start, then switch to Settings (or the Home Screen) for about 30 seconds and come back here.",
+    "Start", async () => {
+      $("stepbtn").hidden = true;
+      if (withSound) {
+        audio = new Audio(silence());
+        audio.loop = true;
+        try { await audio.play(); } catch (e) { report("4.2", "fail", `the page couldn't play sound: ${e.message}`); }
+      }
+      ticksBefore = await shellTicks();
+      let n = 0;
+      ticking = setInterval(() => {
+        n++;
+        if (document.hidden) hiddenTicks.push(Date.now());
+        command("tick", n).catch(() => {});
+      }, 1000);
+      $("steptext").textContent = "Now switch to Settings for about 30 seconds, then come back.";
+      phase = withSound ? "bg2-away" : "bg1-away";
+      save();
+    });
+}
+
+document.addEventListener("visibilitychange", async () => {
+  if (!phase.endsWith("-away")) return;
+  if (document.hidden) { hiddenAt = Date.now(); hiddenTicks = []; return; }
+  const back = Date.now();
+  const away = Math.round((back - hiddenAt) / 1000);
+  if (away < 15) { $("steptext").textContent = `That was ${away} s. Switch away again, for about 30 seconds.`; return; }
+  clearInterval(ticking);
+  if (audio) { audio.pause(); audio = null; }
+  await sleep(1500);
+  const got = (await shellTicks()) - ticksBefore;
+  const key = phase.startsWith("bg2") ? "4.2" : "4.1";
+  const how = key === "4.2" ? "with silence playing" : "without sound";
+  // The page ticks once a second while it runs: the longest gap between
+  // ticks (and from leaving to the first, and from the last to coming back)
+  // says whether iOS stopped it.
+  const times = [hiddenAt, ...hiddenTicks, back];
+  let gap = 0;
+  for (let i = 1; i < times.length; i++) gap = Math.max(gap, times[i] - times[i - 1]);
+  gap = Math.round(gap / 1000);
+  const kept = gap <= 5;
+  report(key, kept ? "pass" : key === "4.1" ? "info" : "fail",
+    `page in the background ${how}: away ${away} s, ${kept ? "it kept running" : "it stopped"} (${hiddenTicks.length} ticks, longest pause ${gap} s; rootshell got ${got} in the round)`);
+  phase = key === "4.1" ? "bg2" : "done";
+  save();
+  if (phase === "bg2") backgroundStep(); else finish();
+});
+
+async function finish() {
+  phase = "done";
+  save();
+  showStep("Done. Tap Copy results and send them, then close the rootshell tab.", "", null);
+  status("Done");
+  // Also into ~/.siboot-probe/results.txt, uploaded the way test 3.4 does.
+  try {
+    // results.txt has tests 1 and 2 already.
+    const mine = results.filter((line) => /^[34]\./.test(line));
+    const text = new TextEncoder().encode(mine.join("\n") + `\npage: ${navigator.userAgent}\n`);
+    await command("sink");
+    const ac = new AbortController();
+    const posted = fetchRetry(`http://127.0.0.1:${UP}/save/${text.length}`, { method: "POST", body: text, signal: ac.signal }).catch(() => {});
+    await command("got", text.length, "save");
+    ac.abort();
+    await posted;
+  } catch (e) {}
+  try { await command("finish"); } catch (e) {}
+}
+
+$("copy").onclick = async () => {
+  const text = results.join("\n") + `\npage: ${navigator.userAgent}\n`;
+  try { await navigator.clipboard.writeText(text); $("copy").textContent = "Copied"; }
+  catch (e) {
+    const ta = document.createElement("textarea");
+    ta.value = text; document.body.append(ta); ta.select(); document.execCommand("copy"); ta.remove();
+    $("copy").textContent = "Copied";
+  }
+};
+
+async function main() {
+  let restored = null;
+  try { restored = JSON.parse(sessionStorage.getItem("probe") || "null"); } catch (e) {}
+  if (restored && restored.phase !== "tests") {
+    // Safari reloaded the page: it had stopped it in the background.
+    for (const line of restored.results) reportLine(line);
+    phase = restored.phase;
+    if (phase.endsWith("-away")) {
+      const key = phase.startsWith("bg2") ? "4.2" : "4.1";
+      report(key, key === "4.1" ? "info" : "fail", "Safari reloaded the page while it was in the background: iOS had stopped it");
+      phase = key === "4.1" ? "bg2" : "done";
+    }
+    status("Background test");
+    if (phase === "done") finish(); else backgroundStep();
+    return;
+  }
+  status("Testing… (about a minute)");
+  try {
+    const shell = await command("hello", "-", "-", { ms: 15000 });
+    for (const line of shell.split("\n")) reportLine(line);
+  } catch (e) {
+    report("3.1", "fail", `rootshell didn't answer: ${e.message}`);
+    status("rootshell didn't answer. Is the probe still running in its tab?");
+    return;
+  }
+  await environment();
+  await latency();
+  await relay("3.2", 1, "tail");
+  await relay("3.3", 2, "nck");
+  for (const size of [4096, 65536, 1048576]) await upload("3.4", "sink", size);
+  for (const size of [4096, 65536, 1048576]) await upload("3.5", "upa", size);
+  await streaming();
+  status("Background test");
+  phase = "bg1";
+  save();
+  backgroundStep();
+}
+main();
+</script>
+</body>
+</html>
