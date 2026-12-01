@@ -21,6 +21,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install build-check dependencies
+        run: pip install cryptography
+
       - name: Build siboot.zip and stamp install.sh
         run: python3 ashell/build.py
 
