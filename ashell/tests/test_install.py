@@ -112,13 +112,23 @@ class InstallLine(unittest.TestCase):
         script = re.sub(rb"^SHA256=\w+$", b"SHA256=" + self.sha.encode(), script, flags=re.M)
         return subprocess.run(["/bin/dash"], input=script, capture_output=True, env=self.env(home, base), timeout=120)
 
+    def test_only_what_a_shell_runs(self):
+        """No heredoc (cat, an a-Shell command, read the terminal instead and
+        the line hung on an iPhone), no command substitution, no exit or cd."""
+        with open(build.INSTALL, encoding="utf-8") as f:
+            code = [l for l in f.read().splitlines() if not l.lstrip().startswith("#")]
+        for line in code:
+            for bad in ("<<", "$(", "`"):
+                self.assertNotIn(bad, line)
+            self.assertNotRegex(line, r"^\s*(exit|cd)\b")
+
     def test_installs_checks_and_falls_over_to_the_next_copy(self):
         home = tempfile.mkdtemp(prefix="siboot-home-")
         os.makedirs(os.path.join(home, "Documents"))
         r = self.install(home, self.site.url + "/bad " + self.site.url)
         out = r.stdout.decode()
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn("The copy from %s isn't the build this install line carries." % self.site.url[7:], out)
+        self.assertIn("The copy from %s is not the build this install line carries." % self.site.url[7:], out)
         self.assertIn("siboot %s is installed." % build.version(), out)
         self.assertIn("Type siboot and press Return to open it.", out)
         docs = os.path.join(home, "Documents")

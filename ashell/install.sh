@@ -30,33 +30,35 @@ if ! mkdir -p "$WORK" "$DOCS/bin" 2>/dev/null; then
   ok=0
 fi
 if [ "$ok" = 1 ]; then
-  cat > "$WORK/check.py" <<'EOF'
-import hashlib
-import sys
-
-path, want, done, base = sys.argv[1:5]
-host = base.split("://")[-1].split("/")[0]
-try:
-    with open(path, "rb") as f:
-        data = f.read()
-except OSError:
-    data = b""
-if not data:
-    print("No answer from %s; trying the next." % host)
-elif hashlib.sha256(data).hexdigest() != want:
-    print("The copy from %s isn't the build this install line carries." % host)
-else:
-    # a-Shell can keep a command's modules loaded from an earlier run: an
-    # older siboot's are let go first.
-    for name in [m for m in sys.modules if m == "siboot" or m.startswith("siboot.")]:
-        del sys.modules[name]
-    sys.path.insert(0, path)
-    from siboot import update
-    version = update.place(path, want)
-    with open(done, "w") as f:
-        f.write(version)
-    print("siboot %s is installed." % version)
-EOF
+  # check.py: the SHA-256 checked, then the build put in place (siboot's
+  # modules an earlier run left loaded in a-Shell's Python let go first).
+  # Written with dash's own printf: a heredoc fed to cat, an a-Shell
+  # command, read the terminal instead, and the line hung (2026-12-01).
+  printf '%s\n' \
+    'import hashlib' \
+    'import sys' \
+    '' \
+    'path, want, done, base = sys.argv[1:5]' \
+    'host = base.split("://")[-1].split("/")[0]' \
+    'try:' \
+    '    with open(path, "rb") as f:' \
+    '        data = f.read()' \
+    'except OSError:' \
+    '    data = b""' \
+    'if not data:' \
+    '    print("No answer from %s; trying the next." % host)' \
+    'elif hashlib.sha256(data).hexdigest() != want:' \
+    '    print("The copy from %s is not the build this install line carries." % host)' \
+    'else:' \
+    '    for name in [m for m in sys.modules if m == "siboot" or m.startswith("siboot.")]:' \
+    '        del sys.modules[name]' \
+    '    sys.path.insert(0, path)' \
+    '    from siboot import update' \
+    '    version = update.place(path, want)' \
+    '    with open(done, "w") as f:' \
+    '        f.write(version)' \
+    '    print("siboot %s is installed." % version)' \
+    > "$WORK/check.py"
   echo "Downloading siboot $VERSION..."
   # Each copy is checked, and the next host tried, by what check.py leaves
   # (the done file), not by exit statuses.
