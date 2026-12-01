@@ -1,0 +1,37 @@
+name: Rebuild ashell
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ashell/siboot/**"
+      - "ashell/build.py"
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build siboot.zip and stamp install.sh
+        run: python3 ashell/build.py
+
+      - name: Commit and push build artifacts
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ashell/bin/siboot.zip ashell/install.sh
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+            exit 0
+          fi
+          git commit -m "Rebuild ashell/bin/siboot.zip ($(python3 -c 'import re; print(re.search(r\"VERSION = \\\"([^\\\"]+)\"\"', open(\"ashell/siboot/__init__.py\").read()).group(1))')"
+          git push
