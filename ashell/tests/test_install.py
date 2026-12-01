@@ -95,7 +95,10 @@ class InstallLine(unittest.TestCase):
         cls.site.publish("/bad", cls.zip[:-200] + b"\0" * 200, cls.sha)
         # `python3` in the script and the command is this Python (a-Shell's has the cryptography it needs).
         cls.bin = tempfile.mkdtemp(prefix="siboot-bin-")
-        os.symlink(sys.executable, os.path.join(cls.bin, "python3"))
+        shim = os.path.join(cls.bin, "python3")
+        with open(shim, "w") as f:
+            f.write('#!/bin/sh\nexec "%s" "$@"\n' % sys.executable)
+        os.chmod(shim, 0o755)
 
     @classmethod
     def tearDownClass(cls):
@@ -106,11 +109,44 @@ class InstallLine(unittest.TestCase):
         e.update(HOME=home, SIBOOT_BASE=base, PATH=self.bin + os.pathsep + os.environ["PATH"])
         return e
 
-    def install(self, home, base):
+    def script(self):
         with open(build.INSTALL, "rb") as f:
-            script = f.read()
-        script = re.sub(rb"^SHA256=\w+$", b"SHA256=" + self.sha.encode(), script, flags=re.M)
-        return subprocess.run(["/bin/dash"], input=script, capture_output=True, env=self.env(home, base), timeout=120)
+            return re.sub(rb"^SHA256=\w+$", b"SHA256=" + self.sha.encode(), f.read(), flags=re.M)
+
+    def install(self, home, base):
+        env = dict(self.env(home, base), SIBOOT_NO_START="1")
+        return subprocess.run(["/bin/dash"], input=self.script(), capture_output=True, env=env, timeout=120)
+
+    def test_the_install_line_opens_siboot(self):
+        """curl … | sh installs siboot and starts it at once: its input is the
+        pipe's end, and its page answers; Quit there ends it, and the line."""
+        home = tempfile.mkdtemp(prefix="siboot-home-")
+        os.makedirs(os.path.join(home, "Documents"))
+        env = dict(self.env(home, self.site.url), SIBOOT_DEVICE="127.0.0.1:9")
+        p = subprocess.Popen(["/bin/dash"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             env=env, text=True)
+        p.stdin.write(self.script().decode())
+        p.stdin.close()
+        lines = []
+        threading.Thread(target=lambda: [lines.append(l.rstrip("\n")) for l in p.stdout], daemon=True).start()
+        try:
+            for _ in range(200):
+                if any("siboot runs in this window." in l for l in lines):
+                    break
+                time.sleep(0.1)
+            else:
+                self.fail("siboot didn't start: %s" % lines)
+            self.assertIn("Next time, just type siboot.", lines)
+            url = next(l for l in lines if l.startswith("http://127.0.0.1:"))
+            self.assertIn(b"<title>siboot</title>", urllib.request.urlopen(url, timeout=10).read())
+            port = url.split(":")[2].split("/")[0]
+            req = urllib.request.Request(url + "api/action", data=b'{"action":"quit"}', method="POST", headers={
+                "Content-Type": "application/json", "Origin": "http://127.0.0.1:" + port})
+            self.assertEqual(json.loads(urllib.request.urlopen(req, timeout=10).read()), {"ok": True})
+            self.assertEqual(p.wait(20), 0)
+        finally:
+            if p.poll() is None:
+                p.kill()
 
     def test_only_what_a_shell_runs(self):
         """No heredoc (cat, an a-Shell command, read the terminal instead and
@@ -130,7 +166,7 @@ class InstallLine(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("The copy from %s is not the build this install line carries." % self.site.url[7:], out)
         self.assertIn("siboot %s is installed." % build.version(), out)
-        self.assertIn("Type siboot and press Return to open it.", out)
+        self.assertIn("Next time, just type siboot.", out)
         docs = os.path.join(home, "Documents")
         self.assertFalse(os.path.exists(os.path.join(docs, ".siboot", "install")))
         app = os.path.join(docs, ".siboot", "app")

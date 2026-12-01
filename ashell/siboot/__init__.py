@@ -9,4 +9,4 @@ VERSION = "2.0.0"
 # Where siboot is published: install.sh and `siboot update` read
 # ashell/install.sh and ashell/bin/siboot.zip from this branch.
 REPOSITORY = "FrizzleM/siboot"
-BRANCH = "ashell"
+BRANCH = "main"

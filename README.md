@@ -68,21 +68,21 @@ this repository.
 1. **Turn on Developer Mode.** Settings › Privacy & Security › Developer Mode, then restart. Not
    there yet? It appears once siboot is waiting to pair, so turn it on then.
 2. **Connect LocalDevVPN.** On Wi-Fi, open it and tap **Connect**.
-3. **Install siboot.** Paste this into a-Shell and press Return:
+3. **Run siboot.** Paste this into a-Shell and press Return:
 
    ```sh
    curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh
    ```
 
-4. **Run siboot.** Type `siboot` and press Return. Tap **Allow** when a-Shell asks for the local
-   network. siboot opens its page in a-Shell. Pick an app on the Install tab and tap **Install**.
-5. **Pair, the first time only.** Tap **Start pairing**: a Picture in Picture keeps siboot running
+   It installs siboot and opens it. Tap **Allow** when a-Shell asks for the local network. siboot
+   opens its page in a-Shell. Pick an app on the Install tab and tap **Install**.
+4. **Pair, the first time only.** Tap **Start pairing**: a Picture in Picture keeps siboot running
    while you're in Settings, and shows the code. Open **Settings › Privacy & Security › Developer
    Mode**, scroll to the bottom, tap **Pair with siboot**, and enter your passcode and the 6-digit
    code. Then go back to a-Shell.
-6. **Sign in.** Your Apple Account email, password and verification code. siboot keeps the sign-in
+5. **Sign in.** Your Apple Account email, password and verification code. siboot keeps the sign-in
    Apple gives back, never the password.
-7. **Trust it.** The first time, trust your Apple Account in **Settings › General › VPN & Device
+6. **Trust it.** The first time, trust your Apple Account in **Settings › General › VPN & Device
    Management**.
 
 Keep a-Shell open while siboot works: iOS stops it in the background. A free account's apps last 7

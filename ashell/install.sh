@@ -1,7 +1,7 @@
 #!/bin/sh
 # siboot for a-Shell (App Store). Paste into a-Shell and press Return:
-#   curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/ashell/ashell/install.sh | sh
-# then type siboot. BRANCH below is where it downloads from.
+#   curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh
+# It installs siboot and opens it. BRANCH below is where it downloads from.
 #
 # Puts siboot (ashell/bin/siboot.zip, checked against SHA256 below) in
 # Documents/.siboot/app and the siboot command in Documents/bin, where
@@ -11,19 +11,22 @@
 # a-Shell's sh without -c is dash, so a piped script runs as it is. No exit
 # (it could close a-Shell's window), no cd (the terminal would stay where it
 # went), no python3 -c (a-Shell joins and splits a command's arguments
-# again). siboot isn't started from here: it would read this pipe, not the
-# terminal. Where raw.githubusercontent.com is blocked, the same file comes
-# from jsDelivr; every copy is checked against SHA256 by the Python below,
-# before anything in it runs.
-SHA256=d6f8382b3f60d35581ef34447d79ceb794252bf9f2b94bcd55bf837ac39cedd8
+# again). siboot is started on the last line, once dash has read the whole
+# script: its input is this pipe's end then (or the terminal), and it needs
+# none (its page does everything). Where raw.githubusercontent.com is blocked,
+# the same file comes from jsDelivr; every copy is checked against SHA256 by
+# the Python below, before anything in it runs. SIBOOT_NO_START=1 installs
+# without starting it.
+SHA256=9c914ce8d5c3a2bcea33dd8078c1303eeb0c0800f5a880b0a5a7a3e4dc61b5e7
 VERSION=2.0.0
-BRANCH=ashell
+BRANCH=main
 FILE=ashell/bin/siboot.zip
 BASES="${SIBOOT_BASE:-https://raw.githubusercontent.com/FrizzleM/siboot/$BRANCH https://cdn.jsdelivr.net/gh/FrizzleM/siboot@$BRANCH https://fastly.jsdelivr.net/gh/FrizzleM/siboot@$BRANCH https://gcore.jsdelivr.net/gh/FrizzleM/siboot@$BRANCH}"
 
 DOCS="$HOME/Documents"
 WORK="$DOCS/.siboot/install"
 ok=1
+installed=0
 rm -rf "$WORK"
 if ! mkdir -p "$WORK" "$DOCS/bin" 2>/dev/null; then
   echo "siboot can't write in $DOCS."
@@ -70,7 +73,9 @@ if [ "$ok" = 1 ]; then
     fi
   done
   if [ -f "$WORK/done" ]; then
-    echo "Type siboot and press Return to open it."
+    installed=1
+    echo "Next time, just type siboot."
+    echo ""
   else
     echo "Couldn't download siboot. Check the internet"
     echo "connection, wait a few minutes after an"
@@ -78,3 +83,6 @@ if [ "$ok" = 1 ]; then
   fi
 fi
 rm -rf "$WORK"
+if [ "$installed" = 1 ] && [ -z "$SIBOOT_NO_START" ]; then
+  python3 "$DOCS/bin/siboot"
+fi

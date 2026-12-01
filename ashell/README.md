@@ -34,9 +34,10 @@ Then paste this line into a-Shell and press Return:
 curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh
 ```
 
-and type `siboot`. The first time, the terminal shows the same list; press
-Return. siboot opens its page in a-Shell's browser ([below](#the-app)). Pick the
-app on the Install tab and tap **Install**.
+It installs siboot and opens it; later, type `siboot`. The first time, the
+terminal shows the same list (press Return if it waits). siboot opens its page
+in a-Shell's browser ([below](#the-app)). Pick the app on the Install tab and
+tap **Install**.
 
 The first install pairs this iPhone with siboot: tap **Start pairing**, and a
 Picture in Picture appears: it keeps a-Shell running while you're in Settings,
@@ -58,9 +59,11 @@ certificate). A task iOS cut short says so: run it again with a-Shell in front.
 [`install.sh`](install.sh) downloads [`bin/siboot.zip`](bin) from this
 repository (from jsDelivr where raw.githubusercontent.com is blocked), checks
 it against the SHA-256 the script carries before anything in it runs, keeps it
-in Documents/.siboot/app and puts the `siboot` command in Documents/bin, where
-a-Shell finds commands. The command runs the zip, which Python imports from as
-it is.
+in Documents/.siboot/app, puts the `siboot` command in Documents/bin, where
+a-Shell finds commands, and starts it. The command runs the zip, which Python
+imports from as it is. Started from the install line, siboot gets no terminal
+input (the line is a pipe): quit it from Settings › Quit siboot or with
+Ctrl-C.
 
 | Command | |
 |---|---|
@@ -235,7 +238,7 @@ cd ashell && python3 -c "import sys; sys.path.insert(0, '.'); from siboot import
 ## What's been tested
 
 - **2.0.0** (December 2026), on a Mac, with Python 3.15 and 3.12 and
-  `cryptography` 3.4.8: 106 tests, none skipped. BariStore's engine tests:
+  `cryptography` 3.4.8: 108 tests, none skipped. BariStore's engine tests:
   sign-in against a scripted GrandSlam, the tunnel and TLS-PSK against a
   stand-in iPhone and OpenSSL, JIT serving, the TCP stack against smoltcp,
   code signing against OpenSSL and page for page against the rootshell
@@ -252,15 +255,20 @@ cd ashell && python3 -c "import sys; sys.path.insert(0, '.'); from siboot import
   download there that broke off, a custom IPA and its App ID question, Cancel
   while a popup waits); My apps' refresh,
   SideStore's certificate, the pairing written into apps; and the install line
-  piped into dash against a local server (a bad copy passed over), the command
-  it leaves, `siboot update`, and siboot run from that command, found again
+  piped into dash against a local server (a bad copy passed over, siboot
+  started at its end and quit from its page), the command it leaves,
+  `siboot update`, and siboot run from that command, found again
   from a second one, and quit. The page in a browser at iPhone size, on
   siboot's Python server: every tab, the install up to the pairing popup and
   its Cancel; Tools › Pairing with a stand-in for the pairing (no
   announcement): the code on the page and on the Picture in Picture's canvas,
   its Show Picture in Picture button, Cancel; SideStore's certificate off
   a-Shell; Settings, its log and Quit.
-- **Not yet run in a-Shell on an iPhone**: the install line, `internalbrowser`,
+- **On an iPhone** (the test line, 1 December 2026): the install line, after
+  its heredoc was taken out (a-Shell's `cat` read the terminal and the line
+  hung), and siboot running after it.
+- **Not yet run in a-Shell on an iPhone**: the install line opening siboot,
+  `internalbrowser`,
   `openurl`, the Picture in Picture during pairing, signing and installing,
   the hand-overs, refreshes, JIT, and SideStore's certificate through Safari.
   BariStore runs the same engine in a-Shell (the install line, its page in
