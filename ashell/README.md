@@ -1,0 +1,269 @@
+# siboot for a-Shell
+
+SideInstaller, from a terminal. siboot installs SideInstaller, SideStore,
+LiveContainer + SideStore, Madeira, AltStore or any IPA onto the iPhone it
+runs on, signed with your own Apple Account, from
+[a-Shell](https://apps.apple.com/app/id1473805438) (free, App Store): no
+computer, no certificate, no other app to pair with. It also has SideInstaller's
+tools, in SideInstaller's design: sideloaded apps and their refresh,
+certificates, pairing, JIT, entitlements and sources.
+
+It's a Python program that a-Shell's own Python runs, on
+[BariStore](https://github.com/barismd/BariStore)'s engine for a-Shell
+([below](#how-it-runs-in-a-shell)), and it shows its app as a page in a-Shell's
+own browser. The rootshell build ([`../rootshell`](../rootshell)) stopped
+working when rootshell 1.0.17 took WebAssembly out, and Apple removed Open
+Minis ([`../minis`](../minis)) from the App Store; both are kept, discontinued.
+
+## Running it
+
+Needs iOS 27 or later, Wi-Fi, and, from the App Store, a-Shell and
+[LocalDevVPN](https://apps.apple.com/app/id6755608044). Before the first run:
+
+1. **Developer Mode: On** (Settings › Privacy & Security › Developer Mode, then
+   Restart). Not listed? It shows once siboot is waiting to pair, so turn it on
+   then; the iPhone restarts, and the next run keeps the pairing.
+2. **LocalDevVPN:** on Wi-Fi, open it and tap **Connect**.
+3. **Local Network:** tap **Allow** when a-Shell asks. siboot asks before the
+   first pairing; turned down, it's under Settings › Privacy & Security › Local
+   Network › a-Shell.
+
+Then paste this line into a-Shell and press Return:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh
+```
+
+and type `siboot`. The first time, the terminal shows the same list; press
+Return. siboot opens its page in a-Shell's browser ([below](#the-app)). Pick the
+app on the Install tab and tap **Install**.
+
+The first install pairs this iPhone with siboot: tap **Start pairing**, and a
+Picture in Picture appears: it keeps a-Shell running while you're in Settings,
+and shows the code. Open Settings › Privacy & Security › Developer Mode, scroll
+to the bottom, tap **Pair with siboot**, and enter your passcode, then the
+6-digit code. Go back to a-Shell once Settings says it's paired; siboot keeps
+the pairing and doesn't ask again. Then your Apple Account email, password and
+verification code, and, if the account is on more than one developer team,
+which team signs. siboot keeps the sign-in Apple gives back, never the
+password, and asks again only once that runs out. After the first install,
+trust your Apple Account in Settings › General › VPN & Device Management. A
+free account's apps last 7 days (My apps refreshes them); a paid team's last a
+year.
+
+Keep a-Shell in front while siboot works: iOS stops a-Shell in the background,
+unless a Picture in Picture keeps it running (pairing, and SideStore's
+certificate). A task iOS cut short says so: run it again with a-Shell in front.
+
+[`install.sh`](install.sh) downloads [`bin/siboot.zip`](bin) from this
+repository (from jsDelivr where raw.githubusercontent.com is blocked), checks
+it against the SHA-256 the script carries before anything in it runs, keeps it
+in Documents/.siboot/app and puts the `siboot` command in Documents/bin, where
+a-Shell finds commands. The command runs the zip, which Python imports from as
+it is.
+
+| Command | |
+|---|---|
+| `siboot` | Opens siboot. Typed in another a-Shell window while siboot runs, it opens that one's page. |
+| `siboot update` | Puts the published build in place of this one (also: About › Check for updates, which starts siboot again into it; or the install line again). |
+| `siboot log` | Prints siboot's log, to share when something goes wrong. |
+| `siboot --version` | Its version. |
+
+siboot runs in its a-Shell window until it's quit: Settings › **Quit siboot**,
+`quit` typed in that window, or Ctrl-C.
+
+## The app
+
+SideInstaller's tabs, drawn as SideInstaller draws them (its colours, its art,
+its words), with the gear for Settings at the top. The same page as the
+rootshell build's ([`../rootshell/README.md`](../rootshell#the-app) has every
+tab), with what a-Shell needs:
+
+- a-Shell's browser opens no other app, so **Open**, LiveContainer's
+  certificate link and the links in About go through siboot, which hands them
+  to iOS (a-Shell's `openurl`).
+- It has no share sheet: an exported pairing file or certificate is saved in
+  the Files app, On My iPhone › a-Shell › siboot. **Copy** in Settings › Log
+  uses a-Shell's clipboard.
+- **Pairing** and **Use SideStore's certificate** start a Picture in Picture
+  from your tap, which keeps a-Shell running behind Settings (or SideStore and
+  Safari) and shows the code or what to do next. If iOS closes it, the pairing
+  popup offers it again.
+- SideStore answers its certificate request by opening siboot's address in
+  Safari: the page there says to go back to a-Shell, where siboot asks before
+  it signs with that certificate.
+- Back from the background, the page says **Reconnecting…** while siboot makes
+  its listener again; after an update it reloads by itself.
+
+Each app is signed as SideInstaller signs it, and handed what SideInstaller
+hands it ([`siboot/install.py`](siboot/install.py),
+[`siboot/handoff.py`](siboot/handoff.py)), as in the rootshell build. A custom
+IPA, once installed, is kept under its own name, so a later refresh that signs
+it again still has it.
+
+### How the page is kept to this iPhone, and to itself
+
+([`siboot/web.py`](siboot/web.py))
+
+- Every path starts with 128 random bits, kept from run to run so a page left
+  open finds siboot again. Any app on the iPhone, and any website open in
+  Safari, can reach a loopback port, but none can guess them.
+- The listener is on 127.0.0.1 alone, and the Host header must name the
+  loopback and the port: no DNS rebinding.
+- What's tapped is POSTed as JSON, from the page's own origin when the browser
+  names one, so a form on another site can't send it. The one link others open
+  is the one SideStore opens with its certificate: it only starts a check, and
+  nothing changes until you say yes.
+- The page loads no script from anywhere else, can't be framed, and sends no
+  referrer: its address carries the key. Pictures may come from the sources'
+  own https addresses (their apps' icons and screenshots).
+- Everything it shows from siboot is set as text, never as markup.
+- An answer goes to the question that asked for it and no further: the password
+  is never sent back to the page, and the log never holds an email, a password,
+  a code or the page's key.
+
+## How it runs in a-Shell
+
+a-Shell runs WebAssembly (`wasm`, `wasm3`, `wasmkit`) with no sockets, so the
+rootshell build's `siboot.wasm` can't run there; of a-Shell's runtimes only
+Python and Node have BSD sockets. So this is siboot in Python, on BariStore's
+engine for a-Shell, which BariStore ported from the same Rust core siboot's
+rootshell build runs on ([THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md),
+MIT): HTTP (`http.py`), the pairing host and its announcement
+(`siboot/pairing`), the tunnel, TCP stack and device services, JIT included
+(`siboot/device`), Apple sign-in and the developer portal (`siboot/apple`),
+and code signing (`siboot/sign`). siboot's own are the rootshell build's Rust
+written again in Python: the app (`app.py`: its state, the install's steps,
+the tools), what SideInstaller does for each app (`catalog.py` downloads,
+`install.py` signs, `handoff.py` hands over), sources (`sources.py`), the page
+(`web.py`, `web.html`, SideInstaller's art in `siboot/assets`), the update
+(`update.py`) and the commands (`main.py`, `command.py`). It needs nothing but
+Python's standard library and `cryptography`, both of which a-Shell ships
+(`cryptography` 3.4.8, built without Rust: only what that version has is
+used).
+
+What siboot relies on in a-Shell, as BariStore found it (in a-Shell's source,
+and on its owner's iPhone):
+
+- `sh` without `-c` is dash, so the piped install line runs; it has no `exit`
+  or `cd` (they'd act on the window) and no `python3 -c`. `$HOME` can't be
+  written; Documents can. A file in Documents/bin that starts with
+  `#!/usr/bin/env python3` is a command.
+- Python runs a-Shell's commands through `subprocess`: `internalbrowser` (the
+  window's own browser, where the page lives), `openurl`, `pbcopy`, `ifconfig`.
+- a-Shell runs in the background only while it plays media: a Picture in
+  Picture of a canvas, requested on the paused video before it plays, inside
+  the tap (a-Shell's browser would play it full screen otherwise).
+- iOS takes a suspended app's sockets: siboot asks its own address every 3 s
+  and makes the listener again when it stops answering.
+- `shutil.rmtree` hung the whole program in a-Shell: siboot deletes files one
+  by one.
+
+### Pairing in a-Shell
+
+iOS 27 lists a host under Settings › Privacy & Security › Developer Mode ›
+"Pair with …" when it advertises `_remotepairing-pairable-host._tcp`, and then
+dials it to pair. a-Shell has no multicast entitlement and declares no Bonjour
+services, so the rootshell build's multicast announcement is refused. What gets
+through, as BariStore found on an iPhone 14 with iOS 27.2.1: the same
+announcement sent as unicast datagrams to port 5353 of this iPhone's own Wi-Fi
+address, of the Wi-Fi subnet's broadcast address and of its IPv6 addresses.
+mDNSResponder takes them while it has a question open, which Settings'
+Developer Mode page has, so siboot sends them every second while it waits,
+with a new host identity for each pairing, and withdraws them afterwards. The
+code is made when Settings asks for it and shown on the page and in the
+Picture in Picture (a-Shell can't post a notification); a mistyped code means
+a new one at the next try, three tries in all.
+
+### Where GitHub is blocked
+
+iOS runs one VPN at a time, and from the first step on it has to be
+LocalDevVPN. Where GitHub is blocked (mainland China, Iran), it's reached only
+through another VPN. So while LocalDevVPN isn't on yet, Install gets the app
+first, over whatever VPN is on, then asks to connect LocalDevVPN. siboot keeps
+each download: when GitHub can't be reached, it installs the copy it kept. A
+custom IPA from Files needs no download at all, and the install line itself
+falls back to jsDelivr.
+
+## Building
+
+```sh
+python3 ashell/build.py
+```
+
+writes `bin/siboot.zip` (the same bytes from the same files) and puts its
+SHA-256 and version into `install.sh`. The version is `VERSION` in
+`siboot/__init__.py`.
+
+Pushing main publishes it: `install.sh` and `bin/siboot.zip` are read from it
+(`BRANCH`), by the install line and by `siboot update`. raw.githubusercontent.com
+caches each file for about 5 minutes and jsDelivr for 12 hours, so after a
+push, purge both on jsDelivr
+(`https://purge.jsdelivr.net/gh/FrizzleM/siboot@main/ashell/install.sh` and
+`…/ashell/bin/siboot.zip`). A copy that doesn't match install.sh's SHA-256 is
+passed over for the next host.
+
+## Tests
+
+```sh
+cd ashell
+for t in tests/test_*.py; do python3 -I "$t"; done
+```
+
+They want Python 3.13 or later (the stand-in iPhone's TLS-PSK uses `ssl`'s PSK
+callbacks; the rest also runs on 3.12), `cryptography` (a-Shell's 3.4.8 is
+what they're run with), and OpenSSL 3 and `dash` on the PATH. With these three
+set, the Python is checked against Rust, else those tests skip:
+
+```sh
+# SRP, SipHash and OPACK against the rootshell build's own code
+mkdir -p tests/peers/oracle/main-src
+for f in srp.rs siphash.rs pairing/opack.rs; do cp ../rootshell/src/$f tests/peers/oracle/main-src/; done
+(cd tests/peers/oracle && cargo build --release)    # ORACLE=tests/peers/oracle/target/release/oracle
+(cd tests/peers/smolpeer && cargo build --release)  # SMOLPEER=…/smolpeer: the TCP stack against smoltcp
+(cd ../rootshell && cargo build)                    # SIBOOT_RUST=../rootshell/target/debug/siboot: signatures
+```
+
+`SIBOOT_HOME` moves Documents/.siboot, and `SIBOOT_DEVICE=host:port` points
+siboot at a stand-in iPhone (it passes the Wi-Fi and LocalDevVPN check).
+siboot runs from its source too, its page at the address it prints:
+
+```sh
+cd ashell && python3 -c "import sys; sys.path.insert(0, '.'); from siboot import launcher; sys.exit(launcher.run([]))"
+```
+
+## What's been tested
+
+- **2.0.0** (December 2026), on a Mac, with Python 3.15 and 3.12 and
+  `cryptography` 3.4.8: 106 tests, none skipped. BariStore's engine tests:
+  sign-in against a scripted GrandSlam, the tunnel and TLS-PSK against a
+  stand-in iPhone and OpenSSL, JIT serving, the TCP stack against smoltcp,
+  code signing against OpenSSL and page for page against the rootshell
+  build's Rust signer, SRP, SipHash and OPACK against the rootshell build's
+  Rust, and a whole pairing: the announcement to a stand-in mDNSResponder, a
+  mock iPhone tapping it and typing the code. siboot's: the rootshell build's
+  Rust tests, ported; each app signed with a stand-in developer portal
+  (SideStore's group and `ALTCertificate.p12`, AltStore's sealed pairing,
+  LiveContainer's SideStore inside, Madeira's Increased Memory Limit, a free
+  team out of App IDs); every hand-over written into a stand-in container;
+  downloads checked and kept; sources; the page's server (its key, Host and
+  Origin checks, uploads, actions); installs through all eight steps
+  (SideStore, the IPA got before LocalDevVPN where GitHub is blocked and a
+  download there that broke off, a custom IPA and its App ID question, Cancel
+  while a popup waits); My apps' refresh,
+  SideStore's certificate, the pairing written into apps; and the install line
+  piped into dash against a local server (a bad copy passed over), the command
+  it leaves, `siboot update`, and siboot run from that command, found again
+  from a second one, and quit. The page in a browser at iPhone size, on
+  siboot's Python server: every tab, the install up to the pairing popup and
+  its Cancel; Tools › Pairing with a stand-in for the pairing (no
+  announcement): the code on the page and on the Picture in Picture's canvas,
+  its Show Picture in Picture button, Cancel; SideStore's certificate off
+  a-Shell; Settings, its log and Quit.
+- **Not yet run in a-Shell on an iPhone**: the install line, `internalbrowser`,
+  `openurl`, the Picture in Picture during pairing, signing and installing,
+  the hand-overs, refreshes, JIT, and SideStore's certificate through Safari.
+  BariStore runs the same engine in a-Shell (the install line, its page in
+  a-Shell's browser, pairing with the Picture in Picture, sign-in, signing and
+  installing, a refresh from a Shortcut, seen working on its owner's iPhone);
+  the zip siboot imports from is new to it.

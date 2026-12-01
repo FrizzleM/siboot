@@ -1,0 +1,71 @@
+"""What siboot asks of a-Shell itself, through its own commands (Python's
+subprocess runs them in a-Shell; read in holzschu/a-shell, 2026-11-30):
+
+* `internalbrowser URL`: a-Shell's own web view, where the page lives. It
+  must: a-Shell keeps running only while it is in front, or while media
+  it plays plays (the pairing's Picture in Picture), and Safari would leave
+  it in the background with nothing playing.
+* `openurl URL`: UIApplication.open, for another app's URL scheme
+  (livecontainer://, shortcuts://). a-Shell's web view loads every address
+  itself and opens no other app, so the page cannot.
+* `pbcopy`: the clipboard (the web view's clipboard API does not work in
+  a-Shell's browser; the pairing lab used pbcopy on the device).
+* `isForeground`: 0 while this window's scene is in front. Run from one of
+  Python's threads it finds no window session and answers 0 every time
+  (ExtraCommands.swift: `guard … else { return 0 }`), so it is no proof.
+
+After openurl, a-Shell leaving the front is how siboot knows the app
+opened: the page says when it went hidden (a beacon on visibilitychange),
+and a gap in time says iOS stopped a-Shell meanwhile (BariStore 1.2.4-alpha.1
+and alpha.3: LiveContainer opened, siboot said it did not)."""
+
+import os
+import subprocess
+import time
+
+
+def is_ashell():
+    """a-Shell names itself in TERM_PROGRAM (Util/CommandEnvironment.swift)."""
+    return os.environ.get("TERM_PROGRAM") == "a-Shell"
+
+
+def _run(args, timeout=10, data=None):
+    """The command's exit status, or None outside a-Shell (tests, a
+    computer). a-Shell's commands are no files on a PATH: they are run
+    through subprocess by name, as `ifconfig` was on the device."""
+    if not is_ashell():
+        return None
+    try:
+        return subprocess.run(args, input=data, capture_output=True, timeout=timeout).returncode
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def copy(text):
+    """Puts `text` on the clipboard; whether it could."""
+    return _run(["pbcopy"], data=text.encode()) == 0
+
+
+def show_page(url):
+    """Opens the page in a-Shell's own web view; whether it could."""
+    return _run(["internalbrowser", url]) == 0
+
+
+def open_url(url, hidden_at=lambda: 0.0):
+    """Hands `url` to iOS; whether the app it names opened: within four
+    seconds the page went hidden (`hidden_at()`: when it last did, wall
+    time), isForeground said a-Shell is not in front, or a-Shell was stopped
+    meanwhile."""
+    sent = time.time()
+    if _run(["openurl", url]) is None:
+        return False
+    last = time.monotonic()
+    for _ in range(16):
+        time.sleep(0.25)
+        if hidden_at() >= sent:
+            return True
+        now = time.monotonic()
+        if now - last > 1.5 or _run(["isForeground"]) == 1 or time.monotonic() - now > 1.5:
+            return True
+        last = time.monotonic()
+    return hidden_at() >= sent

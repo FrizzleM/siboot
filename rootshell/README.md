@@ -1,5 +1,10 @@
 # siboot for rootshell
 
+> [!NOTE]
+> **Discontinued.** rootshell 1.0.17 (28 November 2026) took WebAssembly out, which this build runs
+> on, so it no longer starts in a current rootshell. siboot runs in a-Shell now:
+> [`../ashell`](../ashell#readme). This build is kept as it was at siboot 1.0.0.
+
 SideInstaller, from a terminal. siboot installs SideInstaller, SideStore,
 LiveContainer + SideStore, Madeira, AltStore or any IPA onto the iPhone it
 runs on, signed with your own Apple Account, from

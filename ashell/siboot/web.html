@@ -1,0 +1,1918 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#050b18">
+<link rel="icon" href="assets/SibootLogo.png">
+<link rel="apple-touch-icon" href="assets/SibootLogo.png">
+<title>siboot</title>
+<!--
+  siboot's app, served by siboot itself on this iPhone's loopback (web.py)
+  while it runs in a-Shell, and shown in a-Shell's own browser:
+  SideInstaller's Install, My apps, Tools and About tabs and its Settings, in
+  SideInstaller's design (Theme.swift in FrizzleM/SideInstaller). It polls
+  api/state, sends taps to api/action, uploads an IPA to api/upload and reads
+  api/log. What it shows from siboot is set as text, never parsed as markup.
+
+  a-Shell's browser opens no other app and has no share sheet or clipboard
+  for the page: siboot opens links (`open_url`), saves files in the Files
+  app (`save_file`) and copies (`copy`) for it. iOS stops a-Shell when it
+  isn't in front unless it plays something: while pairing waits for Settings
+  (and SideStore for its certificate), a Picture in Picture of a canvas keeps
+  it running and shows the code (BariStore's way).
+
+  Each state is drawn anew and patched into the page (`morph`), so elements
+  that stay keep their place and their transitions; new ones fade in, gone
+  ones fold away, and what they push moves there (`flip`).
+-->
+<style>
+:root {
+  --page: #050b18; --card: #0d1524; --raised: #141e31;
+  --control: rgb(185 211 249 / .07); --hairline: rgb(185 211 249 / .1); --hairline2: rgb(185 211 249 / .17);
+  --muted: #7f8da5; --navy: #09328f; --blue: #2669ed; --accent: #60a7fd;
+  --positive: #4cc38a; --warning: #e5a140; --negative: #e5484d;
+  --text: #f3f6fb; --secondary: rgb(226 233 245 / .64);
+  --r-control: 12px; --r-card: 20px; --r-popup: 24px;
+  --tabbar: 50px;
+  --ease: cubic-bezier(.2, .85, .25, 1);
+  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; background: var(--page); }
+body {
+  margin: 0; min-height: 100vh; color: var(--text); font: 17px/1.35 var(--sans);
+  background: var(--page) radial-gradient(130% 480px at 50% 0, rgb(9 50 143 / .4), rgb(9 50 143 / 0)) no-repeat;
+  -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent;
+}
+body.locked { overflow: hidden; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; -webkit-user-select: none; user-select: none; }
+p { margin: 0; }
+a { color: var(--accent); text-decoration: none; }
+
+#view {
+  max-width: 600px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px;
+  padding: calc(env(safe-area-inset-top) + 8px) max(20px, env(safe-area-inset-right))
+           calc(var(--tabbar) + env(safe-area-inset-bottom) + 28px) max(20px, env(safe-area-inset-left));
+}
+.slot { display: flex; flex-direction: column; gap: 16px; }
+.slot:empty { display: none; }
+
+/* A page coming in: its parts rise in one after another (SideInstaller's
+   cascade); a tool page slides in from the side it's reached from. */
+#view.enter > .slot { animation: .55s var(--ease) both; animation-delay: calc(var(--i) * 45ms); }
+#view.enter.fade > .slot { animation-name: rise; }
+#view.enter.push > .slot { animation-name: push-in; animation-delay: calc(var(--i) * 25ms); }
+#view.enter.pop > .slot { animation-name: pop-in; animation-delay: calc(var(--i) * 25ms); }
+#view.enter .tool-tile { animation: tile-in .55s var(--ease) both; animation-delay: calc(var(--t) * 40ms + 80ms); }
+@keyframes rise { from { opacity: 0; transform: translateY(16px); } }
+@keyframes push-in { from { opacity: 0; transform: translateX(40px); } }
+@keyframes pop-in { from { opacity: 0; transform: translateX(-40px); } }
+@keyframes tile-in { from { opacity: 0; transform: translateY(14px) scale(.95); } }
+
+.icon { width: 1.25em; height: 1.25em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8;
+        stroke-linecap: round; stroke-linejoin: round; }
+.accent { color: var(--accent); } .muted { color: var(--muted); } .positive { color: var(--positive); }
+.warning { color: var(--warning); } .negative { color: var(--negative); }
+.grow { flex: 1; min-width: 0; }
+.strong { font-weight: 600; }
+.meta { color: var(--secondary); font-size: 13px; }
+.break { overflow-wrap: anywhere; }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.topbar { display: flex; align-items: center; justify-content: space-between; min-height: 40px; }
+.round { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--hairline); background: var(--control);
+         display: grid; place-items: center; padding: 0; }
+.round .icon { width: 21px; height: 21px; transition: transform .5s var(--ease); }
+.round:active .icon { transform: rotate(60deg); }
+.back { display: inline-flex; align-items: center; gap: 2px; background: none; border: 0; color: var(--accent);
+        font-size: 17px; padding: 6px 8px 6px 0; }
+.back .icon { width: 22px; height: 22px; stroke-width: 2.2; transition: transform .25s var(--ease); }
+.back:active .icon { transform: translateX(-3px); }
+
+.brand { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 16px; }
+.brand .tile { width: 72px; height: 72px; border-radius: 19px; border: 1px solid var(--hairline); object-fit: cover;
+               background: var(--card); }
+.brand .titles { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.brand h1 { margin: 0; font-size: 34px; line-height: 1.1; font-weight: 600; }
+.brand .sub { color: var(--secondary); font-size: 15px; margin-top: -4px; }
+.dotline { display: inline-flex; align-items: center; gap: 8px; font-size: 15px; color: var(--secondary); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; transition: color .5s; }
+.page-title { text-align: center; font-size: 34px; font-weight: 500; margin: 0; padding-top: 4px; }
+
+.card { background: var(--card); border: 1px solid var(--hairline); border-radius: var(--r-card); padding: 20px;
+        display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.card > p:not([class]) { font-size: 16px; }
+.section-title { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 600; }
+.section-title .icon { color: var(--accent); }
+.section-toggle { display: flex; align-items: center; justify-content: space-between; background: none; border: 0;
+                  padding: 0; width: 100%; text-align: left; }
+.chev { transition: transform .35s var(--ease); }
+[aria-expanded="true"] > .chev { transform: rotate(90deg); }
+
+.field { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 10px 16px;
+         border-radius: var(--r-control); background: var(--control); border: 1px solid var(--hairline); text-align: left; }
+.field.picker { padding-left: 10px; }
+.field:disabled { opacity: .5; }
+.input { font-size: 17px; outline: none; -webkit-appearance: none; appearance: none; }
+.input::placeholder { color: var(--muted); }
+.input:focus { border-color: rgb(96 167 253 / .55); background: rgb(185 211 249 / .1); }
+.appicon { width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--hairline); flex: none;
+           object-fit: cover; background: var(--raised); }
+.appicon.big { width: 60px; height: 60px; border-radius: 15px; }
+.pick { position: relative; cursor: pointer; }
+.pick input { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+
+.menu { border-radius: 14px; background: var(--raised); border: 1px solid var(--hairline2); overflow: hidden;
+        box-shadow: 0 14px 36px rgb(0 0 0 / .45); transform-origin: top center; }
+.menu button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 14px; background: none;
+               border: 0; border-bottom: 1px solid var(--hairline); text-align: left; font-size: 17px;
+               transition: background-color .2s; }
+.menu button:active { background: var(--control); }
+.menu button:last-child { border-bottom: 0; }
+.menu .tick { margin-left: auto; color: var(--accent); }
+
+/* The selection slides between the segments. */
+.seg { position: relative; display: flex; padding: 2px; border-radius: 9px; background: rgb(118 118 128 / .24); }
+.seg .thumb { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / var(--n));
+              border-radius: 7px; background: rgb(99 99 102 / .85); box-shadow: 0 3px 8px rgb(0 0 0 / .15);
+              transform: translateX(calc(var(--i) * 100%)); transition: transform .38s var(--ease); }
+.seg button { position: relative; flex: 1; border: 0; background: none; padding: 7px 8px; border-radius: 7px;
+              font-size: 13px; font-weight: 600; transition: opacity .2s; }
+.seg button:disabled { opacity: .5; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border-radius: var(--r-control);
+       border: 1px solid var(--hairline); background: var(--control); min-height: 44px; padding: 0 16px;
+       font-size: 15px; font-weight: 500; text-align: center; }
+.btn.primary { width: 100%; min-height: 52px; padding: 0 20px; background: var(--blue); border-color: transparent;
+               color: #fff; font-size: 17px; font-weight: 600; }
+.btn.primary:disabled { background: var(--control); color: var(--muted); opacity: 1; }
+.btn.small { min-height: 32px; padding: 0 12px; border-radius: 8px; font-size: 13px; flex: none; }
+.btn.danger { color: var(--negative); }
+.btn:disabled { opacity: .4; cursor: default; }
+.btn, .field, .tool-tile, .row, .round, .linkish, .x {
+  transition: transform .22s var(--ease), background-color .3s, color .3s, opacity .3s, border-color .3s, filter .22s;
+}
+.btn:active:not(:disabled), .tool-tile:active, .row.choice:active, .field.picker:active:not(:disabled),
+.round:active, .pick:active { transform: scale(.97); filter: brightness(1.12); }
+.btns { display: flex; flex-wrap: wrap; gap: 8px; }
+.btns .btn:not(.small) { flex: 1 1 auto; }
+.linkish { background: none; border: 0; padding: 0; color: var(--accent); font-size: 15px; font-weight: 500;
+           display: inline-flex; align-items: center; gap: 4px; }
+.linkish:active { opacity: .6; }
+
+.rows { display: flex; flex-direction: column; border-radius: var(--r-control); border: 1px solid var(--hairline);
+        background: rgb(185 211 249 / .025); overflow: hidden; }
+.row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 10px 14px;
+       text-align: left; background: none; border: 0; border-bottom: 1px solid var(--hairline); }
+.row:last-child { border-bottom: 0; }
+.row.choice.on { background: rgb(96 167 253 / .08); }
+.row .k { color: var(--secondary); flex: none; }
+.row .v { margin-left: auto; text-align: right; overflow-wrap: anywhere; min-width: 0; }
+.row input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--blue); flex: none; margin: 0; }
+.row .text { display: flex; flex-direction: column; gap: 2px; }
+
+.badge { display: inline-block; margin-left: 8px; padding: 2px 7px; border-radius: 6px; font-size: 12px;
+         font-weight: 600; color: var(--accent); background: rgb(96 167 253 / .12); vertical-align: 1px; }
+.subhead { font-size: 13px; font-weight: 600; color: var(--secondary); margin-top: 4px; }
+.or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; }
+.or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
+.linkrow { display: flex; gap: 8px; }
+.linkrow .input { flex: 1; min-width: 0; }
+.error { color: var(--negative); font-size: 15px; overflow-wrap: anywhere; }
+.footer { text-align: center; color: var(--muted); font-size: 12px; padding-top: 8px; }
+.req { display: flex; gap: 12px; align-items: flex-start; }
+.req .icon { width: 26px; height: 26px; margin-top: 1px; }
+.req .text { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+
+.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.step { position: relative; display: flex; align-items: center; gap: 12px; padding: 6px 0; font-size: 15px;
+        color: var(--muted); transition: color .4s; }
+.step .mark { width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--hairline2);
+              display: grid; place-items: center; flex: none;
+              transition: background-color .4s var(--ease), border-color .4s, color .4s; }
+.step .mark > * { grid-area: 1 / 1; }
+.step .mark .icon { width: 13px; height: 13px; stroke-width: 2.8; }
+.step .mark .spinner { width: 22px; height: 22px; }
+.step.active, .step.waiting { color: var(--text); font-weight: 600; }
+.step.active .mark { border-color: transparent; }
+.step.waiting .mark { border-color: var(--warning); }
+.step.waiting .mark::after { content: ""; grid-area: 1 / 1; width: 8px; height: 8px; border-radius: 50%;
+                             background: var(--warning); }
+.step.done { color: var(--secondary); }
+.step.done .mark { background: var(--positive); border-color: transparent; color: #03150c; }
+.step.failed { color: var(--negative); font-weight: 600; }
+.step.failed .mark { background: var(--negative); border-color: transparent; color: #fff; }
+.step:not(:last-child)::after { content: ""; position: absolute; left: 10.25px; top: 29px; height: 10px; width: 1.5px;
+                                background: var(--hairline2); transition: background-color .4s; }
+.step.done:not(:last-child)::after { background: rgb(76 195 138 / .5); }
+.progress-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.status { display: flex; flex-direction: column; gap: 8px; }
+
+.spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgb(96 167 253 / .22);
+           border-top-color: var(--accent); animation: spin .8s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.bar { height: 4px; border-radius: 2px; background: var(--control); overflow: hidden; }
+.bar > div { height: 100%; border-radius: 2px; background: var(--accent); transition: width .6s var(--ease); }
+.bar.indet > div { width: 35%; animation: indet 1.3s ease-in-out infinite; }
+@keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.tool-tile { position: relative; aspect-ratio: 1; display: flex; flex-direction: column; align-items: center;
+             justify-content: center; gap: 12px; padding: 12px; border-radius: var(--r-card); background: var(--card);
+             border: 1px solid var(--hairline); font-size: 17px; font-weight: 500; text-align: center; }
+.tool-tile img { width: 64px; height: 64px; border-radius: 16px; border: 1px solid var(--hairline); }
+.count { position: absolute; top: 12px; right: 12px; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px;
+         background: var(--warning); color: #fff; font-size: 13px; font-weight: 600; display: grid; place-items: center; }
+
+.task { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: var(--r-control);
+        background: var(--control); border: 1px solid var(--hairline); transition: border-color .4s, background-color .4s; }
+.task.ok { border-color: rgb(76 195 138 / .35); background: rgb(76 195 138 / .06); }
+.task.bad { border-color: rgb(229 72 77 / .42); background: rgb(229 72 77 / .06); }
+.task .line { display: flex; gap: 10px; align-items: flex-start; }
+.task .line > .icon { width: 20px; height: 20px; margin-top: 1px; }
+.task .msg { font-size: 15px; overflow-wrap: anywhere; }
+.x { background: none; border: 0; color: var(--muted); padding: 0; margin-left: auto; display: grid; }
+.x .icon { width: 18px; height: 18px; }
+
+#tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; justify-content: center;
+          padding-bottom: env(safe-area-inset-bottom); background: rgb(13 21 36 / .84);
+          -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
+          border-top: 1px solid var(--hairline); }
+#tabbar button { flex: 1; max-width: 200px; height: var(--tabbar); background: none; border: 0; display: flex;
+                 flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--muted);
+                 font-size: 10px; font-weight: 500; transition: color .3s; }
+#tabbar button .icon { width: 25px; height: 25px; transition: transform .35s var(--ease); }
+#tabbar button.on { color: var(--accent); }
+#tabbar button:active .icon { transform: scale(.88); }
+
+/* Popups: the backdrop fades; a popup rises in, sinks out, and one that
+   replaces another crosses over it in the same place. */
+#overlay { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center;
+           padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 16px);
+           background: rgb(0 0 0 / .55); opacity: 0; visibility: hidden;
+           transition: opacity .3s var(--ease), visibility 0s linear .3s; }
+#overlay.show { opacity: 1; visibility: visible; transition: opacity .3s var(--ease); }
+#overlay > * { grid-area: 1 / 1; }
+.popup { width: 100%; max-width: 420px; max-height: 100%; overflow-y: auto; background: var(--raised);
+         border: 1px solid var(--hairline); border-radius: var(--r-popup); padding: 24px; display: flex;
+         flex-direction: column; gap: 14px; box-shadow: 0 24px 60px rgb(0 0 0 / .5);
+         animation: popup-in .42s var(--ease) both; }
+.popup.out { animation: popup-out .24s ease-in both; pointer-events: none; }
+@keyframes popup-in { from { opacity: 0; transform: translateY(18px) scale(.95); } }
+@keyframes popup-out { to { opacity: 0; transform: translateY(8px) scale(.97); } }
+.popup .head { display: flex; align-items: center; gap: 12px; }
+.popup .head img { width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--hairline); flex: none; }
+.popup .head > .icon { width: 30px; height: 30px; }
+.popup h2 { margin: 0; font-size: 20px; line-height: 1.2; font-weight: 600; }
+.popup .msg { color: var(--secondary); font-size: 15px; overflow-wrap: anywhere; }
+.popup .actions { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.popup .actions .btn { width: 100%; }
+ol.guide { margin: 0; padding: 0; list-style: none; counter-reset: g; display: flex; flex-direction: column; gap: 10px; }
+ol.guide li { counter-increment: g; display: flex; gap: 12px; font-size: 15px; }
+ol.guide li::before { content: counter(g); flex: none; width: 24px; height: 24px; border-radius: 50%;
+                      background: var(--control); border: 1px solid var(--hairline); display: grid; place-items: center;
+                      font-size: 13px; font-weight: 600; color: var(--accent); }
+ul.notes { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+.bigcode { font: 600 40px/1 var(--mono); letter-spacing: 6px; text-align: center; padding: 16px 0;
+           border-radius: var(--r-control); background: var(--control); border: 1px solid var(--hairline); }
+.otp-wrap { position: relative; display: block; }
+.otp { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; font-size: 16px; caret-color: transparent; }
+.boxes { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+.box { height: 52px; border-radius: 10px; background: var(--control); border: 1px solid var(--hairline);
+       display: grid; place-items: center; font: 600 24px var(--mono);
+       transition: border-color .2s, transform .25s var(--ease), background-color .2s; }
+.box.on { border-color: var(--accent); transform: translateY(-2px); background: rgb(96 167 253 / .08); }
+
+/* Settings slides up over the dimmed app, and back down. */
+#sheet { position: fixed; inset: 0; z-index: 30; visibility: hidden; background: rgb(0 0 0 / 0);
+         transition: background-color .4s var(--ease), visibility 0s linear .45s; }
+#sheet.show { visibility: visible; background: rgb(0 0 0 / .5); transition: background-color .4s var(--ease); }
+.sheet { position: absolute; left: 0; right: 0; bottom: 0; top: calc(env(safe-area-inset-top) + 10px); overflow-y: auto;
+         background: var(--page); border-radius: 14px 14px 0 0; border-top: 1px solid var(--hairline);
+         overscroll-behavior: contain; transform: translateY(100%); transition: transform .45s var(--ease); }
+#sheet.show .sheet { transform: none; }
+.sheet-bar { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
+             padding: 14px 20px; background: rgb(5 11 24 / .9); border-bottom: 1px solid var(--hairline);
+             -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.sheet-bar h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.sheet-bar .linkish { justify-self: end; font-size: 17px; font-weight: 600; }
+.sheet-body { max-width: 600px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px;
+              padding: 20px 20px calc(env(safe-area-inset-bottom) + 28px); }
+
+pre.log { margin: 0; max-height: 50vh; overflow: auto; font: 11px/1.45 var(--mono); white-space: pre-wrap;
+          word-break: break-word; padding: 12px; border-radius: var(--r-control); background: rgb(0 0 0 / .3);
+          border: 1px solid var(--hairline); color: var(--secondary); }
+.desc { white-space: pre-wrap; font-size: 15px; color: var(--secondary); overflow-wrap: anywhere; }
+.shots { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x mandatory; }
+.shots img { height: 280px; border-radius: 14px; border: 1px solid var(--hairline); flex: none; scroll-snap-align: start;
+             background: var(--raised); }
+.center { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; padding: 40px 8px;
+          animation: rise .5s var(--ease) both .15s; }
+
+#toast { position: fixed; left: 50%; z-index: 50; width: max-content; max-width: min(92vw, 520px);
+         bottom: calc(var(--tabbar) + env(safe-area-inset-bottom) + 14px); padding: 12px 16px; border-radius: 14px;
+         background: var(--raised); border: 1px solid var(--hairline2); font-size: 15px;
+         box-shadow: 0 12px 32px rgb(0 0 0 / .45); pointer-events: none;
+         opacity: 0; visibility: hidden; transform: translate(-50%, 16px) scale(.98);
+         transition: opacity .25s, transform .4s var(--ease), visibility 0s linear .4s; }
+#toast.show { opacity: 1; visibility: visible; transform: translate(-50%, 0);
+              transition: opacity .25s, transform .4s var(--ease); }
+#toast.bad { border-color: rgb(229 72 77 / .55); }
+
+/* The Picture in Picture's source: rendered (never inside anything hidden), but too small and faint to see. */
+#pipwrap { position: fixed; right: 0; bottom: 0; width: 2px; height: 2px; overflow: hidden; opacity: .02; pointer-events: none; }
+#pipwrap canvas, #pipwrap video { width: 2px; height: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  #view.enter > .slot, #view.enter .tool-tile, .center { animation-name: fade !important; animation-delay: 0s !important; }
+  .popup { animation-name: fade; }
+  .sheet { transition: none; }
+  .spinner { animation-duration: 2.4s; }
+  .bar.indet > div { animation: none; width: 100%; opacity: .4; }
+}
+@keyframes fade { from { opacity: 0; } }
+</style>
+</head>
+<body>
+<main id="view"></main>
+<nav id="tabbar" aria-label="Tabs"></nav>
+<div id="sheet"></div>
+<div id="overlay" role="dialog" aria-modal="true"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="pipwrap" aria-hidden="true"><canvas id="pipcv" width="640" height="352"></canvas><video id="pipvid" muted playsinline webkit-playsinline autopictureinpicture></video></div>
+<script>
+(() => {
+'use strict';
+
+// ------------------------------------------------------------------ pieces
+
+const SVG = 'http://www.w3.org/2000/svg';
+const EVENTS = ['click', 'input', 'change', 'keydown', 'error'];
+
+/**
+ * An element, its properties, and its children (strings become text).
+ * Handlers are kept as `on…` properties, so a patch can hand an element
+ * that stays the handlers of the state drawn now.
+ */
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style') el.style.cssText = v;
+    else if (k.startsWith('on')) { (el._on = el._on || {})[k.slice(2)] = v; el[k] = v; }
+    else if (k === 'value') { el.value = v; el._value = v; }
+    else if (k === 'checked' || k === 'disabled') el[k] = true;
+    else el.setAttribute(k, v === true ? '' : String(v));
+  }
+  add(el, kids);
+  return el;
+}
+
+function add(el, kids) {
+  for (const k of kids) {
+    if (k == null || k === false || k === '') continue;
+    if (Array.isArray(k)) add(el, k);
+    else el.append(k instanceof Node ? k : document.createTextNode(String(k)));
+  }
+}
+
+function nodesOf(built) {
+  const f = document.createDocumentFragment();
+  add(f, [built]);
+  return Array.from(f.childNodes);
+}
+
+const ICONS = {
+  install: 'M12 4v10M7.5 9.5 12 14l4.5-4.5M4.5 14.5V18a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3.5',
+  tools: 'M3.5 9.5h17v10h-17zM9 9.5V7a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 7v2.5M3.5 14h17M10.5 14v1.5h3V14',
+  about: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 11v5.5M12 7.6v.01',
+  back: 'M14.5 5.5 8 12l6.5 6.5',
+  chevron: 'M9.5 5.5 16 12l-6.5 6.5',
+  updown: 'M8 9.5l4-4 4 4M8 14.5l4 4 4-4',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+  close: 'M6.5 6.5l11 11M17.5 6.5l-11 11',
+  refresh: 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.5H15',
+  file: 'M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5',
+  link: 'M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1',
+  share: 'M12 14.5V3.5M7.5 7.5 12 3l4.5 4.5M5 11.5V19a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19v-7.5',
+  power: 'M12 3.5v8M7.1 6.3a7.5 7.5 0 1 0 9.8 0',
+  warn: 'M12 4 2.8 19.5h18.4zM12 10v4.5M12 17v.01',
+  seal: 'M12 3l2.2 1.6 2.7-.1.8 2.6 2.2 1.6-.9 2.6.9 2.6-2.2 1.6-.8 2.6-2.7-.1L12 21l-2.2-1.6-2.7.1-.8-2.6-2.2-1.6.9-2.6-.9-2.6 2.2-1.6.8-2.6 2.7.1zM8.6 12l2.4 2.4 4.4-4.5',
+  plus: 'M12 5v14M5 12h14',
+  out: 'M8 16 16 8M9.5 8H16v6.5',
+  lock: 'M6.5 11h11v9h-11zM9 11V8a3 3 0 0 1 6 0v3',
+  bolt: 'M13 3 5.5 13.5H11L10 21l7.5-10.5H12z',
+  phone: 'M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3zM11 18h2',
+  person: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5a7.5 7.5 0 0 1 15 0',
+  list: 'M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01',
+  sliders: 'M4 7h9M17 7h3M15 5v4M4 17h3M11 17h9M9 15v4M4 12h3M11 12h9M9 10v4',
+  heart: 'M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z',
+};
+
+/** Four app tiles, for My apps (SideInstaller's square.grid.2x2). */
+ICONS.apps = [[4, 4], [13.5, 4], [4, 13.5], [13.5, 13.5]].map(([x, y]) => `M${x + 1.8} ${y}h2.9a1.8 1.8 0 0 1 1.8 1.8v2.9` +
+  'a1.8 1.8 0 0 1-1.8 1.8h-2.9a1.8 1.8 0 0 1-1.8-1.8v-2.9a1.8 1.8 0 0 1 1.8-1.8z').join('');
+
+/** SideInstaller's gearshape, drawn as eight teeth around a hole. */
+ICONS.gear = (() => {
+  let d = '';
+  const n = 8, outer = 9.6, inner = 7.3, w = Math.PI / n;
+  for (let i = 0; i < n; i++) {
+    const a = i * 2 * w;
+    for (const [r, t] of [[inner, a - w * .7], [outer, a - w * .36], [outer, a + w * .36], [inner, a + w * .7]]) {
+      d += (d ? 'L' : 'M') + (12 + r * Math.cos(t)).toFixed(2) + ' ' + (12 + r * Math.sin(t)).toFixed(2);
+    }
+  }
+  return d + 'zM12 15.1a3.1 3.1 0 1 0 0-6.2 3.1 3.1 0 0 0 0 6.2z';
+})();
+
+function icon(name, cls) {
+  const s = document.createElementNS(SVG, 'svg');
+  s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('class', 'icon' + (cls ? ' ' + cls : ''));
+  s.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS(SVG, 'path');
+  p.setAttribute('d', ICONS[name] || '');
+  s.append(p);
+  return s;
+}
+
+const card = (...kids) => h('section', {class: 'card'}, kids);
+const sectionTitle = (ic, text, extra) => h('div', {class: 'section-title'}, icon(ic), h('span', {class: 'grow'}, text), extra);
+const spinner = () => h('span', {class: 'spinner', 'aria-hidden': 'true'});
+const meta = (...kids) => h('p', {class: 'meta'}, kids);
+const kv = (k, v) => v == null || v === '' ? null : h('div', {class: 'row', 'data-k': k}, h('span', {class: 'k'}, k), h('span', {class: 'v'}, v));
+
+function button(label, onclick, o = {}) {
+  const cls = 'btn ' + (o.primary ? 'primary' : 'secondary') + (o.small ? ' small' : '') + (o.danger ? ' danger' : '');
+  return h('button', {class: cls, type: 'button', disabled: !!o.disabled, onclick, 'data-k': o.key}, o.icon && icon(o.icon), h('span', null, label));
+}
+const primary = (label, onclick, o = {}) => button(label, onclick, Object.assign({primary: true}, o));
+const secondary = (label, onclick, o = {}) => button(label, onclick, o);
+
+function bar(pct) {
+  return h('div', {class: 'bar' + (pct == null ? ' indet' : '')}, h('div', {style: pct == null ? null : 'width:' + pct + '%'}));
+}
+
+function dotLine(text, tone) {
+  return h('div', {class: 'dotline'}, h('span', {class: 'dot ' + tone}), h('span', null, text));
+}
+
+function brand(art, title, accessory, subtitle) {
+  return h('header', {class: 'brand'},
+    h('img', {class: 'tile', src: art.includes('/') ? art : 'assets/' + art + '.png', alt: '', width: 72, height: 72}),
+    h('div', {class: 'titles'}, h('h1', null, title), subtitle && h('p', {class: 'sub'}, subtitle), accessory));
+}
+
+function textInput(key, props) {
+  return h('input', Object.assign({class: 'field input', 'data-key': key, autocapitalize: 'off', autocorrect: 'off',
+                                   spellcheck: 'false'}, props));
+}
+
+// ------------------------------------------------------------------ motion
+
+const EASE = 'cubic-bezier(.2,.85,.25,1)';
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const live = n => !n._leaving;
+
+/** What an element is, for a patch: the same kind is updated in place. */
+function kindOf(n) {
+  if (n.nodeType !== 1) return '#' + n.nodeType;
+  return n.nodeName + '|' + (n.getAttribute('data-k') || '') + '|' + (n.classList[0] || '');
+}
+
+/** Patches `parent`'s children into `next`: kept ones updated, new ones in, gone ones out. */
+function morph(parent, next) {
+  const old = Array.from(parent.childNodes).filter(live);
+  const kinds = next.map(kindOf);
+  let i = 0;
+  next.forEach((n, at) => {
+    // The next old element of the same kind (text only in place).
+    let j = old.findIndex((x, k) => k >= i && kindOf(x) === kinds[at]);
+    if (j > i && n.nodeType !== 1) j = -1;
+    if (j < 0) {
+      parent.insertBefore(n, old[i] || null);
+      old.splice(i, 0, n);
+      enter(n);
+    } else {
+      if (j > i) {
+        // What's in between: moved past when it comes later, else gone.
+        const later = old.slice(i, j).some(x => kinds.indexOf(kindOf(x), at + 1) >= 0);
+        if (later) {
+          const o = old.splice(j, 1)[0];
+          parent.insertBefore(o, old[i]);
+          old.splice(i, 0, o);
+        } else {
+          for (const x of old.splice(i, j - i)) leave(x);
+        }
+      }
+      update(old[i], n);
+    }
+    i++;
+  });
+  for (const x of old.slice(i)) leave(x);
+}
+
+function update(o, n) {
+  if (o.nodeType !== 1) {
+    if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue;
+    return;
+  }
+  for (const a of Array.from(o.attributes)) if (!n.hasAttribute(a.name)) o.removeAttribute(a.name);
+  for (const a of Array.from(n.attributes)) if (o.getAttribute(a.name) !== a.value) o.setAttribute(a.name, a.value);
+  if ('disabled' in n && o.disabled !== n.disabled) o.disabled = n.disabled;
+  if (n.type === 'checkbox') o.checked = n.checked;
+  if (n._value !== undefined && o !== document.activeElement && o.value !== n._value) o.value = n._value;
+  for (const ev of EVENTS) {
+    const f = (n._on && n._on[ev]) || null;
+    if (o['on' + ev] !== f) o['on' + ev] = f;
+  }
+  o._on = n._on;
+  morph(o, Array.from(n.childNodes));
+}
+
+function columnar(el) {
+  const cs = getComputedStyle(el);
+  return cs.display === 'block' || (cs.display.includes('flex') && cs.flexDirection === 'column');
+}
+
+/** A new element fades in: rising in a column, popping in a step's mark. */
+function enter(n) {
+  if (reduced || n.nodeType !== 1 || !n.parentElement) return;
+  const p = n.parentElement;
+  let frames;
+  if (n.classList.contains('menu')) frames = [{opacity: 0, transform: 'translateY(-8px) scale(.97)'}, {opacity: 1, transform: 'none'}];
+  else if (p.classList.contains('mark')) frames = [{opacity: 0, transform: 'scale(.3)'}, {opacity: 1, transform: 'none'}];
+  else if (columnar(p)) frames = [{opacity: 0, transform: 'translateY(10px)'}, {opacity: 1, transform: 'none'}];
+  else frames = [{opacity: 0}, {opacity: 1}];
+  n.animate(frames, {duration: 380, easing: EASE});
+}
+
+/** A gone element folds away in a column (its gap with it); elsewhere it just goes. */
+function leave(n) {
+  const p = n.parentElement;
+  if (reduced || n.nodeType !== 1 || !p || !n.offsetHeight || !columnar(p)) { n.remove(); return; }
+  n._leaving = true;
+  const s = getComputedStyle(n);
+  const gap = parseFloat(getComputedStyle(p).rowGap) || 0;
+  n.style.overflow = 'hidden';
+  n.style.pointerEvents = 'none';
+  const a = n.animate([
+    {height: n.offsetHeight + 'px', opacity: 1, paddingTop: s.paddingTop, paddingBottom: s.paddingBottom,
+     borderTopWidth: s.borderTopWidth, borderBottomWidth: s.borderBottomWidth, marginBottom: s.marginBottom},
+    {height: '0px', opacity: 0, paddingTop: '0px', paddingBottom: '0px', borderTopWidth: '0px', borderBottomWidth: '0px',
+     marginBottom: -gap + 'px'},
+  ], {duration: 300, easing: EASE, fill: 'forwards'});
+  a.onfinish = () => n.remove();
+}
+
+/** Where the blocks are, each from the top of its parent, before a patch. */
+const FLIP = '.slot, .slot > *, .card > *, .rows > *, .sheet-body > *';
+function measure(root) {
+  if (reduced) return null;
+  const at = new Map();
+  for (const el of root.querySelectorAll(FLIP)) {
+    if (!el._leaving) at.set(el, el.getBoundingClientRect().top - el.parentElement.getBoundingClientRect().top);
+  }
+  return at;
+}
+
+/** After a patch, what moved glides from where it was. */
+function flip(at) {
+  if (!at) return;
+  const moved = [];
+  for (const [el] of at) {
+    if (!el.isConnected || el._leaving) continue;
+    if (el._flip) { el._flip.cancel(); el._flip = null; }
+    moved.push(el);
+  }
+  const dy = moved.map(el => at.get(el) - (el.getBoundingClientRect().top - el.parentElement.getBoundingClientRect().top));
+  moved.forEach((el, k) => {
+    if (Math.abs(dy[k]) < 1) return;
+    el._flip = el.animate([{transform: `translateY(${dy[k]}px)`}, {transform: 'none'}], {duration: 440, easing: EASE});
+    el._flip.onfinish = () => { el._flip = null; };
+  });
+}
+
+/** Fills `el` from `build()` when `sig` changed: at once the first time, then by patching. */
+function patch(el, sig, build) {
+  if (el._sig === sig) return false;
+  const first = el._sig === undefined;
+  el._sig = sig;
+  if (first) el.replaceChildren(...nodesOf(build()));
+  else morph(el, nodesOf(build()));
+  return true;
+}
+
+// ----------------------------------------------------------------- formats
+
+function fmtSize(b) {
+  if (!b) return '';
+  return b >= 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
+}
+/** Dates in the page's language, English, day first. */
+const DATE = {day: 'numeric', month: 'short', year: 'numeric'};
+function fmtDate(unix) { return new Date(unix * 1000).toLocaleDateString('en-GB', DATE); }
+function fmtDay(text) {
+  if (!text) return '';
+  const t = Date.parse(text);
+  return isNaN(t) ? text : new Date(t).toLocaleDateString('en-GB', DATE);
+}
+function expiry(unix, long) {
+  if (!unix) return {text: 'Expiry unknown', tone: 'muted'};
+  const s = unix - Date.now() / 1000;
+  if (s <= 0) return {text: 'Expired', tone: 'negative'};
+  const days = Math.floor(s / 86400), hours = Math.max(1, Math.floor(s / 3600));
+  if (long || days > 60) return {text: 'Until ' + fmtDate(unix), tone: 'muted'};
+  if (days < 1) return {text: `Expires in ${hours} hour${hours === 1 ? '' : 's'}`, tone: 'warning'};
+  return {text: `Expires in ${days} day${days === 1 ? '' : 's'}`, tone: days <= 2 ? 'warning' : 'muted'};
+}
+const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
+function hostOf(url) { try { return new URL(url).host; } catch (e) { return url; } }
+
+// --------------------------------------------------------------- the model
+
+const BUILT_IN = 'https://raw.githubusercontent.com/FrizzleM/SideInstaller/main/frizzlem.json';
+const ART = {sideinstaller: 'AppLogo', sidestore: 'SideStoreLogo', livecontainer: 'LiveContainerLogo',
+             madeira: 'MadeiraLogo', altstore: 'AltStoreLogo', custom: 'DownloadsLogo'};
+const TOOLS = [
+  {id: 'pairing', title: 'Pairing', art: 'PairingLogo'},
+  {id: 'jit', title: 'JIT', art: 'JITLogo'},
+  {id: 'certs', title: 'Certificates', art: 'CertsLogo'},
+  {id: 'entitlements', title: 'Entitlements', art: 'EntitlementsLogo'},
+  {id: 'apps', title: 'Sideloaded apps', art: 'AppsLogo'},
+  {id: 'sources', title: 'Sources', art: 'SourcesLogo'},
+];
+/** The capabilities a free Apple ID can be granted, as SideInstaller lists them. */
+const CAPS = [
+  {id: 'INCREASED_MEMORY_LIMIT', name: 'Increased Memory Limit', memory: true},
+  {id: 'EXTENDED_VIRTUAL_ADDRESSING', name: 'Extended Virtual Addressing', memory: true},
+  {id: 'INCREASED_DEBUGGING_MEMORY_LIMIT', name: 'Increased Debugging Memory Limit', memory: true},
+  {id: 'APP_GROUPS', name: 'App Groups'},
+  {id: 'GAME_CENTER', name: 'Game Center'},
+  {id: 'IN_APP_PURCHASE', name: 'In-App Purchase'},
+  {id: 'INTER_APP_AUDIO', name: 'Inter-App Audio'},
+  {id: 'HEALTHKIT', name: 'HealthKit'},
+  {id: 'HOMEKIT', name: 'HomeKit'},
+  {id: 'PERSONAL_VPN', name: 'Personal VPN'},
+  {id: 'WIRELESS_ACCESSORY_CONFIGURATION', name: 'Wireless Accessory Configuration'},
+  {id: 'DATA_PROTECTION', name: 'Data Protection'},
+];
+const RECOMMENDED = CAPS.filter(c => c.memory).map(c => c.id);
+
+let S = null;          // siboot's state, as api/state last sent it
+let lost = 0;          // polls in a row siboot didn't answer
+let quit = false;      // quit from this page
+const ui = {
+  route: 'install', settings: false, picker: false, advanced: false,
+  link: '', sourceUrl: '', anisetteUrl: '',
+  caps: new Set(RECOMMENDED), appId: null, versionsAsked: null,
+  log: null, local: null, localId: 0, upload: null, runPopup: false, loaded: {},
+};
+
+const busy = () => !!(S && (S.run.running || (S.task && S.task.running)));
+/** A stop the user asked for (Cancel, a popup closed): no error to show. */
+const cancelled = error => /cancelled\.$/i.test(error || '');
+const buildOf = key => (S.builds.find(b => b.key === key) || S.builds[0]);
+const taskFor = tool => (S.task && S.task.tool === tool ? S.task : null);
+const appArt = key => 'assets/' + (ART[key] || 'DownloadsLogo') + '.png';
+
+// ---------------------------------------------------------------- talking
+
+let pollTimer = 0;
+let acting = 0;        // actions on their way to siboot
+let actions = 0;       // actions sent so far
+
+async function poll() {
+  clearTimeout(pollTimer);
+  if (quit) return render();
+  const since = actions, calm = acting === 0;
+  try {
+    const r = await fetch('api/state', {cache: 'no-store'});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const next = await r.json();
+    lost = 0;
+    // A siboot started again (after an update): its page may be another, so it's loaded anew.
+    if (S && next.boot !== S.boot) { location.reload(); return; }
+    // An answer that may predate a tap would undo what the tap showed.
+    if (calm && since === actions) {
+      track(S, next);
+      S = next;
+    }
+  } catch (e) {
+    lost++;
+  }
+  render();
+  pipFollow();
+  const quick = S && (busy() || S.question || S.pairing);
+  pollTimer = setTimeout(poll, pipWanted ? 600 : document.hidden ? 5000 : quick ? 600 : 1500);
+}
+function pollSoon() { clearTimeout(pollTimer); pollTimer = setTimeout(poll, 80); }
+
+async function act(action, args, quiet) {
+  actions++;
+  acting++;
+  try {
+    const r = await fetch('api/action', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                         body: JSON.stringify(Object.assign({action}, args || {}))});
+    const j = await r.json();
+    if (j && j.ok === false && j.message && !quiet) toast(j.message, true);
+    return j || {};
+  } catch (e) {
+    if (!quiet) toast('siboot isn’t answering.', true);
+    return {ok: false};
+  } finally {
+    acting--;
+    pollSoon();
+  }
+}
+const answer = (id, value) => act('answer', {id, value});
+
+/** Picks what to install, shown at once; siboot's next state confirms it. */
+function choose(build, channel) {
+  S.choice = {build, channel, version: null};
+  ui.picker = false;
+  ui.versionsAsked = null;
+  render();
+  act('choose', {build, channel});
+}
+
+function ping() { if (!document.hidden) fetch('api/use', {method: 'POST'}).catch(() => {}); }
+setInterval(ping, 45000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { ping(); pollSoon(); repaint(); } });
+// Hidden: another app came in front (siboot knows then that the app it opened did).
+const hidden = () => { try { navigator.sendBeacon('api/hidden'); } catch (e) { /* no beacon */ } };
+document.addEventListener('visibilitychange', () => { if (document.hidden) hidden(); });
+window.addEventListener('pagehide', hidden);
+window.addEventListener('pageshow', () => repaint());
+
+/** Back in front, WebKit sometimes leaves part of the page unpainted until it's touched: painted again (BariStore). */
+function repaint() {
+  const r = document.documentElement;
+  r.style.transform = 'translateZ(0)';
+  requestAnimationFrame(() => requestAnimationFrame(() => { r.style.transform = ''; }));
+}
+
+/** Hands a link to iOS through siboot (a-Shell's browser opens no other app itself). */
+async function openLink(url) {
+  const j = await act('open_url', {url}, true);
+  if (!j.ok) toast(j.message || 'It didn’t open. Is the app installed, and trusted in Settings › General › VPN & Device Management?', true);
+}
+
+/** Copies through siboot (a-Shell's pbcopy), else the browser's clipboard. */
+async function copyText(text) {
+  const j = await act('copy', {text}, true);
+  if (j.ok) return toast('Copied.');
+  try { await navigator.clipboard.writeText(text); toast('Copied.'); } catch (e) { toast('Couldn’t copy.', true); }
+}
+
+// ------------------------------------------------------- Picture in Picture
+// iOS stops a-Shell when it isn't in front unless it plays something. Two
+// things wait behind another app: pairing (Settings) and SideStore's
+// certificate (SideStore, then Safari). Their tap starts a Picture in
+// Picture of this canvas: it keeps a-Shell running and shows how it goes,
+// the pairing code above all (a-Shell posts no notifications). a-Shell's
+// browser plays video only full screen on an iPhone (no
+// allowsInlineMediaPlayback), so Picture in Picture is asked for on the
+// paused video first, then it plays, inside it: both only in the tap, never
+// a play() outside one (BariStore, device-proven).
+const pipCv = document.getElementById('pipcv'), pipCtx = pipCv.getContext('2d'), pipVid = document.getElementById('pipvid');
+let pipWanted = '', pipSince = 0, pipWentHidden = false, pipShown = false, pipSeen = false;
+pipVid.srcObject = pipCv.captureStream(8);        // attached at load, not played
+const pipLogo = new Image();
+pipLogo.src = 'assets/SibootLogo.png';
+const PIP_FONT = '-apple-system, "SF Pro Display", system-ui, sans-serif';
+const PIP_GOOD = '#4cc38a', PIP_BAD = '#ff8a8e', PIP_SOFT = 'rgba(243,246,251,.78)';
+
+/** What the Picture in Picture shows: lines [text, px, colour, weight]. */
+function pipFace() {
+  const L = (text, px, colour = '#f3f6fb', weight = 700) => [text, px, colour, weight];
+  const status = S ? (S.run.running ? S.run.status : (S.task && S.task.status) || '') : '';
+  if (pipWanted === 'pair') {
+    const code = S && S.pairing && S.pairing.code;
+    if (code) return [L('Pairing code', 28, PIP_SOFT, 600), L(code.slice(0, 3) + ' ' + code.slice(3), 112)];
+    if (status.startsWith('Wrong code')) return [L('Wrong code', 60, PIP_BAD), L('Tap Pair with siboot again.', 26, '#f3f6fb', 500)];
+    if (S && !S.pairing) {
+      return S.device.paired ? [L('✓ Paired', 76, PIP_GOOD), L('Go back to a-Shell.', 26, PIP_SOFT, 500)]
+                             : [L('Not paired', 56, PIP_BAD), L('See siboot for why.', 26, PIP_SOFT, 500)];
+    }
+    return [L('Settings › Privacy & Security', 28, '#f3f6fb', 600), L('› Developer Mode', 28, '#f3f6fb', 600),
+            L('Tap Pair with siboot', 34)];
+  }
+  if (pipWanted === 'certs') {
+    if (S && S.task && S.task.tool === 'certs') return [L('SideStore answered', 44), L('Go back to a-Shell.', 26, PIP_SOFT, 500)];
+    return [L('Waiting for SideStore', 44), L('Export its certificate there.', 26, PIP_SOFT, 500)];
+  }
+  return [L('siboot', 44)];
+}
+
+/** Splits `text` into lines no wider than `width` in the context's font (at most `max`). */
+function pipWrap(text, width, max) {
+  const out = [];
+  let line = '';
+  for (const word of String(text).split(/\s+/)) {
+    const next = line ? line + ' ' + word : word;
+    if (pipCtx.measureText(next).width <= width || !line) line = next;
+    else { out.push(line); line = word; }
+  }
+  if (line) out.push(line);
+  if (out.length > max) { out.length = max; out[max - 1] += ' …'; }
+  return out;
+}
+
+/** siboot's look: its navy, its logo and name at the top left, the system font. */
+function pipDraw() {
+  const lines = pipFace(), c = pipCtx, W = pipCv.width, H = pipCv.height;
+  const bg = c.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#0d2a6e'); bg.addColorStop(1, '#050b18');
+  c.fillStyle = bg; c.fillRect(0, 0, W, H);
+  const glow = c.createRadialGradient(W * .2, 0, 0, W * .2, 0, W * .9);
+  glow.addColorStop(0, 'rgba(96,167,253,.18)'); glow.addColorStop(1, 'rgba(96,167,253,0)');
+  c.fillStyle = glow; c.fillRect(0, 0, W, H);
+  if (pipLogo.complete && pipLogo.naturalWidth) c.drawImage(pipLogo, 24, 20, 44, 44);
+  c.fillStyle = '#f3f6fb'; c.textAlign = 'left'; c.textBaseline = 'middle';
+  c.font = `700 28px ${PIP_FONT}`; c.fillText('siboot', 78, 43);
+  c.textAlign = 'center';
+  const rows = [];
+  for (const [text, px, colour, weight] of lines) {
+    const font = `${weight} ${px}px ${PIP_FONT}`;
+    c.font = font;
+    for (const r of pipWrap(text, W - 64, px > 60 ? 1 : 2)) rows.push([r, px, colour, font]);
+  }
+  const top = 76;
+  let y = top + (H - top - 20 - rows.reduce((sum, [, px]) => sum + px * 1.25, 0)) / 2;
+  for (const [r, px, colour, font] of rows) { c.font = font; c.fillStyle = colour; c.fillText(r, W / 2, y + px * .62); y += px * 1.25; }
+  c.fillStyle = (Date.now() / 500 | 0) % 2 ? '#050b18' : '#050b19'; c.fillRect(W - 1, H - 1, 1, 1);   // a new frame each time
+}
+let pipTick = 0;
+setInterval(() => { if (pipWanted || ++pipTick % 4 === 0) pipDraw(); }, 250);
+
+function toPip() {
+  try {
+    if (pipVid.webkitSupportsPresentationMode && pipVid.webkitSupportsPresentationMode('picture-in-picture')) pipVid.webkitSetPresentationMode('picture-in-picture');
+    else if (pipVid.requestPictureInPicture) pipVid.requestPictureInPicture().catch(() => {});
+  } catch (e) { /* no Picture in Picture here */ }
+}
+/** Called straight from a tap: kind "pair" or "certs". */
+function startPip(kind) {
+  pipWanted = kind; pipSince = Date.now(); pipWentHidden = false; pipSeen = false;
+  pipDraw(); toPip(); pipVid.play().catch(() => {});
+}
+function stopPip() {
+  if (!pipWanted) return;
+  pipWanted = '';
+  pipVid.pause();
+  try {
+    if (inPip()) {
+      if (pipVid.webkitPresentationMode === 'picture-in-picture') pipVid.webkitSetPresentationMode('inline');
+      else if (document.exitPictureInPicture) document.exitPictureInPicture().catch(() => {});
+    }
+  } catch (e) { /* gone already */ }
+  render();
+}
+function inPip() {
+  return pipShown || pipVid.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === pipVid;
+}
+pipVid.addEventListener('enterpictureinpicture', () => { pipShown = pipSeen = true; render(); });
+pipVid.addEventListener('leavepictureinpicture', () => { pipShown = false; render(); });
+// An iPhone opens its full-screen player when a video plays outside Picture in Picture: back into it while it's
+// wanted, out of it otherwise.
+pipVid.addEventListener('webkitpresentationmodechanged', () => {
+  const mode = pipVid.webkitPresentationMode;
+  pipShown = mode === 'picture-in-picture';
+  if (pipShown) pipSeen = true;
+  if (mode === 'fullscreen') {
+    if (pipWanted) toPip(); else pipVid.webkitSetPresentationMode('inline');
+  }
+  render();
+});
+// WebKit pauses the video once a-Shell leaves the front: a muted video may play again without a tap, and while it
+// plays a-Shell keeps running.
+function keepPlaying() { if (pipWanted && inPip() && pipVid.paused) pipVid.play().catch(() => {}); }
+pipVid.addEventListener('pause', () => setTimeout(keepPlaying, 50));
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (pipWanted) pipWentHidden = true; keepPlaying(); setTimeout(keepPlaying, 500); }
+  else pipFollow();
+});
+setInterval(keepPlaying, 1000);
+
+/** The Picture in Picture ends once its wait is over and the user is back in a-Shell: until then it keeps a-Shell
+ *  running (iOS closes it itself when a-Shell comes back to the front). */
+function pipFollow() {
+  if (!pipWanted || !S || document.hidden || Date.now() - pipSince < 3000) return;
+  const waiting = pipWanted === 'pair' ? !!S.pairing || (S.question && S.question.kind === 'pairing') : !pipWentHidden;
+  if (!waiting && (pipWentHidden || !busy())) stopPip();
+}
+/** Its button, in the popup that waits, once it had time to open (or after it closed). */
+const offerPip = () => !!pipWanted && !inPip() && (pipSeen || Date.now() - pipSince > 4000);
+
+/** What changed since the last poll that the page reacts to on its own. */
+function track(old, next) {
+  if (!old) return;
+  if (JSON.stringify(old.choice) !== JSON.stringify(next.choice)) ui.versionsAsked = null;
+  // A list read again (after an install, say) is read when its page next opens.
+  if (old.apps && !next.apps) { delete ui.loaded.myapps; delete ui.loaded['tools/apps']; }
+  if (next.run.running) ui.runPopup = false;
+  else if (old.run.running && (next.run.done || (next.run.error && !cancelled(next.run.error)))) ui.runPopup = true;
+  const t = old.task, n = next.task;
+  if (t && t.running && n && !n.running && n.tool === t.tool && !toolShown(n.tool)) toast(n.error || n.result, !!n.error);
+}
+
+function toolShown(tool) {
+  const r = ui.route;
+  if (tool === 'settings') return ui.settings;
+  if (tool === 'about') return ui.settings || r === 'about';
+  if (tool === 'install') return r === 'install' || r.startsWith('tools/sources');
+  if (tool === 'apps') return r === 'myapps' || r === 'tools/apps';
+  return r === 'tools/' + tool;
+}
+
+let toastTimer = 0;
+function toast(text, bad) {
+  if (!text) return;
+  const el = document.getElementById('toast');
+  el.textContent = text;
+  el.classList.toggle('bad', !!bad);
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 4500);
+}
+
+// ------------------------------------------------------------------ routes
+
+function readHash() {
+  let r = decodeURIComponent(location.hash.slice(1)) || 'install';
+  if (r === 'certs') r = 'tools/certs';
+  const ok = ['install', 'myapps', 'tools', 'about'].includes(r) || TOOLS.some(t => r === 'tools/' + t.id)
+             || r.startsWith('tools/sources/');
+  ui.route = ok ? r : 'install';
+  ui.picker = false;
+}
+function go(route) {
+  if (decodeURIComponent(location.hash.slice(1)) !== route) location.hash = route;
+  else { readHash(); render(); }
+}
+window.addEventListener('hashchange', () => { readHash(); render(); });
+
+/** How a page comes in: deeper slides in from the right, back from the left. */
+function direction(from, to) {
+  if (from && to.startsWith(from + '/')) return 'push';
+  if (from && from.startsWith(to + '/')) return 'pop';
+  return 'fade';
+}
+
+// ----------------------------------------------------------------- drawing
+
+const view = document.getElementById('view');
+let built = null;
+const slots = {};
+
+function skeleton(names, dir) {
+  for (const k of Object.keys(slots)) delete slots[k];
+  view.replaceChildren(...names.map((n, i) => (slots[n] = h('div', {class: 'slot', style: '--i:' + i}))));
+  view.className = '';
+  if (!reduced || dir) {
+    view.getBoundingClientRect();
+    view.className = 'enter ' + dir;
+    clearTimeout(view._t);
+    view._t = setTimeout(() => { view.className = ''; }, 1000);
+  }
+  window.scrollTo(0, 0);
+}
+
+function render() {
+  drawTabbar();
+  drawOverlay();
+  if (!S) {
+    if (built !== 'waiting') {
+      built = 'waiting';
+      view.replaceChildren(h('div', {class: 'center'}, spinner(), meta('Connecting to siboot')));
+    }
+    drawSheet();
+    return;
+  }
+  const r = ui.route;
+  const entering = built !== r;
+  if (entering) {
+    const dir = built === 'waiting' || built === null ? 'fade' : direction(built, r);
+    built = r;
+    if (r === 'install') skeleton(['top', 'header', 'app', 'req', 'surface', 'advanced', 'footer'], dir);
+    else if (r === 'tools') skeleton(['top', 'title', 'grid'], dir);
+    else if (r === 'about') skeleton(['top', 'header', 'body', 'footer'], dir);
+    else skeleton(['top', 'header', 'body'], dir);
+    autoload(r);
+  }
+  const J = JSON.stringify;
+  const jobs = [];
+  const fill = (name, sig, build) => jobs.push([slots[name], sig, build]);
+  if (r === 'install') {
+    fill('top', 'top', topBar);
+    fill('header', J([S.device, S.run.running]), installHeader);
+    fill('app', J([S.choice, S.builds, S.custom, S.run.running, taskFor('install'), ui.picker, ui.upload, busy()]), appCard);
+    fill('req', J([S.device.vpn, S.run.running]), requirement);
+    fill('surface', J([S.run, S.choice, S.custom, busy(), !!ui.upload, S.builds, ui.runPopup]), surface);
+    fill('advanced', J([ui.advanced, S.choice, S.versions, S.builds, S.run.running]), advanced);
+    fill('footer', 'footer', () => h('p', {class: 'footer'}, 'an app by Frizzle'));
+  } else if (r === 'myapps') {
+    fill('top', 'top', topBar);
+    fill('header', J(myApps()), myAppsHeader);
+    fill('body', J([S.task, S.run.running, S.device.paired, S.apps, S.installed.length, S.catalog.length]), myAppsBody);
+  } else if (r === 'tools') {
+    fill('top', 'top', topBar);
+    fill('title', 'title', () => h('h1', {class: 'page-title'}, 'Tools'));
+    fill('grid', J([S.updates.length]), toolGrid);
+  } else if (r === 'about') {
+    fill('top', 'top', topBar);
+    fill('header', 'header', () => brand('SibootLogo', 'siboot', null, 'SideInstaller, from a terminal'));
+    fill('body', J([S.version, taskFor('about'), busy()]), aboutBody);
+    fill('footer', 'footer', () => h('p', {class: 'footer'}, 'an app by Frizzle'));
+  } else if (r.startsWith('tools/sources/')) {
+    const key = r.slice('tools/sources/'.length);
+    fill('top', 'back', () => topBar('Sources', 'tools/sources'));
+    fill('header', J([key, S.catalog.some(a => a.key === key)]), () => sourceAppHeader(key));
+    fill('body', J([key, S.catalog, S.installed, S.task, busy()]), () => sourceAppBody(key));
+  } else {
+    const tool = TOOLS.find(t => r === 'tools/' + t.id);
+    fill('top', 'back', () => topBar('Tools', 'tools'));
+    fill('header', tool.id, () => brand(tool.art, tool.title));
+    fill('body', J([S.task, S.run.running, S.device, S.account, S[dataOf(tool.id)], S.installed, S.sources,
+                    S.suggested, S.catalog, S.updates, S.refreshing, ui.appId, [...ui.caps]]), TOOL_BODIES[tool.id]);
+  }
+  const dirty = jobs.filter(([el, sig]) => el._sig !== sig);
+  if (dirty.length) {
+    const at = entering ? null : measure(view);
+    for (const [el, sig, build] of dirty) patch(el, sig, build);
+    flip(at);
+  }
+  drawSheet();
+}
+
+const dataOf = id => ({apps: 'apps', certs: 'certs', pairing: 'targets', jit: 'jit_apps', entitlements: 'app_ids',
+                       sources: 'catalog'})[id];
+
+/** A tool's list is read when its page opens, once, when that needs no question. */
+function autoload(r) {
+  if (ui.loaded[r] || busy()) return;
+  const d = S.device, a = S.account;
+  const load = (action, when) => { if (when) { ui.loaded[r] = true; act(action, null, true); } };
+  if (r === 'myapps' || r === 'tools/apps') load('apps', S.apps == null && d.paired);
+  if (r === 'tools/jit') load('jit_apps', S.jit_apps == null && d.paired);
+  if (r === 'tools/pairing') load('targets', S.targets == null && d.paired);
+  if (r === 'tools/certs') load('certs', S.certs == null && a.email);
+  if (r === 'tools/entitlements') load('app_ids', S.app_ids == null && a.email);
+}
+
+function topBar(backLabel, backRoute) {
+  return h('div', {class: 'topbar'},
+    backLabel ? h('button', {class: 'back', type: 'button', onclick: () => go(backRoute)}, icon('back'), backLabel) : h('span'),
+    h('button', {class: 'round', type: 'button', 'aria-label': 'Settings', onclick: openSettings}, icon('gear')));
+}
+
+// ---------------------------------------------------------------- tab bar
+
+const TABS = [['install', 'Install', 'install'], ['myapps', 'My apps', 'apps'], ['tools', 'Tools', 'tools'],
+              ['about', 'About', 'about']];
+function drawTabbar() {
+  const bar = document.getElementById('tabbar');
+  if (!bar.firstChild) {
+    bar.replaceChildren(...TABS.map(([id, label, ic]) => h('button', {type: 'button', 'data-tab': id, onclick: () => go(id)},
+      icon(ic), h('span', null, label))));
+  }
+  const tab = ui.route.startsWith('tools') ? 'tools' : ui.route;
+  for (const b of bar.children) {
+    const on = b.getAttribute('data-tab') === tab;
+    b.classList.toggle('on', on);
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
+}
+
+// ------------------------------------------------------------- Install tab
+
+function installHeader() {
+  const d = S.device;
+  let dot;
+  if (d.vpn === true) dot = dotLine(d.paired && d.name ? d.name + (d.ios ? ' · iOS ' + d.ios : '') : 'Tunnel connected', 'positive');
+  else if (d.vpn === false) dot = dotLine('Tunnel off', 'negative');
+  else dot = dotLine(d.paired ? 'Paired with ' + (d.name || 'this iPhone') : 'Not paired yet', 'muted');
+  return brand('SibootLogo', 'siboot', dot);
+}
+
+function appCard() {
+  const running = S.run.running;
+  const b = buildOf(S.choice.build);
+  const kids = [sectionTitle('install', 'Install')];
+  kids.push(h('button', {class: 'field picker', type: 'button', disabled: running, 'aria-expanded': ui.picker ? 'true' : 'false',
+                         onclick: () => { ui.picker = !ui.picker; render(); }},
+    h('img', {class: 'appicon', src: appArt(b.key), alt: ''}), h('span', {class: 'grow ellipsis'}, b.name), icon('updown', 'muted')));
+  if (ui.picker && !running) {
+    kids.push(h('div', {class: 'menu', role: 'menu'}, S.builds.map(x => h('button', {type: 'button', role: 'menuitem', 'data-k': x.key,
+      onclick: () => choose(x.key, S.choice.channel)},
+      h('img', {class: 'appicon', src: appArt(x.key), alt: ''}), h('span', null, x.name), x.key === b.key && icon('check', 'tick')))));
+  }
+  if (b.key === 'custom') kids.push(importControl());
+  else if (b.channels.length > 1) {
+    const at = Math.max(0, b.channels.indexOf(S.choice.channel));
+    kids.push(h('div', {class: 'seg', role: 'radiogroup', style: `--n:${b.channels.length};--i:${at}`},
+      h('span', {class: 'thumb', 'aria-hidden': 'true'}),
+      b.channels.map((ch, i) => h('button', {
+        type: 'button', role: 'radio', disabled: running, 'aria-checked': i === at ? 'true' : 'false',
+        onclick: () => { if (i !== at) choose(b.key, ch); },
+      }, cap(ch)))));
+  }
+  if (taskFor('install')) kids.push(taskBox('install'));
+  return card(kids);
+}
+
+function importControl() {
+  const c = S.custom, up = ui.upload;
+  const getLink = () => {
+    const url = ui.link.trim();
+    if (!url) return toast('Paste a link first.', true);
+    act('custom_link', {url});
+  };
+  const file = h('input', {type: 'file', onchange: e => { upload(e.target.files[0]); e.target.value = ''; }});
+  return [
+    c && h('div', {class: 'field', 'data-k': 'picked'}, icon('file', 'accent'), h('div', {class: 'grow text'},
+      h('div', {class: 'strong ellipsis'}, c.name + (c.version ? ' ' + c.version : '')),
+      h('div', {class: 'meta ellipsis'}, [c.bundle_id, fmtSize(c.size)].filter(Boolean).join(' · ')),
+      c.recognized && h('div', {class: 'meta'}, 'Set up as ' + buildOf(c.recognized).name))),
+    h('label', {class: 'field pick', 'data-k': 'choose'}, file, icon(c ? 'refresh' : 'file', 'muted'),
+      h('span', {class: 'grow'}, up ? 'Sending ' + up.name : c ? 'Choose another IPA' : 'Choose an IPA'),
+      up && h('span', {class: 'meta'}, up.pct + '%')),
+    up && bar(up.pct),
+    h('div', {class: 'or'}, 'or'),
+    h('div', {class: 'linkrow'},
+      textInput('link', {type: 'url', placeholder: 'Paste a download link', value: ui.link, inputmode: 'url', enterkeyhint: 'go',
+                         oninput: e => { ui.link = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') getLink(); }}),
+      secondary('Get', getLink, {disabled: busy()})),
+  ];
+}
+
+function upload(file) {
+  if (!file) return;
+  if (busy()) return toast('siboot is busy.', true);
+  ui.upload = {name: file.name, pct: 0};
+  render();
+  const x = new XMLHttpRequest();
+  x.open('POST', 'api/upload');
+  x.setRequestHeader('Content-Type', 'application/octet-stream');
+  x.upload.onprogress = e => {
+    if (e.lengthComputable && ui.upload) { ui.upload.pct = Math.min(100, Math.round(e.loaded * 100 / e.total)); render(); }
+  };
+  x.onload = () => {
+    let j = {};
+    try { j = JSON.parse(x.responseText); } catch (e) { /* not JSON */ }
+    ui.upload = null;
+    if (!j.ok) toast(j.message || 'The upload failed.', true);
+    pollSoon();
+  };
+  x.onerror = () => { ui.upload = null; toast('The upload stopped.', true); render(); };
+  x.send(file);
+}
+
+function requirement() {
+  if (S.run.running || S.device.vpn !== false) return null;
+  return card(h('div', {class: 'req'}, icon('warn', 'negative'), h('div', {class: 'text'},
+    h('div', {class: 'strong'}, 'Connect LocalDevVPN'),
+    meta('Open LocalDevVPN and tap Connect.'),
+    h('button', {class: 'linkish', type: 'button', onclick: () => act('check', null, true)}, icon('refresh'), 'Check again'))));
+}
+
+function surface() {
+  const r = S.run;
+  const out = [];
+  if (r.running || r.error || r.done) out.push(progressCard(r));
+  if (!r.running) out.push(installButton());
+  return out;
+}
+
+function stepMark(state) {
+  if (state === 'active') return h('span', {class: 'mark'}, spinner());
+  if (state === 'done') return h('span', {class: 'mark'}, icon('check'));
+  if (state === 'failed') return h('span', {class: 'mark'}, icon('close'));
+  return h('span', {class: 'mark'});
+}
+
+function progressCard(r) {
+  const stopped = cancelled(r.error);
+  const title = r.running ? 'Installing ' + r.name : r.done ? r.done.title : stopped ? 'Cancelled' : 'Stopped';
+  return card(
+    h('div', {class: 'progress-head'}, h('div', {class: 'strong'}, title),
+      r.running ? secondary('Cancel', () => act('cancel'), {small: true})
+                : !ui.runPopup && !stopped &&
+                  h('button', {class: 'linkish', type: 'button', onclick: () => { ui.runPopup = true; render(); }}, 'Details')),
+    h('ol', {class: 'steps'}, r.steps.map(s => h('li', {class: 'step ' + s.state, 'data-k': s.key}, stepMark(s.state), h('span', null, s.title)))),
+    r.running && h('div', {class: 'status'}, meta(r.status || 'Working'), bar(r.progress)),
+    !r.running && r.error && !stopped && h('p', {class: 'error'}, r.error));
+}
+
+function installButton() {
+  const c = S.choice, b = buildOf(c.build);
+  const custom = b.key === 'custom';
+  const name = custom ? (S.custom ? S.custom.name : 'an IPA') : b.short;
+  const again = S.run.done && S.run.build === b.key && !c.version;
+  const label = again ? 'Reinstall' : 'Install ' + name + (c.version ? ' ' + c.version.version : '');
+  return primary(label, () => act('install'), {icon: again ? 'refresh' : 'install',
+                                               disabled: (custom && !S.custom) || busy() || !!ui.upload});
+}
+
+function advanced() {
+  const b = buildOf(S.choice.build);
+  if (b.key === 'custom') return null;
+  const open = ui.advanced;
+  const head = h('button', {class: 'section-toggle', type: 'button', 'aria-expanded': open ? 'true' : 'false', onclick: () => {
+    ui.advanced = !open;
+    if (ui.advanced) loadVersions();
+    render();
+  }}, sectionTitle('sliders', 'Advanced'), icon('chevron', 'chev muted'));
+  if (!open) return card(head);
+  const key = b.key + '|' + S.choice.channel;
+  const v = S.versions && S.versions.key === key ? S.versions : null;
+  if (!v) setTimeout(loadVersions);
+  const picked = S.choice.version;
+  const pick = (index, release) => {
+    S.choice.version = release;
+    render();
+    act('version', {index});
+  };
+  const row = (k, title, sub, on, onclick) => h('button', {class: 'row choice' + (on ? ' on' : ''), type: 'button', 'data-k': k,
+    disabled: S.run.running, onclick}, h('div', {class: 'grow text'}, h('div', {class: 'strong'}, title),
+    sub && h('div', {class: 'meta'}, sub)), on && icon('check', 'accent'));
+  let body;
+  if (!v) body = h('div', {class: 'dotline'}, spinner(), 'Loading versions');
+  else if (v.error) body = [h('p', {class: 'error'}, v.error), secondary('Try again', () => { ui.versionsAsked = null; act('load_versions'); }, {small: true})];
+  else body = [h('div', {class: 'rows'}, row('latest', 'Latest', '', !picked, () => pick(null, null)),
+    v.list.map((rel, i) => row(rel.url, rel.version, fmtDay(rel.date), !!picked && picked.url === rel.url, () => pick(i, rel)))),
+    v.list.length === 0 && meta(S.choice.channel === 'nightly' ? 'Nightly always installs the latest build.' : 'No other versions.')];
+  return card(head, body);
+}
+
+/** Asks for the releases of what's picked, once each time the pick changes. */
+function loadVersions() {
+  if (!S) return;
+  const key = S.choice.build + '|' + S.choice.channel;
+  if ((S.versions && S.versions.key === key) || ui.versionsAsked === key) return;
+  ui.versionsAsked = key;
+  act('load_versions', null, true);
+}
+
+// ------------------------------------------------------------- My apps tab
+
+/** What siboot installed that's still on this iPhone: Tools › Sideloaded apps' list, siboot's own. */
+const myApps = () => S.apps ? S.apps.filter(a => a.by_siboot) : null;
+const needsRefresh = a => ['warning', 'negative'].includes(expiry(a.expires).tone);
+
+function myAppsHeader() {
+  const mine = myApps();
+  let dot = null;
+  if (mine && mine.length) {
+    const soon = mine.filter(needsRefresh).length;
+    dot = soon ? dotLine(soon === 1 ? '1 app needs refreshing' : soon + ' apps need refreshing', 'warning')
+               : dotLine(mine.length === 1 ? '1 app' : mine.length + ' apps', 'positive');
+  }
+  return brand('AppsLogo', 'My apps', dot);
+}
+
+/** An app's own art when it's one of siboot's, its source's icon when it came from one. */
+function myAppIcon(a) {
+  if (ART[a.build]) return h('img', {class: 'appicon', src: appArt(a.build), alt: ''});
+  const c = a.original_id && S.catalog.find(x => x.bundle_id === a.original_id);
+  return remoteIcon(c && c.icon);
+}
+
+function myAppsBody() {
+  const mine = myApps();
+  const lasts = meta(S.account.free === false ? 'Apps on a paid team last a year.'
+                                              : 'Apps on a free Apple ID last 7 days. Refresh starts them again.');
+  if (!S.device.paired) {
+    return [taskBox('apps'), S.installed.length
+      ? card(meta('Pair this iPhone again to see the apps siboot installed.'),
+          h('div', {class: 'btns'}, secondary('Pairing', () => go('tools/pairing'), {icon: 'link'})))
+      : card(meta('Apps siboot installs show up here, with how long they have left.'),
+          h('div', {class: 'btns'}, secondary('Go to Install', () => go('install'), {icon: 'install'})))];
+  }
+  if (!mine) {
+    return [taskBox('apps'), card(lasts, h('div', {class: 'btns'}, primary('Load apps', () => act('apps'), {disabled: busy()})))];
+  }
+  if (!mine.length) {
+    return [taskBox('apps'), card(meta('None of the apps siboot installed is on this iPhone.'),
+      h('div', {class: 'btns'}, secondary('Go to Install', () => go('install'), {icon: 'install'}),
+        secondary('Reload', () => act('apps'), {disabled: busy()})))];
+  }
+  const row = a => {
+    const e = expiry(a.expires);
+    return h('div', {class: 'row', 'data-k': a.bundle_id}, myAppIcon(a),
+      h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, a.name),
+        h('div', {class: 'meta'}, a.version && a.version + ' · ', h('span', {class: e.tone}, e.text))),
+      secondary('Refresh', () => act('refresh', {bundle_id: a.bundle_id}), {small: true, disabled: busy()}));
+  };
+  return [
+    taskBox('apps'),
+    card(h('div', {class: 'btns'},
+        primary(mine.length > 1 ? 'Refresh all' : 'Refresh', () => act('refresh'), {icon: 'refresh', disabled: busy()}),
+        secondary('Reload', () => act('apps'), {disabled: busy()})),
+      lasts),
+    card(h('div', {class: 'rows'}, mine.map(row))),
+  ];
+}
+
+// -------------------------------------------------------------------- Tools
+
+function toolGrid() {
+  return h('div', {class: 'grid'}, TOOLS.map((t, i) => h('button', {class: 'tool-tile', type: 'button', style: '--t:' + i,
+    onclick: () => go('tools/' + t.id)}, h('img', {src: 'assets/' + t.art + '.png', alt: ''}), h('span', null, t.title),
+    t.id === 'sources' && S.updates.length > 0 && h('span', {class: 'count', 'aria-label': S.updates.length + ' updates'}, S.updates.length))));
+}
+
+/** A tool's task: its progress while it runs, then what came of it. */
+function taskBox(tool) {
+  const t = taskFor(tool);
+  if (!t || (!t.running && !t.error && !t.result)) return null;
+  const dismiss = () => { S.task = null; render(); act('dismiss'); };
+  if (t.running) {
+    const stoppable = ['pairing', 'jit', 'install', 'about'].includes(tool);
+    return h('div', {class: 'task', 'data-k': 'task'}, h('div', {class: 'line'}, spinner(), h('div', {class: 'grow text'},
+      h('div', {class: 'strong'}, t.title), t.status && h('div', {class: 'meta'}, t.status)),
+      stoppable && secondary('Cancel', () => act('cancel_task'), {small: true})), t.progress != null && bar(t.progress));
+  }
+  const ok = !t.error;
+  return h('div', {class: 'task ' + (ok ? 'ok' : 'bad'), 'data-k': 'task'}, h('div', {class: 'line'},
+    icon(ok ? 'check' : 'warn', ok ? 'positive' : 'negative'),
+    h('div', {class: 'grow text'}, h('div', {class: 'msg'}, ok ? t.result : t.error),
+      ok && tool === 'install' && ui.route !== 'install' &&
+        h('button', {class: 'linkish', type: 'button', onclick: () => go('install')}, 'Go to Install', icon('chevron'))),
+    h('button', {class: 'x', type: 'button', 'aria-label': 'Dismiss', onclick: dismiss}, icon('close'))));
+}
+
+function appsBody() {
+  const apps = S.apps;
+  const mine = S.installed.length;
+  const row = a => {
+    const e = expiry(a.expires);
+    return h('div', {class: 'row', 'data-k': a.bundle_id},
+      h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, a.name, a.version && h('span', {class: 'meta'}, ' ' + a.version)),
+        h('div', {class: 'meta'}, h('span', {class: e.tone}, e.text), a.by_siboot ? ' · siboot' : '')),
+      a.refreshable && secondary('Refresh', () => act('refresh', {bundle_id: a.bundle_id}), {small: true, disabled: busy()}),
+      secondary('Delete', () => localPopup({title: 'Delete ' + a.name + '?', ok: 'Delete', danger: true,
+        message: 'Its data is deleted too.', onok: () => act('delete_app', {bundle_id: a.bundle_id})}),
+        {small: true, danger: true, disabled: busy()}));
+  };
+  return [
+    taskBox('apps'),
+    card(meta('Apps on a free Apple ID expire after 7 days.'),
+      h('div', {class: 'btns'},
+        primary(mine ? 'Refresh all' : 'Refresh', () => act('refresh'), {icon: 'refresh', disabled: busy() || !mine}),
+        secondary(apps ? 'Reload' : 'Load apps', () => act('apps'), {disabled: busy()}))),
+    apps && card(apps.length ? h('div', {class: 'rows'}, apps.map(row)) : meta('No sideloaded apps.')),
+  ];
+}
+
+function certsBody() {
+  const certs = S.certs;
+  const row = c => {
+    const e = expiry(c.expires, true);
+    return h('div', {class: 'row', 'data-k': c.serial},
+      h('div', {class: 'grow text'}, h('div', {class: 'strong'}, c.name, c.current && h('span', {class: 'badge'}, 'In use')),
+        h('div', {class: 'meta'}, '…' + c.serial.slice(-6) + ' · ', h('span', {class: e.tone}, e.text))),
+      c.current && secondary('Export', exportCert, {small: true, disabled: busy()}),
+      secondary('Revoke', () => localPopup({title: 'Revoke this certificate?', ok: 'Revoke', danger: true,
+        message: 'Apps signed with “' + c.name + '” stop opening until they’re signed again.',
+        onok: () => act('revoke', {serial: c.serial})}), {small: true, danger: true, disabled: busy()}));
+  };
+  return [
+    taskBox('certs'),
+    card(h('div', {class: 'btns'}, secondary(certs ? 'Reload' : 'Load certificates', () => act('certs'), {disabled: busy()})),
+      certs && (certs.length ? h('div', {class: 'rows'}, certs.map(row)) : meta('No certificates.'))),
+    card(sectionTitle('seal', 'SideStore’s certificate'),
+      meta('Sign with SideStore’s certificate so neither app revokes the other’s.'),
+      secondary('Use SideStore’s certificate', askSideStore, {icon: 'seal', disabled: busy()})),
+  ];
+}
+
+function exportCert() {
+  localPopup({
+    art: 'CertsLogo', title: 'Export certificate', ok: 'Export',
+    message: 'Saves the certificate and its private key as a .p12 file.',
+    input: {type: 'password', placeholder: 'Password (optional)', autocomplete: 'new-password'},
+    onok: async password => {
+      const j = await act('export_cert', {password});
+      if (j.ok && j.file) offerFile(j.file);
+    },
+  });
+}
+
+/** SideStore puts its .p12 in place of $(BASE64_CERT) and opens the link in Safari: this page's certificate
+ *  route, which checks it and asks, back in a-Shell, before using it. Meanwhile the Picture in Picture keeps siboot
+ *  running; siboot opens SideStore (a-Shell's browser can't). */
+async function askSideStore() {
+  startPip('certs');
+  const j = await act('sidestore_certificate');
+  if (!j.ok) stopPip();
+}
+
+function pairingBody() {
+  const d = S.device, t = S.targets;
+  return [
+    taskBox('pairing'),
+    card(sectionTitle('phone', 'This iPhone'),
+      d.paired ? h('div', {class: 'rows'}, kv('Name', d.name || 'iPhone'), kv('Model', d.model), kv('iOS', d.ios), kv('UDID', d.udid))
+               : meta('Not paired yet.'),
+      h('div', {class: 'btns'},
+        primary(d.paired ? 'Pair again' : 'Pair this iPhone', () => act('pair_again'), {disabled: busy()}),
+        d.paired && secondary('Export pairing file', async () => {
+          const j = await act('export_pairing');
+          if (j.ok && j.file) offerFile(j.file);
+        }, {icon: 'share'}))),
+    card(sectionTitle('share', 'Apps'),
+      meta('Apps like SideStore and StikDebug need the pairing file.'),
+      t == null ? h('div', {class: 'btns'}, secondary('Find apps', () => act('targets'), {disabled: busy() || !d.paired}))
+      : t.length === 0 ? [meta('None of your apps uses a pairing file.'),
+                          h('div', {class: 'btns'}, secondary('Scan again', () => act('targets'), {disabled: busy()}))]
+      : [h('div', {class: 'rows'}, t.map(x => h('div', {class: 'row', 'data-k': x.bundle_id},
+            h('div', {class: 'grow text'}, h('div', {class: 'strong'}, x.name), x.target !== x.name && h('div', {class: 'meta'}, x.target)),
+            secondary('Write', () => act('write_pairing', {bundle_id: x.bundle_id}), {small: true, disabled: busy()})))),
+         h('div', {class: 'btns'}, primary('Write to all', () => act('write_pairing'), {disabled: busy()}),
+           secondary('Scan again', () => act('targets'), {disabled: busy()}))]),
+  ];
+}
+
+function jitBody() {
+  const list = S.jit_apps;
+  return [
+    taskBox('jit'),
+    card(meta('For emulators and other apps that need JIT.'),
+      h('div', {class: 'btns'}, secondary(list ? 'Reload' : 'Load apps', () => act('jit_apps'), {disabled: busy()})),
+      list && (list.length ? h('div', {class: 'rows'}, list.map(a => h('div', {class: 'row', 'data-k': a.bundle_id},
+          h('div', {class: 'grow strong ellipsis'}, a.name),
+          secondary('Enable JIT', () => act('jit', {bundle_id: a.bundle_id, name: a.name}), {small: true, icon: 'bolt', disabled: busy()}))))
+        : meta('No app here can use JIT. Apps siboot installs can.'))),
+  ];
+}
+
+function entitlementsBody() {
+  const ids = S.app_ids;
+  const sel = ids && ids.find(a => a.id === ui.appId);
+  const toggle = id => e => { if (e.target.checked) ui.caps.add(id); else ui.caps.delete(id); render(); };
+  const group = (title, list) => [h('div', {class: 'subhead'}, title), h('div', {class: 'rows'}, list.map(c =>
+    h('label', {class: 'row', 'data-k': c.id}, h('input', {type: 'checkbox', checked: ui.caps.has(c.id), onchange: toggle(c.id)}),
+      h('span', {class: 'grow'}, c.name))))];
+  const n = ui.caps.size;
+  return [
+    taskBox('entitlements'),
+    card(meta('Add capabilities to an App ID, then reinstall the app.'),
+      h('div', {class: 'btns'}, secondary(ids ? 'Reload' : 'Load App IDs', () => act('app_ids'), {disabled: busy()})),
+      ids && (ids.length ? h('div', {class: 'rows'}, ids.map(a => h('button', {class: 'row choice' + (a.id === ui.appId ? ' on' : ''),
+          type: 'button', 'data-k': a.id, onclick: () => { ui.appId = a.id; render(); }},
+          h('div', {class: 'grow text'}, h('div', {class: 'strong'}, a.name), h('div', {class: 'meta ellipsis'}, a.identifier)),
+          a.id === ui.appId && icon('check', 'accent'))))
+        : meta('No App IDs yet.'))),
+    sel && card(sectionTitle('seal', 'Capabilities for ' + sel.name),
+      h('div', {class: 'btns'},
+        secondary('Recommended', () => { ui.caps = new Set(RECOMMENDED); render(); }, {small: true}),
+        secondary('All', () => { ui.caps = new Set(CAPS.map(c => c.id)); render(); }, {small: true}),
+        secondary('None', () => { ui.caps = new Set(); render(); }, {small: true})),
+      group('Memory and performance', CAPS.filter(c => c.memory)),
+      group('Other', CAPS.filter(c => !c.memory)),
+      primary(n ? 'Enable ' + n : 'Choose capabilities', () => act('capabilities', {app_id: sel.id, capabilities: [...ui.caps]}),
+              {disabled: !n || busy()})),
+  ];
+}
+
+function sourcesBody() {
+  const addSource = () => {
+    const url = ui.sourceUrl.trim();
+    if (!url) return toast('Paste a link first.', true);
+    act('add_source', {url}).then(j => { if (j.ok) { ui.sourceUrl = ''; render(); } });
+  };
+  const appRow = a => h('button', {class: 'row choice', type: 'button', 'data-k': a.key,
+    onclick: () => go('tools/sources/' + encodeURIComponent(a.key))},
+    remoteIcon(a.icon), h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, a.name),
+      h('div', {class: 'meta ellipsis'}, a.subtitle || a.developer || (a.versions[0] ? a.versions[0].source : ''))),
+    icon('chevron', 'muted'));
+  return [
+    taskBox('install'),
+    S.updates.length > 0 && card(sectionTitle('refresh', 'Updates'), h('div', {class: 'rows'}, S.updates.map(u => h('div', {class: 'row', 'data-k': u.bundle_id},
+      h('div', {class: 'grow text'}, h('div', {class: 'strong'}, u.name), h('div', {class: 'meta'}, 'Version ' + u.version)),
+      secondary('Get', () => act('source_get', {key: u.key, index: 0}), {small: true, disabled: busy()}))))),
+    card(sectionTitle('list', 'Apps', S.refreshing && spinner()),
+      S.catalog.length ? h('div', {class: 'rows'}, S.catalog.map(appRow))
+                       : meta(S.refreshing ? 'Loading sources…' : 'No apps yet.')),
+    card(sectionTitle('link', 'Sources'),
+      h('div', {class: 'rows'}, S.sources.map(src => h('div', {class: 'row', 'data-k': src.url},
+        h('div', {class: 'grow text'}, h('div', {class: 'strong'}, src.name), h('div', {class: 'meta break'}, src.url),
+          src.error && h('div', {class: 'meta negative'}, src.error)),
+        src.url !== BUILT_IN && secondary('Remove', () => act('remove_source', {url: src.url}), {small: true, danger: true})))),
+      S.suggested.length > 0 && [h('div', {class: 'subhead'}, 'Suggested'), h('div', {class: 'rows'}, S.suggested.map(src =>
+        h('div', {class: 'row', 'data-k': src.url}, h('div', {class: 'grow strong'}, src.name),
+          secondary('Add', () => act('add_source', {url: src.url}), {small: true, icon: 'plus'}))))],
+      h('div', {class: 'subhead'}, 'Add a source'),
+      h('div', {class: 'linkrow'}, textInput('source', {type: 'url', placeholder: 'https://', value: ui.sourceUrl, inputmode: 'url',
+        enterkeyhint: 'done', oninput: e => { ui.sourceUrl = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') addSource(); }}),
+        secondary('Add', addSource)),
+      h('div', {class: 'btns'}, secondary('Refresh sources', () => act('sources_refresh'), {icon: 'refresh', disabled: S.refreshing}))),
+  ];
+}
+
+function remoteIcon(url, big) {
+  const ok = typeof url === 'string' && url.startsWith('https://');
+  return h('img', {class: 'appicon' + (big ? ' big' : ''), src: ok ? url : 'assets/DownloadsLogo.png', alt: '', loading: 'lazy',
+                   referrerpolicy: 'no-referrer', onerror: e => { e.target.src = 'assets/DownloadsLogo.png'; }});
+}
+
+function sourceAppHeader(key) {
+  const a = S.catalog.find(x => x.key === key);
+  if (!a) return brand('SourcesLogo', 'Sources');
+  return h('header', {class: 'brand'}, remoteIcon(a.icon, true), h('div', {class: 'titles'}, h('h1', {style: 'font-size:28px'}, a.name),
+    (a.developer || a.subtitle) && h('p', {class: 'sub'}, a.developer || a.subtitle)));
+}
+
+function sourceAppBody(key) {
+  const a = S.catalog.find(x => x.key === key);
+  if (!a) return card(meta('This app isn’t in your sources any more.'));
+  const installed = S.installed.find(e => e.original_id === a.bundle_id);
+  const shots = (a.screenshots || []).filter(u => typeof u === 'string' && u.startsWith('https://'));
+  return [
+    taskBox('install'),
+    installed && card(h('div', {class: 'dotline'}, h('span', {class: 'dot positive'}),
+      'Installed' + (installed.version ? ': ' + installed.version : ''))),
+    (a.description || a.subtitle) && card(h('p', {class: 'desc'}, a.description || a.subtitle)),
+    shots.length > 0 && h('div', {class: 'shots'}, shots.map(u => h('img', {src: u, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer'}))),
+    card(sectionTitle('install', 'Versions'),
+      a.versions.length ? h('div', {class: 'rows'}, a.versions.map((v, i) => h('div', {class: 'row', 'data-k': v.url},
+        h('div', {class: 'grow text'}, h('div', {class: 'strong'}, v.version + (v.channel ? ' · ' + cap(v.channel) : '')),
+          h('div', {class: 'meta'}, [fmtDay(v.date), fmtSize(v.size), v.source, v.min_os && 'iOS ' + v.min_os + '+'].filter(Boolean).join(' · ')),
+          v.warning && h('div', {class: 'meta warning'}, v.warning)),
+        secondary('Get', () => act('source_get', {key, index: i}), {small: true, disabled: busy()}))))
+      : meta('No versions listed.')),
+  ];
+}
+
+const TOOL_BODIES = {apps: appsBody, certs: certsBody, pairing: pairingBody, jit: jitBody,
+                     entitlements: entitlementsBody, sources: sourcesBody};
+
+// -------------------------------------------------------------------- About
+
+function aboutBody() {
+  const credit = (name, what, url) => h('div', {class: 'row', 'data-k': name}, h('div', {class: 'grow text'}, h('div', {class: 'strong'}, name),
+    h('div', {class: 'meta'}, what)), url && h('button', {class: 'linkish', type: 'button', 'aria-label': name, onclick: () => openLink(url)},
+    icon('out', 'accent')));
+  return [
+    card(h('p', null, 'siboot installs SideInstaller, SideStore, LiveContainer, Madeira, AltStore or any IPA on this iPhone, ' +
+                      'with no computer, and has SideInstaller’s tools.'),
+      meta('It runs in a-Shell and shows this page in a-Shell’s browser. Keep a-Shell open while siboot works: iOS stops ' +
+           'it in the background. While you pair, a Picture in Picture keeps it running. ' +
+           'Side by Side and Location spoofing are only in SideInstaller.')),
+    card(sectionTitle('about', 'siboot ' + S.version), taskBox('about'),
+      h('div', {class: 'btns'}, secondary('Check for updates', () => act('update'), {icon: 'refresh', disabled: busy()}))),
+    card(sectionTitle('heart', 'Thanks to'), h('div', {class: 'rows'},
+      credit('BariStore', 'The a-Shell engine (MIT)', 'https://github.com/barismd/BariStore'),
+      credit('idevice', 'Device protocols (MIT)', 'https://github.com/jkcoxson/idevice'),
+      credit('StikDebug', 'JIT', 'https://github.com/StephenDev0/StikDebug'),
+      credit('SideStore, LiveContainer, AltStore, Madeira', 'The apps siboot installs', null),
+      credit('a-Shell', 'The terminal siboot runs in', 'https://github.com/holzschu/a-shell'))),
+  ];
+}
+
+// ----------------------------------------------------------------- Settings
+
+function openSettings() { ui.settings = true; render(); }
+function closeSettings() { ui.settings = false; render(); }
+
+let sheetOpen = false;
+function drawSheet() {
+  const el = document.getElementById('sheet');
+  const show = ui.settings && !!S;
+  document.body.classList.toggle('locked', show);
+  if (!show) {
+    if (sheetOpen) {
+      sheetOpen = false;
+      el.classList.remove('show');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { if (!sheetOpen) { el.replaceChildren(); el._body = null; } }, 500);
+    }
+    return;
+  }
+  if (!sheetOpen) {
+    sheetOpen = true;
+    clearTimeout(el._t);
+    if (!el._body) {
+      const body = h('div', {class: 'sheet-body'});
+      el.replaceChildren(h('div', {class: 'sheet', role: 'dialog', 'aria-label': 'Settings'},
+        h('div', {class: 'sheet-bar'}, h('span'), h('h2', null, 'Settings'),
+          h('button', {class: 'linkish', type: 'button', onclick: closeSettings}, 'Done')), body));
+      el._body = body;
+      el.onclick = e => { if (e.target === el) closeSettings(); };
+    }
+    el.getBoundingClientRect();
+    el.classList.add('show');
+  }
+  const sig = JSON.stringify([S.account, S.anisette, S.anisette_servers, S.device, S.downloads, ui.log,
+                             taskFor('settings'), taskFor('about'), S.version, busy()]);
+  if (el._body._sig !== sig) {
+    const at = el._body._sig === undefined ? null : measure(el._body);
+    patch(el._body, sig, settingsBody);
+    flip(at);
+  }
+}
+
+function settingsBody() {
+  const a = S.account, d = S.device;
+  const radio = (label, on, pick) => h('button', {class: 'row choice' + (on ? ' on' : ''), type: 'button', 'data-k': label, onclick: pick},
+    h('span', {class: 'grow'}, label), on && icon('check', 'accent'));
+  const custom = S.anisette && !S.anisette_servers.includes(S.anisette);
+  const useAnisette = () => {
+    const url = ui.anisetteUrl.trim();
+    if (!url) return;
+    act('anisette', {url}).then(j => { if (j.ok) { ui.anisetteUrl = ''; render(); } });
+  };
+  return [
+    card(sectionTitle('person', 'Apple ID'),
+      a.email ? h('div', {class: 'rows'}, kv('Apple ID', a.email), kv('Team', a.team ? a.team_name + ' (' + a.team + ')' : ''),
+                  kv('Type', a.free == null ? '' : a.free ? 'Free' : 'Paid'))
+              : meta('Not signed in.'),
+      a.email && h('div', {class: 'btns'},
+        a.team && secondary('Change team', () => act('forget_team')),
+        secondary('Sign out', () => localPopup({title: 'Sign out?', ok: 'Sign out', danger: true,
+          message: 'Installed apps keep working until they expire.', onok: () => act('sign_out')}), {danger: true}))),
+    card(sectionTitle('lock', 'Anisette server'),
+      meta('Auto tries each server in turn.'),
+      h('div', {class: 'rows'}, radio('Auto', !S.anisette, () => act('anisette', {url: ''})),
+        S.anisette_servers.map(u => radio(hostOf(u), S.anisette === u, () => act('anisette', {url: u}))),
+        custom && radio(hostOf(S.anisette), true, () => {})),
+      h('div', {class: 'linkrow'}, textInput('anisette', {type: 'url', placeholder: 'Custom server URL', value: ui.anisetteUrl,
+        inputmode: 'url', oninput: e => { ui.anisetteUrl = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') useAnisette(); }}),
+        secondary('Use', useAnisette))),
+    card(sectionTitle('phone', 'iPhone'),
+      h('div', {class: 'rows'},
+        kv('Paired', d.paired ? d.name || 'Yes' : 'No'),
+        kv('LocalDevVPN', d.vpn == null ? 'Not checked' : d.vpn ? 'Connected' : 'Off'),
+        kv('Developer Mode', d.devmode == null ? 'Not checked' : d.devmode ? 'On' : 'Off')),
+      taskBox('settings'),
+      h('div', {class: 'btns'},
+        d.devmode !== true && secondary('Show Developer Mode in Settings', () => act('devmode_show'), {disabled: busy() || !d.paired}),
+        d.devmode === false && secondary('Turn on Developer Mode', () => localPopup({title: 'Turn on Developer Mode?', ok: 'Turn on',
+          message: 'Only works without a passcode. The iPhone restarts.', onok: () => act('devmode_on')}), {disabled: busy()}),
+        secondary('Check LocalDevVPN', () => act('check'), {disabled: busy()}),
+        d.paired && secondary('Forget pairing', () => localPopup({title: 'Forget the pairing?', ok: 'Forget', danger: true,
+          message: 'siboot pairs again next time.', onok: () => act('forget_pairing')}), {danger: true, disabled: busy()}))),
+    card(sectionTitle('file', 'Downloads'),
+      S.downloads.length ? h('div', {class: 'rows'}, S.downloads.map(f => h('div', {class: 'row', 'data-k': f.file},
+        h('div', {class: 'grow text'}, h('div', {class: 'strong'}, f.name + ' ' + f.version),
+          h('div', {class: 'meta'}, [cap(f.channel), fmtSize(f.size)].filter(Boolean).join(' · '))),
+        secondary('Delete', () => act('delete_download', {file: f.file}), {small: true, danger: true, disabled: busy()}))))
+      : meta('No downloads yet.')),
+    card(sectionTitle('list', 'Log'),
+      meta('Never includes passwords or codes.'),
+      h('div', {class: 'btns'}, secondary(ui.log == null ? 'Show log' : 'Reload', loadLog),
+        ui.log && secondary('Copy', () => copyText(ui.log))),
+      ui.log != null && h('pre', {class: 'log'}, ui.log || 'Empty.')),
+    card(sectionTitle('power', 'siboot ' + S.version), taskBox('about'),
+      h('div', {class: 'btns'},
+        secondary('Check for updates', () => act('update'), {disabled: busy()}),
+        secondary('Quit siboot', () => localPopup({title: 'Quit siboot?', ok: 'Quit', danger: true,
+          message: 'Type siboot in a-Shell to open it again.',
+          onok: async () => { quit = true; await act('quit'); }}), {danger: true}))),
+  ];
+}
+
+async function loadLog() {
+  try {
+    const r = await fetch('api/log', {cache: 'no-store'});
+    ui.log = await r.text();
+  } catch (e) {
+    toast('Couldn’t read the log.', true);
+  }
+  render();
+}
+
+// ------------------------------------------------------------------ popups
+
+/** The page's own popups: confirmations, an export's password, a file to save. */
+function localPopup(p) {
+  ui.local = Object.assign({id: ++ui.localId}, p);
+  render();
+}
+function closeLocal() { ui.local = null; render(); }
+
+function offerFile(file) {
+  localPopup({icon: 'file', title: 'Your file is ready', message: file.name, ok: 'Save', onok: () => saveFile(file)});
+}
+
+/** The share sheet when the browser has one; a-Shell's has none, so siboot saves the file in the Files app
+ *  (On My iPhone › a-Shell › siboot). */
+async function saveFile(f) {
+  const bin = atob(f.data);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  try {
+    const file = new File([bytes], f.name, {type: f.type || 'application/octet-stream'});
+    if (navigator.canShare && navigator.canShare({files: [file]})) {
+      await navigator.share({files: [file]});
+      return;
+    }
+  } catch (e) {
+    if (e && e.name === 'AbortError') return;
+  }
+  const j = await act('save_file', {name: f.name, data: f.data});
+  if (j.ok) toast(j.message);
+}
+
+function popup({art, icon: ic, tone, title, body, actions}) {
+  return h('div', {class: 'popup'},
+    h('div', {class: 'head'}, art && h('img', {src: art.includes('/') ? art : 'assets/' + art + '.png', alt: ''}),
+      ic && icon(ic, tone || 'accent'), h('h2', null, title)),
+    body, h('div', {class: 'actions'}, actions));
+}
+
+const steps = list => list && list.length ? h('ol', {class: 'guide'}, list.map(s => h('li', null, h('span', null, s)))) : null;
+const notes = list => list && list.length ? h('ul', {class: 'notes'}, list.map(s => h('li', null, s))) : null;
+
+/**
+ * The one popup shown, siboot's question first. Another popup crosses over
+ * the one it replaces; the same one is patched, so its fields keep what's
+ * typed in them.
+ */
+function drawOverlay() {
+  const el = document.getElementById('overlay');
+  let sig, shape, build;
+  if (quit) {
+    sig = shape = 'quit';
+    build = () => popup({art: 'SibootLogo', title: 'siboot has quit', body: h('p', {class: 'msg'}, 'Type siboot in a-Shell to open it again.'),
+                         actions: null});
+  } else if (lost >= 3 || (!S && lost >= 1)) {
+    // Back from the background, siboot makes its listener again in a few seconds; quit, it needs typing again.
+    sig = shape = lost >= 15 ? 'lost' : 'reconnecting';
+    build = () => lost >= 15
+      ? popup({icon: 'warn', tone: 'warning', title: 'siboot isn’t answering',
+               body: h('p', {class: 'msg'}, 'Type siboot in a-Shell. This page reconnects.'), actions: secondary('Try again', poll)})
+      : popup({art: 'SibootLogo', title: 'Reconnecting…', body: h('div', {class: 'dotline'}, spinner(), 'One moment.'), actions: null});
+  } else if (!S) {
+    sig = shape = 'none';
+    build = () => null;
+  } else if (S.question) {
+    sig = JSON.stringify(S.question);
+    shape = 'q' + S.question.id;
+    build = () => questionPopup(S.question);
+  } else if (S.pairing) {
+    sig = JSON.stringify([S.pairing, S.run.running, S.run.status, S.task && S.task.status]);
+    shape = 'pairing';
+    build = pairingPopup;
+  } else if (ui.local) {
+    sig = shape = 'local' + ui.local.id;
+    build = () => localBuild(ui.local);
+  } else if (ui.runPopup && !S.run.running && (S.run.done || S.run.error)) {
+    sig = shape = 'run' + JSON.stringify([S.run.done, S.run.error, S.run.guide]);
+    build = runPopup;
+  } else {
+    sig = shape = 'none';
+    build = () => null;
+  }
+  if (el._shape !== shape) {
+    for (const old of Array.from(el.children)) {
+      if (old._leaving) continue;
+      old._leaving = true;
+      if (reduced) { old.remove(); continue; }
+      old.classList.add('out');
+      setTimeout(() => old.remove(), 260);
+    }
+    for (const n of nodesOf(build())) el.append(n);
+    el._shape = shape;
+    el._sig = sig;
+  } else if (el._sig !== sig) {
+    el._sig = sig;
+    morph(el, nodesOf(build()));
+  }
+  el.classList.toggle('show', Array.from(el.children).some(live));
+}
+
+function questionPopup(q) {
+  const cancel = () => answer(q.id, null);
+  if (q.kind === 'signin') {
+    const email = textInput('q-email', {type: 'email', placeholder: 'Apple ID', value: q.email, autocomplete: 'username', inputmode: 'email'});
+    const pass = h('input', {class: 'field input', type: 'password', placeholder: 'Password', autocomplete: 'current-password',
+                             'data-key': 'q-pass', enterkeyhint: 'go'});
+    const send = () => {
+      const e = email.value.trim(), p = pass.value;
+      if (!e || !p) return toast('Enter your Apple ID and password.', true);
+      pass.value = '';
+      answer(q.id, {email: e, password: p});
+    };
+    pass.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+    return popup({icon: 'person', title: q.title, body: [h('p', {class: 'msg'}, q.message), email, pass],
+                  actions: [primary('Sign in', send), secondary('Cancel', cancel)]});
+  }
+  if (q.kind === 'code') {
+    const boxes = Array.from({length: 6}, () => h('span', {class: 'box'}));
+    const input = h('input', {class: 'otp', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6,
+                              pattern: '[0-9]*', 'data-key': 'q-code', 'aria-label': 'Verification code'});
+    let sent = false;
+    const show = () => {
+      const v = input.value.replace(/\D/g, '').slice(0, 6);
+      input.value = v;
+      boxes.forEach((b, i) => { b.textContent = v[i] || ''; b.classList.toggle('on', i === v.length); });
+      if (v.length === 6 && !sent) { sent = true; input.blur(); answer(q.id, v); }
+    };
+    input.addEventListener('input', show);
+    boxes[0].classList.add('on');
+    const ways = q.options.map(o => {
+      const [value, label] = o.split('\t');
+      return secondary(label || value, () => answer(q.id, value), {small: true});
+    });
+    return popup({icon: 'lock', title: q.title, body: [h('p', {class: 'msg'}, q.message),
+                  h('label', {class: 'otp-wrap'}, input, h('div', {class: 'boxes'}, boxes)),
+                  ways.length > 0 && [h('div', {class: 'subhead'}, 'Other options'), h('div', {class: 'btns'}, ways)]],
+                  actions: secondary('Cancel', cancel)});
+  }
+  if (q.kind === 'choice') {
+    return popup({icon: 'warn', tone: 'warning', title: q.title, body: q.message && h('p', {class: 'msg'}, q.message),
+                  actions: [q.options.map(o => secondary(o, () => answer(q.id, o), {danger: o.startsWith('Revoke ')})),
+                            secondary('Cancel', cancel)]});
+  }
+  if (q.kind === 'pairing' || q.kind === 'guide') {
+    // Pairing goes on behind Settings: its Picture in Picture starts in this tap (only a tap may start one).
+    const go = () => { if (q.kind === 'pairing') startPip('pair'); answer(q.id, true); };
+    return popup({art: q.kind === 'pairing' ? 'PairingLogo' : null, icon: q.kind === 'guide' ? 'list' : null, title: q.title,
+                  body: [q.message && h('p', {class: 'msg'}, q.message), steps(q.steps), notes(q.notes)],
+                  actions: [primary(q.button || 'Continue', go), secondary('Cancel', cancel)]});
+  }
+  return popup({icon: 'about', title: q.title, body: [q.message && h('p', {class: 'msg'}, q.message), steps(q.steps), notes(q.notes)],
+                actions: [primary(q.button || 'OK', () => answer(q.id, true)), secondary('Cancel', cancel)]});
+}
+
+function pairingPopup() {
+  const code = S.pairing.code;
+  const status = S.run.running ? S.run.status : S.task && S.task.status;
+  const show = offerPip() && secondary('Show Picture in Picture', () => startPip('pair'), {icon: 'out'});
+  return popup({art: 'PairingLogo', title: code ? 'Enter this code in Settings' : 'Waiting for Settings',
+    body: code ? [h('div', {class: 'bigcode', 'aria-label': 'Code ' + code.split('').join(' ')}, code.slice(0, 3) + ' ' + code.slice(3)),
+                  h('p', {class: 'msg'}, 'It’s in the Picture in Picture too.')]
+               : [steps(['Open Settings › Privacy & Security › Developer Mode.', 'Tap Pair with siboot at the bottom.',
+                         'Enter your passcode, then the code shown here.']),
+                  h('div', {class: 'dotline'}, spinner(), status || 'Waiting'),
+                  show && h('p', {class: 'msg'}, 'The Picture in Picture keeps siboot running while you’re in Settings.')],
+    actions: [show, secondary('Cancel', () => { stopPip(); act(S.run.running ? 'cancel' : 'cancel_task'); })]});
+}
+
+function localBuild(l) {
+  let field = null;
+  if (l.input) field = h('input', Object.assign({class: 'field input', 'data-key': 'local'}, l.input));
+  const ok = async () => {
+    const value = field ? field.value : undefined;
+    closeLocal();
+    if (l.onok) await l.onok(value);
+  };
+  if (field) field.addEventListener('keydown', e => { if (e.key === 'Enter') ok(); });
+  return popup({art: l.art, icon: l.art ? null : l.icon || (l.danger ? 'warn' : 'about'), tone: l.danger ? 'negative' : null,
+                title: l.title, body: [l.message && h('p', {class: 'msg'}, l.message), field],
+                actions: [button(l.ok || 'OK', ok, {primary: !l.danger, danger: l.danger}), secondary('Cancel', closeLocal)]});
+}
+
+function runPopup() {
+  const r = S.run;
+  const close = () => { ui.runPopup = false; render(); };
+  const open = url => openLink(url);
+  if (r.done) {
+    const d = r.done;
+    return popup({art: appArt(r.build), title: d.trust ? 'Last step: trust ' + r.name : d.title,
+      body: [d.trust && steps(['Open Settings › General › VPN & Device Management.',
+                               'Tap your Apple ID under Developer App, then Trust.',
+                               'Open ' + r.name + '.']),
+             notes(d.notes),
+             d.lc_certificate && h('p', {class: 'msg'}, 'LiveContainer needs siboot’s certificate for JIT-less mode.')],
+      actions: [d.open && primary('Open ' + r.name, () => open(d.open), {icon: 'out'}),
+                d.lc_certificate && secondary('Give LiveContainer the certificate', () => open(d.lc_certificate), {icon: 'seal'}),
+                secondary('Done', close)]});
+  }
+  const g = r.guide;
+  const guideAction = g && g.action;
+  return popup({icon: 'warn', tone: 'negative', title: g ? g.title : 'Install stopped',
+    body: [h('p', {class: 'msg'}, r.error), g && steps(g.steps)],
+    actions: [guideAction && secondary(guideAction[0], () => runGuideAction(guideAction[1])),
+              primary('Try again', () => { close(); act('install'); }, {disabled: busy()}), secondary('Close', close)]});
+}
+
+function runGuideAction(what) {
+  if (what.startsWith('https://')) openLink(what);
+  else if (what.startsWith('#')) { ui.runPopup = false; go(what.slice(1)); }
+  else act(what);
+}
+
+// -------------------------------------------------------------------- start
+
+readHash();
+render();
+poll();
+ping();
+act('check', null, true);
+setInterval(() => { if (S && !document.hidden && ui.route === 'install' && !busy()) act('check', null, true); }, 30000);
+})();
+</script>
+</body>
+</html>
