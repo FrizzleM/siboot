@@ -124,7 +124,7 @@ CERTIFICATE_PAGE = """<!doctype html><html><head><meta charset="utf-8">
 <style>body{font:17px -apple-system,system-ui,sans-serif;margin:0;padding:48px 24px;text-align:center;
 color:#111;background:#f2f2f7}@media(prefers-color-scheme:dark){body{color:#eee;background:#000}}
 h1{font-size:22px}a{color:#2669ed}</style></head><body><h1>siboot has SideStore's certificate</h1>
-<p>Go back to a-Shell: siboot asks there before it signs with it.</p>
+<p>Go back to %s: siboot asks there before it signs with it.</p>
 <p><a href="/%s/#certs">Open siboot here</a></p></body></html>"""
 
 
@@ -218,7 +218,7 @@ class Handler(BaseHTTPRequestHandler):
             elif not app.spawn_task("certs", "Checking SideStore's certificate",
                                     lambda a: a.use_certificate(got[0], got[1])):
                 app.note_failure("certs", "Use SideStore's certificate", app_mod.BUSY)
-            return self._send(200, CERTIFICATE_PAGE % web.key, "text/html; charset=utf-8")
+            return self._send(200, CERTIFICATE_PAGE % (ashell.app_name(), web.key), "text/html; charset=utf-8")
         if route == "/api/state":
             return self._json(app.snapshot())
         if route == "/api/ping":
@@ -531,4 +531,4 @@ def save_file(name, data):
         raise app_mod.Failure("The file wasn't received whole.")
     with open(os.path.join(state.exports(), name), "wb") as f:
         f.write(content)
-    return "Saved in Files: On My iPhone › a-Shell › siboot › %s" % name
+    return "Saved in Files: On My iPhone › %s › siboot › %s" % (ashell.app_name(), name)

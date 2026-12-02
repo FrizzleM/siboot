@@ -229,7 +229,8 @@ class App:
                 versions = {"key": key, "list": [r.json() for r in listed]} if isinstance(listed, list) else \
                     {"key": key, "error": listed}
             return {
-                "version": VERSION, "boot": boot_id(), "device": dict(i["device"]), "account": dict(i["account"]),
+                "version": VERSION, "app_name": ashell.app_name(), "boot": boot_id(), "device": dict(i["device"]),
+                "account": dict(i["account"]),
                 "choice": dict(choice, version=choice["version"].json() if choice["version"] else None),
                 "builds": builds, "custom": i["custom"], "run": i["run"], "task": i["task"],
                 "question": i["question"], "pairing": i["pairing"], "versions": versions, "apps": i["apps"],
@@ -364,7 +365,7 @@ class App:
                 result, error = self._call(job)
                 hold = held.last()
                 if error and hold and hold.at > started:
-                    error = "%s iOS stopped a-Shell for %d s meanwhile. %s" % (error, hold.secs, held.WHY)
+                    error = "%s iOS stopped %s for %d s meanwhile. %s" % (error, ashell.app_name(), hold.secs, held.WHY)
                 with self.lock:
                     if self.job != number or cancel.is_set():
                         log("task: ended after its cancel: %s" % title)
@@ -500,7 +501,7 @@ class App:
             "Tap Start pairing, then open Settings › Privacy & Security › Developer Mode.",
             "Tap Pair with siboot at the bottom.",
             "Enter your passcode, then siboot's code.",
-            "Come back to a-Shell."], notes=[
+            "Come back to %s." % ashell.app_name()], notes=[
             "No Developer Mode in Settings? It appears once pairing starts.",
             "A Picture in Picture keeps siboot running while you're in Settings, and shows the code."]) is True
         if not go:
@@ -915,7 +916,7 @@ class App:
                 "Show Developer Mode in Settings", "devmode_show"], "steps": [
                 "Turn on Settings › Privacy & Security › Developer Mode.",
                 "The iPhone restarts. Unlock it and tap Turn On.",
-                "Type siboot in a-Shell and install again."]})
+                "Type siboot in %s and install again." % ashell.app_name()]})
         need = catalog.minimum_ios(build)
         have = catalog.version_numbers(ios)
         if need and have and have[0] < need:

@@ -84,6 +84,8 @@ class Headers:
 
     def __init__(self, pairs=()):
         self.pairs = []
+        if isinstance(pairs, Headers):
+            pairs = pairs.pairs
         for k, v in (pairs.items() if isinstance(pairs, dict) else pairs):
             self[k] = v
 
@@ -238,13 +240,17 @@ class Client:
 
     def request(self, method, url, headers=None, body=None, json=None, timeout=None, redirects=10, follow=True):
         """The answer's head; read its body with `read`, `json`, `chunk`.
-        `follow=False` answers a redirect itself (its Location)."""
+        `follow=False` answers a redirect itself (its Location). `headers`:
+        Headers, a dict or pairs (the caller's are never changed). A JSON
+        request's Headers were once made again from Headers, which couldn't
+        go through them: every text-message or call code (PUT and POST
+        /auth/verify/phone…) failed with "'Headers' object is not iterable"
+        (BariStore 1.3.1)."""
+        headers = headers.copy() if isinstance(headers, Headers) else Headers(headers or {})
         if json is not None:
             body = _json.dumps(json, separators=(",", ":")).encode()
-            headers = Headers(headers or {})
             if "Content-Type" not in headers:
                 headers["Content-Type"] = "application/json"
-        headers = headers.copy() if isinstance(headers, Headers) else Headers(headers or {})
         if self.user_agent and "User-Agent" not in headers:
             headers["User-Agent"] = self.user_agent
         if "Accept-Encoding" not in headers:

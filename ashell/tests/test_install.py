@@ -106,7 +106,8 @@ class InstallLine(unittest.TestCase):
 
     def env(self, home, base):
         e = {k: v for k, v in os.environ.items() if not k.startswith("SIBOOT_")}
-        e.update(HOME=home, SIBOOT_BASE=base, PATH=self.bin + os.pathsep + os.environ["PATH"])
+        # a-Shell and a-Shell mini name themselves so; install.sh installs only there.
+        e.update(HOME=home, SIBOOT_BASE=base, PATH=self.bin + os.pathsep + os.environ["PATH"], TERM_PROGRAM="a-Shell")
         return e
 
     def script(self):
@@ -147,6 +148,17 @@ class InstallLine(unittest.TestCase):
         finally:
             if p.poll() is None:
                 p.kill()
+
+    def test_outside_a_shell_it_says_where_siboot_runs(self):
+        home = tempfile.mkdtemp(prefix="siboot-home-")
+        os.makedirs(os.path.join(home, "Documents"))
+        env = dict(self.env(home, self.site.url), TERM_PROGRAM="Apple_Terminal")
+        r = subprocess.run(["/bin/dash"], input=self.script(), capture_output=True, env=env, timeout=60)
+        out = r.stdout.decode()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("siboot runs in a-Shell or a-Shell mini", out)
+        self.assertIn("curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh", out)
+        self.assertEqual(os.listdir(os.path.join(home, "Documents")), [], "nothing is written")
 
     def test_only_what_a_shell_runs(self):
         """No heredoc (cat, an a-Shell command, read the terminal instead and

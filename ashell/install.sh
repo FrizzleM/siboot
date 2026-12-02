@@ -1,5 +1,5 @@
 #!/bin/sh
-# siboot for a-Shell (App Store). Paste into a-Shell and press Return:
+# siboot for a-Shell or a-Shell mini (App Store). Paste into either and press Return:
 #   curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh
 # It installs siboot and opens it. BRANCH below is where it downloads from.
 #
@@ -17,8 +17,12 @@
 # the same file comes from jsDelivr; every copy is checked against SHA256 by
 # the Python below, before anything in it runs. SIBOOT_NO_START=1 installs
 # without starting it.
-SHA256=9c914ce8d5c3a2bcea33dd8078c1303eeb0c0800f5a880b0a5a7a3e4dc61b5e7
-VERSION=2.0.0
+#
+# a-Shell and a-Shell mini name themselves in TERM_PROGRAM, as siboot reads it
+# (siboot/ashell.py). Pasted anywhere else (Open Minis, a computer), the line
+# installs nothing and says where siboot runs (as BariStore 1.3.0's does).
+SHA256=7dc28d8f4e35642a56a2e759afdccee544bbbd136e8adedfa262e23f7b033fb5
+VERSION=2.0.1
 BRANCH=main
 FILE=ashell/bin/siboot.zip
 BASES="${SIBOOT_BASE:-https://raw.githubusercontent.com/FrizzleM/siboot/$BRANCH https://cdn.jsdelivr.net/gh/FrizzleM/siboot@$BRANCH https://fastly.jsdelivr.net/gh/FrizzleM/siboot@$BRANCH https://gcore.jsdelivr.net/gh/FrizzleM/siboot@$BRANCH}"
@@ -27,10 +31,18 @@ DOCS="$HOME/Documents"
 WORK="$DOCS/.siboot/install"
 ok=1
 installed=0
-rm -rf "$WORK"
-if ! mkdir -p "$WORK" "$DOCS/bin" 2>/dev/null; then
-  echo "siboot can't write in $DOCS."
+if [ "$TERM_PROGRAM" != "a-Shell" ]; then
+  echo "siboot runs in a-Shell or a-Shell mini, free on the"
+  echo "App Store. Open one of them and paste this line there:"
+  echo "  curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh"
   ok=0
+fi
+if [ "$ok" = 1 ]; then
+  rm -rf "$WORK"
+  if ! mkdir -p "$WORK" "$DOCS/bin" 2>/dev/null; then
+    echo "siboot can't write in $DOCS."
+    ok=0
+  fi
 fi
 if [ "$ok" = 1 ]; then
   # check.py: the SHA-256 checked, then the build put in place (siboot's
@@ -81,8 +93,8 @@ if [ "$ok" = 1 ]; then
     echo "connection, wait a few minutes after an"
     echo "update, and paste the line again."
   fi
+  rm -rf "$WORK"
 fi
-rm -rf "$WORK"
 if [ "$installed" = 1 ] && [ -z "$SIBOOT_NO_START" ]; then
   python3 "$DOCS/bin/siboot"
 fi

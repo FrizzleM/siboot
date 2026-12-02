@@ -3,7 +3,8 @@
 SideInstaller, from a terminal. siboot installs SideInstaller, SideStore,
 LiveContainer + SideStore, Madeira, AltStore or any IPA onto the iPhone it
 runs on, signed with your own Apple Account, from
-[a-Shell](https://apps.apple.com/app/id1473805438) (free, App Store): no
+[a-Shell](https://apps.apple.com/app/id1473805438) or
+[a-Shell mini](https://apps.apple.com/app/id1543537943) (free, App Store): no
 computer, no certificate, no other app to pair with. It also has SideInstaller's
 tools, in SideInstaller's design: sideloaded apps and their refresh,
 certificates, pairing, JIT, entitlements and sources.
@@ -17,7 +18,8 @@ Minis ([`../minis`](../minis)) from the App Store; both are kept, discontinued.
 
 ## Running it
 
-Needs iOS 27 or later, Wi-Fi, and, from the App Store, a-Shell and
+Needs iOS 27 or later, Wi-Fi, and, from the App Store, a-Shell (or a-Shell
+mini, much smaller) and
 [LocalDevVPN](https://apps.apple.com/app/id6755608044). Before the first run:
 
 1. **Developer Mode: On** (Settings › Privacy & Security › Developer Mode, then
@@ -159,6 +161,12 @@ and on its owner's iPhone):
   the tap (a-Shell's browser would play it full screen otherwise).
 - iOS takes a suspended app's sockets: siboot asks its own address every 3 s
   and makes the listener again when it stops answering.
+- a-Shell mini is built from the same Swift: `TERM_PROGRAM=a-Shell`, the
+  same commands and browser, and Python with `cryptography` (it lacks only
+  Pillow, which siboot doesn't use). siboot names the app as the iPhone does
+  (`APPNAME`, `ashell.app_name()`), in Files, Local Network and its texts.
+- Pasted anywhere but a-Shell or a-Shell mini, the install line installs
+  nothing and says where siboot runs; so does rootshell's old line.
 - `shutil.rmtree` hung the whole program in a-Shell: siboot deletes files one
   by one.
 
@@ -237,6 +245,13 @@ cd ashell && python3 -c "import sys; sys.path.insert(0, '.'); from siboot import
 
 ## What's been tested
 
+- **2.0.1** (December 2026), BariStore 1.3.0 and 1.3.1's fixes for what siboot
+  shares: a code Apple sends by text message or call signs in (2.0.0's HTTP
+  client failed every such request with "'Headers' object is not iterable";
+  BariStore's test of Apple's endpoints over the real client now runs here
+  too, and failed on 2.0.0), a-Shell mini named as the iPhone names it, and
+  the install lines outside a-Shell. 113 tests pass on a Mac. Not yet run in
+  a-Shell mini.
 - **2.0.0** (December 2026), on a Mac, with Python 3.15 and 3.12 and
   `cryptography` 3.4.8: 108 tests, none skipped. BariStore's engine tests:
   sign-in against a scripted GrandSlam, the tunnel and TLS-PSK against a

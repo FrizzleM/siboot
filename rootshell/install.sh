@@ -1,56 +1,19 @@
-# siboot for rootshell (App Store). In a rootshell tab:
+# siboot for rootshell (App Store), discontinued. Its install line was:
 #   sh -c "$(curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/rootshell/install.sh)"
-# BRANCH below is where it downloads from.
-# Puts siboot in ~/bin/siboot.wasm, the siboot command in ~/.rootshellrc, and
-# runs it. Run it again to update.
 #
-# rootshell's sh runs a script given with -c, not one piped to it, and its
-# interpreter runs no pipeline of programs: so this script has no pipes, no
-# loops and no &&. siboot.wasm checks the download against SHA256 (rootshell
-# has no sha256sum); where raw.githubusercontent.com is blocked, the same
-# file comes from jsDelivr.
+# rootshell 1.0.17 took WebAssembly out, so siboot moved to a-Shell
+# (../ashell). This line installs nothing any more and says where siboot
+# runs, as BariStore 1.3.0's old lines do. SHA256, FILE and BRANCH stay for
+# `siboot update` in an install made before (src/update.rs reads them), which
+# keeps finding bin/siboot.wasm here.
+#
+# rootshell's sh runs a script given with -c, not one piped to it: so this
+# script has no pipes, no loops and no &&.
 SHA256=85f35d3d48c05e4015f2ecbc413c4b214982605251b38b9b6b38f99bf4cac3a4
 FILE=rootshell/bin/siboot.wasm
 BRANCH=main
-cd ~ || exit 1
-# rootshell holds this tab's curl and mkdir while siboot runs in another tab:
-# then only its page opens.
-if [ -f .siboot/live ]; then
-  if [ -f bin/siboot.wasm ]; then
-    if bin/siboot.wasm --join install; then exit 0; fi
-  fi
-fi
-[ -d bin ] || mkdir bin
-[ -d .siboot ] || mkdir .siboot
-echo "Downloading siboot..."
-got=""
-if curl -fsL --connect-timeout 20 -o bin/siboot-new.wasm "https://raw.githubusercontent.com/FrizzleM/siboot/$BRANCH/$FILE"; then
-  if bin/siboot-new.wasm verify bin/siboot-new.wasm "$SHA256"; then got=yes; fi
-fi
-if [ -z "$got" ]; then
-  echo "Trying jsDelivr..."
-  if curl -fsL --connect-timeout 20 -o bin/siboot-new.wasm "https://cdn.jsdelivr.net/gh/FrizzleM/siboot@$BRANCH/$FILE"; then
-    if bin/siboot-new.wasm verify bin/siboot-new.wasm "$SHA256"; then got=yes; fi
-  fi
-fi
-if [ -z "$got" ]; then
-  if curl -fsL --connect-timeout 20 -o bin/siboot-new.wasm "https://fastly.jsdelivr.net/gh/FrizzleM/siboot@$BRANCH/$FILE"; then
-    if bin/siboot-new.wasm verify bin/siboot-new.wasm "$SHA256"; then got=yes; fi
-  fi
-fi
-if [ -z "$got" ]; then
-  if curl -fsL --connect-timeout 20 -o bin/siboot-new.wasm "https://gcore.jsdelivr.net/gh/FrizzleM/siboot@$BRANCH/$FILE"; then
-    if bin/siboot-new.wasm verify bin/siboot-new.wasm "$SHA256"; then got=yes; fi
-  fi
-fi
-if [ -z "$got" ]; then
-  rm -f bin/siboot-new.wasm
-  echo "Couldn't download siboot. Check the internet"
-  echo "connection, wait a few minutes after an"
-  echo "update, and try again."
-  exit 1
-fi
-mv -f bin/siboot-new.wasm bin/siboot.wasm || exit 1
-bin/siboot.wasm install || exit 1
-. ./.rootshellrc
-siboot
+echo "siboot moved to a-Shell: rootshell no longer"
+echo "runs it. Get a-Shell or a-Shell mini (free,"
+echo "App Store), open it and paste:"
+echo ""
+echo "curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh"

@@ -816,6 +816,24 @@ class Run(unittest.TestCase):
         self.assertEqual(siboot.snapshot()["run"]["error"], "Install cancelled.")
         self.assertEqual(self.signed, [])
 
+    def test_a_shell_mini_is_named_as_the_iphone_names_it(self):
+        from siboot import ashell, main
+        saved = os.environ.get("APPNAME")
+        try:
+            os.environ["APPNAME"] = "a-Shell-mini"
+            self.assertEqual(ashell.app_name(), "a-Shell mini")
+            self.assertEqual(app_mod.App().snapshot()["app_name"], "a-Shell mini")
+            lines = main.checklist()
+            self.assertIn("   (when a-Shell mini asks)", lines)
+            self.assertTrue(all(len(l) <= main.COLUMNS for l in lines), lines)
+            os.environ["APPNAME"] = "a-Shell"
+            self.assertEqual(ashell.app_name(), "a-Shell")
+        finally:
+            if saved is None:
+                os.environ.pop("APPNAME", None)
+            else:
+                os.environ["APPNAME"] = saved
+
     def test_steps_and_guides(self):
         steps = app_mod.steps_for(catalog.SIDESTORE)
         self.assertEqual((len(steps), steps[4]["title"], steps[6]["title"]), (8, "Download SideStore", "Install SideStore"))

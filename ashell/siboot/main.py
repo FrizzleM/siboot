@@ -56,21 +56,19 @@ def lines(text, how=None):
 
 # What to set once, before the first start: lines of 34 columns at most. The
 # README says the same in more words.
-CHECKLIST = [
-    "Before you start:",
-    "",
-    "1. Developer Mode: On",
-    "   Settings › Privacy & Security",
-    "   (not there? it shows once",
-    "   siboot starts pairing)",
-    "2. LocalDevVPN: Connect, on Wi-Fi",
-    "3. Local Network: Allow",
-    "   (when a-Shell asks)",
-    "4. Keep a-Shell open while siboot",
-    "   works. While you pair, a",
-    "   Picture in Picture keeps it",
-    "   running and shows the code.",
-]
+def checklist(app=None):
+    app = app or ashell.app_name()
+    keep = textwrap.wrap("Keep %s open while siboot works. While you pair, a Picture in Picture keeps "
+                         "it running and shows the code." % app, COLUMNS - 3)
+    return ["Before you start:",
+            "",
+            "1. Developer Mode: On",
+            "   Settings › Privacy & Security",
+            "   (not there? it shows once",
+            "   siboot starts pairing)",
+            "2. LocalDevVPN: Connect, on Wi-Fi",
+            "3. Local Network: Allow",
+            "   (when %s asks)" % app] + ["4. " + keep[0]] + ["   " + l for l in keep[1:]]
 
 
 def read_line():
@@ -87,7 +85,7 @@ def first_start():
     seen = state.path("welcomed")
     if os.path.exists(seen):
         return
-    for i, line in enumerate(CHECKLIST):
+    for i, line in enumerate(checklist()):
         say(style(BOLD + ";" + CYAN, line) if i == 0 else line)
     say()
     say(style(BOLD, "Press Return to open siboot."))

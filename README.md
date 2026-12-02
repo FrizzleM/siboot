@@ -39,7 +39,7 @@ iPhone without a PC. But SideInstaller is itself a sideloaded app, so something 
 first. On iOS 27 that something can be siboot.
 
 siboot is SideInstaller's install engine as one small program that runs in
-[a-Shell](https://apps.apple.com/app/id1473805438), a free terminal on the App Store. It pairs the
+[a-Shell](https://apps.apple.com/app/id1473805438) or [a-Shell mini](https://apps.apple.com/app/id1543537943), free terminals on the App Store. It pairs the
 iPhone with itself, signs the app with **your own Apple Account**, and installs it onto the iPhone
 it's running on. No computer, no enterprise certificate, no other device.
 
@@ -59,7 +59,7 @@ this repository.
 
 - An iPhone or iPad on **iOS 27 or later**
 - Wi-Fi
-- [a-Shell](https://apps.apple.com/app/id1473805438) and
+- [a-Shell](https://apps.apple.com/app/id1473805438) or [a-Shell mini](https://apps.apple.com/app/id1543537943), and
   [LocalDevVPN](https://apps.apple.com/app/id6755608044), both free on the App Store
 - Your Apple Account (a free one works; it's never stored)
 
@@ -68,7 +68,7 @@ this repository.
 1. **Turn on Developer Mode.** Settings › Privacy & Security › Developer Mode, then restart. Not
    there yet? It appears once siboot is waiting to pair, so turn it on then.
 2. **Connect LocalDevVPN.** On Wi-Fi, open it and tap **Connect**.
-3. **Run siboot.** Paste this into a-Shell and press Return:
+3. **Run siboot.** Paste this into a-Shell (or a-Shell mini) and press Return:
 
    ```sh
    curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh
@@ -114,7 +114,7 @@ reached. [Details](ashell#where-github-is-blocked).
 
 | | Is it compatible? |
 | --- | --- |
-| iOS 27+ in a-Shell | ✅ Yes |
+| iOS 27+ in a-Shell or a-Shell mini | ✅ Yes |
 | iOS 27+ in rootshell | ❌ No longer: rootshell 1.0.17 took WebAssembly out, which siboot 1.0 ran on ([`rootshell/`](rootshell#readme), discontinued) |
 | iOS 27+ in Open Minis | ⚠️ Discontinued: still works where Open Minis 1.16+ is installed, SideInstaller only ([`minis/`](minis#readme)) |
 | iOS 26 and older | ❌ No: use [SideInstaller's other ways](https://github.com/FrizzleM/SideInstaller#compatibility) |
@@ -145,7 +145,7 @@ runs nothing that doesn't match. So does `siboot update`.
 
 | Path | What's in it |
 | :-- | :-- |
-| `ashell/` | siboot 2: a Python program for a-Shell, its page, and `install.sh` |
+| `ashell/` | siboot 2: a Python program for a-Shell and a-Shell mini, its page, and `install.sh` |
 | `rootshell/` | siboot 1.0: one WebAssembly program for rootshell (discontinued: rootshell 1.0.17 took WebAssembly out) |
 | `minis/` | The first siboot, for Open Minis's Linux shell (discontinued) |
 | `SideInstaller/` | [SideInstaller](https://github.com/FrizzleM/SideInstaller) as a submodule, pinned to one commit, for its vendored crates |

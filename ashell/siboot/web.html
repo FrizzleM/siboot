@@ -678,6 +678,8 @@ const ui = {
 };
 
 const busy = () => !!(S && (S.run.running || (S.task && S.task.running)));
+/** The app siboot runs in, as the iPhone names it (Files, Settings): a-Shell or a-Shell mini. */
+const APP = () => (S && S.app_name) || 'a-Shell';
 /** A stop the user asked for (Cancel, a popup closed): no error to show. */
 const cancelled = error => /cancelled\.$/i.test(error || '');
 const buildOf = key => (S.builds.find(b => b.key === key) || S.builds[0]);
@@ -800,14 +802,14 @@ function pipFace() {
     if (code) return [L('Pairing code', 28, PIP_SOFT, 600), L(code.slice(0, 3) + ' ' + code.slice(3), 112)];
     if (status.startsWith('Wrong code')) return [L('Wrong code', 60, PIP_BAD), L('Tap Pair with siboot again.', 26, '#f3f6fb', 500)];
     if (S && !S.pairing) {
-      return S.device.paired ? [L('✓ Paired', 76, PIP_GOOD), L('Go back to a-Shell.', 26, PIP_SOFT, 500)]
+      return S.device.paired ? [L('✓ Paired', 76, PIP_GOOD), L('Go back to ' + APP() + '.', 26, PIP_SOFT, 500)]
                              : [L('Not paired', 56, PIP_BAD), L('See siboot for why.', 26, PIP_SOFT, 500)];
     }
     return [L('Settings › Privacy & Security', 28, '#f3f6fb', 600), L('› Developer Mode', 28, '#f3f6fb', 600),
             L('Tap Pair with siboot', 34)];
   }
   if (pipWanted === 'certs') {
-    if (S && S.task && S.task.tool === 'certs') return [L('SideStore answered', 44), L('Go back to a-Shell.', 26, PIP_SOFT, 500)];
+    if (S && S.task && S.task.tool === 'certs') return [L('SideStore answered', 44), L('Go back to ' + APP() + '.', 26, PIP_SOFT, 500)];
     return [L('Waiting for SideStore', 44), L('Export its certificate there.', 26, PIP_SOFT, 500)];
   }
   return [L('siboot', 44)];
@@ -1566,7 +1568,7 @@ function aboutBody() {
   return [
     card(h('p', null, 'siboot installs SideInstaller, SideStore, LiveContainer, Madeira, AltStore or any IPA on this iPhone, ' +
                       'with no computer, and has SideInstaller’s tools.'),
-      meta('It runs in a-Shell and shows this page in a-Shell’s browser. Keep a-Shell open while siboot works: iOS stops ' +
+      meta('It runs in ' + APP() + ' and shows this page in its browser. Keep ' + APP() + ' open while siboot works: iOS stops ' +
            'it in the background. While you pair, a Picture in Picture keeps it running. ' +
            'Side by Side and Location spoofing are only in SideInstaller.')),
     card(sectionTitle('about', 'siboot ' + S.version), taskBox('about'),
@@ -1677,7 +1679,7 @@ function settingsBody() {
       h('div', {class: 'btns'},
         secondary('Check for updates', () => act('update'), {disabled: busy()}),
         secondary('Quit siboot', () => localPopup({title: 'Quit siboot?', ok: 'Quit', danger: true,
-          message: 'Type siboot in a-Shell to open it again.',
+          message: 'Type siboot in ' + APP() + ' to open it again.',
           onok: async () => { quit = true; await act('quit'); }}), {danger: true}))),
   ];
 }
@@ -1744,14 +1746,14 @@ function drawOverlay() {
   let sig, shape, build;
   if (quit) {
     sig = shape = 'quit';
-    build = () => popup({art: 'SibootLogo', title: 'siboot has quit', body: h('p', {class: 'msg'}, 'Type siboot in a-Shell to open it again.'),
+    build = () => popup({art: 'SibootLogo', title: 'siboot has quit', body: h('p', {class: 'msg'}, 'Type siboot in ' + APP() + ' to open it again.'),
                          actions: null});
   } else if (lost >= 3 || (!S && lost >= 1)) {
     // Back from the background, siboot makes its listener again in a few seconds; quit, it needs typing again.
     sig = shape = lost >= 15 ? 'lost' : 'reconnecting';
     build = () => lost >= 15
       ? popup({icon: 'warn', tone: 'warning', title: 'siboot isn’t answering',
-               body: h('p', {class: 'msg'}, 'Type siboot in a-Shell. This page reconnects.'), actions: secondary('Try again', poll)})
+               body: h('p', {class: 'msg'}, 'Type siboot in ' + APP() + '. This page reconnects.'), actions: secondary('Try again', poll)})
       : popup({art: 'SibootLogo', title: 'Reconnecting…', body: h('div', {class: 'dotline'}, spinner(), 'One moment.'), actions: null});
   } else if (!S) {
     sig = shape = 'none';

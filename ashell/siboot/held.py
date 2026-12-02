@@ -8,9 +8,10 @@ task cut short needs no notice)."""
 import threading
 import time
 
+from .ashell import app_name
 from .log import line as log
 
-WHY = "Keep a-Shell open until siboot is done."
+WHY = "Keep %s open until siboot is done." % app_name()
 
 
 class Hold:
@@ -50,7 +51,7 @@ def _tick():
             count += 1
             with _lock:
                 _last = Hold(count, int(gap + 0.5), now)
-            log("held: iOS stopped a-Shell for %d s" % int(gap + 0.5))
+            log("held: iOS stopped %s for %d s" % (app_name(), int(gap + 0.5)))
 
 
 def last():

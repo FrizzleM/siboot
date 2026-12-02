@@ -9,7 +9,7 @@ behind Settings. Up to three tries, each with a new code."""
 import threading
 import time
 
-from .. import state
+from .. import ashell, state
 from ..log import line as log
 from . import announcer, identity, ways
 
@@ -20,7 +20,8 @@ WAIT_FOR_DEVICE = 10 * 60
 # asks for Local Network access; nothing sent by then means it was refused.
 LOCAL_NETWORK_WAIT = 20
 CANCELLED = "Pairing cancelled."
-LOCAL_NETWORK = "a-Shell may not use the local network: turn it on in Settings › Privacy & Security › Local Network."
+LOCAL_NETWORK = "%s may not use the local network: turn it on in Settings › Privacy & Security › Local Network." % \
+    ashell.app_name()
 
 
 def record_path():
