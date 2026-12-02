@@ -84,6 +84,8 @@ class Headers:
 
     def __init__(self, pairs=()):
         self.pairs = []
+        if isinstance(pairs, Headers):
+            pairs = pairs.pairs
         for k, v in (pairs.items() if isinstance(pairs, dict) else pairs):
             self[k] = v
 
@@ -96,6 +98,9 @@ class Headers:
 
     def __contains__(self, name):
         return self.get(name) is not None
+
+    def __iter__(self):
+        return iter(self.pairs)
 
     def __setitem__(self, name, value):
         value = str(value).replace("\r", " ").replace("\n", " ")
@@ -241,7 +246,7 @@ class Client:
         `follow=False` answers a redirect itself (its Location)."""
         if json is not None:
             body = _json.dumps(json, separators=(",", ":")).encode()
-            headers = Headers(headers or {})
+            headers = Headers(headers) if headers is not None else Headers()
             if "Content-Type" not in headers:
                 headers["Content-Type"] = "application/json"
         headers = headers.copy() if isinstance(headers, Headers) else Headers(headers or {})
