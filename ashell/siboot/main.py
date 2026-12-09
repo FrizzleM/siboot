@@ -341,11 +341,13 @@ def refresh_there(running, only):
 def refresh_here(only):
     """`siboot refresh` with no siboot running: refreshed in this window,
     without the page. A question it asks (a sign-in, a team) needs the
-    page: it's answered with Cancel, and said."""
+    page: it's answered with Cancel, and said. Mobile Data Mode isn't
+    offered (`headless`): on mobile data alone, it says so."""
     from . import app as app_mod
     log("siboot %s refreshing %s, without the page" % (VERSION, only or "every app"))
     held.start()
     app = app_mod.App()
+    app.headless = True
     try:
         app.spawn_task("apps", "Refreshing", lambda x: x.refresh(only))
 

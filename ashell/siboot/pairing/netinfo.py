@@ -1,6 +1,7 @@
 """What this device's network looks like from inside a-Shell: its interfaces
 and addresses (from `ifconfig`, which a-Shell has, or sockets), the Wi-Fi
-IPv4 address the announcement's A record needs, and LocalDevVPN's tunnel."""
+IPv4 address the announcement's A record needs, LocalDevVPN's tunnel, and
+whether Wi-Fi or mobile data is on (`links`)."""
 
 import re
 import socket
@@ -148,11 +149,50 @@ def discover():
     return info
 
 
-def wifi_joined():
-    """Whether Wi-Fi (en0) has an IPv4 address now: True, False, or None
-    when `ifconfig` gave nothing to read."""
-    text, _ = run_ifconfig()
+class Links:
+    """Wi-Fi and mobile data now, as SideInstaller's `NetworkStatus.Links`
+    reads them. `known` is False when `ifconfig` gave nothing to read."""
+
+    def __init__(self, wifi, mobile, known=True):
+        self.wifi, self.mobile, self.known = wifi, mobile, known
+
+    @property
+    def mobile_only(self):
+        """On mobile data and not on Wi-Fi. iOS keeps this iPhone's remote
+        pairing listener closed then, so every new connection LocalDevVPN
+        carries to it is refused, on every port; a tunnel opened in Airplane
+        Mode keeps working once mobile data is back (SideInstaller's notes:
+        iPhone 16, iOS 27.2.1, 2026-11-26)."""
+        return self.known and self.mobile and not self.wifi
+
+    @property
+    def offline(self):
+        """Neither Wi-Fi nor mobile data: Airplane Mode, as a rule."""
+        return self.known and not self.mobile and not self.wifi
+
+    def summary(self):
+        if not self.known:
+            return "ifconfig gave nothing"
+        return "Wi-Fi %s, mobile data %s" % ("on" if self.wifi else "off", "on" if self.mobile else "off")
+
+
+def links_of(text):
+    """Links from `ifconfig`'s output: Wi-Fi is en0 with an IPv4 address;
+    mobile data is a pdp_ip interface that is up with an IPv4 address, or an
+    IPv6 one that isn't link-local (an IPv6-only carrier gives it no IPv4).
+    Up, not running too as SideInstaller asks: iOS's ifconfig commonly shows
+    pdp_ip0 as `flags=8011<UP,POINTOPOINT,MULTICAST>`."""
     if not text.strip():
-        return None
-    return any(i["name"] == "en0" and any(not _link_local(e["addr"]) for e in i["inet"])
-               for i in parse_ifconfig(text))
+        return Links(False, False, known=False)
+    wifi = mobile = False
+    for i in parse_ifconfig(text):
+        if i["name"] == "en0" and any(not _link_local(e["addr"]) for e in i["inet"]):
+            wifi = True
+        if i["name"].startswith("pdp_ip") and "UP" in i["flags"]:
+            if i["inet"] or any(not a.lower().startswith("fe80") for a in i["inet6"]):
+                mobile = True
+    return Links(wifi, mobile)
+
+
+def links():
+    return links_of(run_ifconfig()[0])

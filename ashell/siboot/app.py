@@ -13,11 +13,11 @@ import threading
 import time
 import traceback
 
-from . import VERSION, ashell, catalog, handoff, held, install, sources, state
+from . import VERSION, ashell, catalog, handoff, held, install, mobiledata, sources, state
 from .apple import anisette, gsa, portal as portal_mod
 from .device import jit, services, session as session_mod, tcp, tls_psk, xpc
 from .log import line as log
-from .pairing import flow
+from .pairing import flow, netinfo
 from .sign import bundle, p12
 
 # SideInstaller's eight steps, as its Install tab names them.
@@ -27,6 +27,8 @@ PENDING, ACTIVE, WAITING, DONE, FAILED = "pending", "active", "waiting", "done",
 DEVMODE_OFF = "Developer Mode is off."
 NO_DEVICE = "This iPhone isn't paired yet. Pair it in Tools › Pairing."
 BUSY = "siboot is busy. Try again when it’s done."
+PAIRING_NEEDS_WIFI = ("Pairing needs Wi-Fi: siboot shows itself to Settings over Wi-Fi. Join Wi-Fi and pair once; "
+                      "after that, Mobile Data Mode (beta) works on mobile data.")
 
 
 class Failure(Exception):
@@ -182,9 +184,12 @@ class App:
         self.local = threading.local()
         self.hidden_at = 0.0        # when the page last went hidden (wall time): another app came in front
         self.on_updated = None      # set by main: siboot starts again into a new build
+        self.headless = False       # `siboot refresh` with no page to answer on (main)
+        self.mobile = mobiledata.Mode(self, Cancelled)
         self.i = {
             "device": {"paired": False, "name": "", "udid": "", "model": "", "ios": "", "devmode": None,
-                       "vpn": None},
+                       "vpn": None, "mobile": None},
+            "mobile": {"on": False, "connecting": False, "note": False},
             "account": {"email": "", "team": "", "team_name": "", "free": None},
             "choice": None, "custom": None, "run": self._run(catalog.SIDEINSTALLER), "task": None,
             "question": None, "next_id": 0, "pairing": None, "versions": None, "madeira_stable": None,
@@ -239,12 +244,14 @@ class App:
                 "refreshing": i["refreshing"], "updates": sources_updates(i["catalog"], entries),
                 "installed": [e.json() for e in entries], "downloads": downloads,
                 "anisette": anisette.chosen() or "", "anisette_servers": anisette.SERVERS,
+                "mobile": dict(i["mobile"]),
             }
 
     # ------------------------------------------------------------ popups
 
-    def ask(self, kind, title, message="", options=(), steps=(), notes=(), button="", email=""):
-        """Shows a popup and waits for its answer (None: closed or cancelled)."""
+    def ask(self, kind, title, message="", options=(), steps=(), notes=(), button="", email="", **extra):
+        """Shows a popup and waits for its answer (None: closed or cancelled).
+        `extra`: more for the page to draw it with."""
         event = threading.Event()
         with self.lock:
             if self.stopped():
@@ -252,15 +259,48 @@ class App:
             self.i["next_id"] += 1
             qid = self.i["next_id"]
             self.answers[qid] = [event, None]
-            self.i["question"] = {"id": qid, "kind": kind, "title": title, "message": message,
-                                  "options": list(options), "steps": list(steps), "notes": list(notes),
-                                  "button": button, "email": email}
+            self.i["question"] = dict({"id": qid, "kind": kind, "title": title, "message": message,
+                                       "options": list(options), "steps": list(steps), "notes": list(notes),
+                                       "button": button, "email": email}, **extra)
         event.wait()
         with self.lock:
             answer = self.answers.pop(qid, [None, None])[1]
             if self.i["question"] and self.i["question"]["id"] == qid:
                 self.i["question"] = None
         return answer
+
+    def hold(self, fields, poll, cancelled, every=0.4):
+        """Shows Mobile Data Mode's popup `fields` (a question of kind
+        "mobile") until `poll()` says True: it closes by itself, as the user
+        does what it says. A string `poll()` says is what it still waits
+        for, shown under it. Its Cancel (or the run's or the task's) raises
+        Cancelled(`cancelled`)."""
+        event = threading.Event()
+        with self.lock:
+            if self.stopped():
+                raise Cancelled(cancelled)
+            self.i["next_id"] += 1
+            qid = self.i["next_id"]
+            self.answers[qid] = [event, None]
+            self.i["question"] = dict({"id": qid, "kind": "mobile", "title": "", "message": "", "options": [],
+                                       "steps": [], "notes": [], "button": "", "email": "", "waiting": None},
+                                      **fields)
+        try:
+            while True:
+                now = poll()
+                if now is True:
+                    return
+                with self.lock:
+                    q = self.i["question"]
+                    if q and q["id"] == qid:
+                        q["waiting"] = now
+                if event.wait(every) or self.stopped():
+                    raise Cancelled(cancelled)
+        finally:
+            with self.lock:
+                self.answers.pop(qid, None)
+                if self.i["question"] and self.i["question"]["id"] == qid:
+                    self.i["question"] = None
 
     def answer(self, qid, value):
         with self.lock:
@@ -346,9 +386,11 @@ class App:
             self.current = threading.Event()
             return self.job, self.current
 
-    def spawn_task(self, tool, title, job):
+    def spawn_task(self, tool, title, job, quiet=False):
         """Runs `job(app)` as the one tool task; its message or error ends it.
-        False when siboot is busy."""
+        False when siboot is busy. `quiet`: the page's own load as a tool's
+        page opens, which never asks for Mobile Data Mode, and on mobile data
+        alone ends without a word."""
         started_job = self._start()
         if started_job is None:
             return False
@@ -360,15 +402,22 @@ class App:
         def run():
             started = time.time()
             self.local.cancel = cancel
+            mobile = self.mobile.begin(title, quiet)
             try:
                 log("task: %s" % title)
                 result, error = self._call(job)
+                self.mobile.finish(mobile)
                 hold = held.last()
                 if error and hold and hold.at > started:
                     error = "%s iOS stopped %s for %d s meanwhile. %s" % (error, ashell.app_name(), hold.secs, held.WHY)
                 with self.lock:
                     if self.job != number or cancel.is_set():
                         log("task: ended after its cancel: %s" % title)
+                        return
+                    if error and mobile.skipped:
+                        log("task: not run on mobile data: %s" % title)
+                        if self.i["task"] and self.i["task"]["title"] == title:
+                            self.i["task"] = None
                         return
                     t = self.i["task"] or {}
                     t.update(running=False, progress=None)
@@ -423,24 +472,26 @@ class App:
         if self.busy():
             return
 
-        def check():
-            why = session_mod.route()
-            with self.lock:
-                self.i["device"]["vpn"] = why is None
+        threading.Thread(target=lambda: self.note_route(session_mod.route()), daemon=True, name="route").start()
 
-        threading.Thread(target=check, daemon=True, name="route").start()
+    def note_route(self, why):
+        """What a route check found, for the header: LocalDevVPN answers on
+        mobile data too, where only Mobile Data Mode opens a tunnel."""
+        with self.lock:
+            self.i["device"].update(vpn=why in (None, session_mod.MOBILE_DATA), mobile=why == session_mod.MOBILE_DATA)
+        return why
 
     def check_route(self):
-        why = session_mod.route()
-        with self.lock:
-            self.i["device"]["vpn"] = why is None
+        why = self.note_route(session_mod.route())
         if why:
             raise session_mod.NoRoute(why)
 
     def device(self):
-        """A live session (reused while it answers), or why there's none."""
+        """A live session (reused while it answers), or why there's none. On
+        mobile data alone, a new one asks for Mobile Data Mode first."""
         with self.session_lock:
             s = self.session
+            kept = False
             if s is not None:
                 try:
                     dm = _bounded(lambda: services.developer_mode(s), 10, session_mod.NO_ROUTE)
@@ -451,11 +502,27 @@ class App:
                     log("device: the kept tunnel doesn't answer; opening a new one")
                     s.close()
                     self.session = None
-            self.check_route()
+                    kept = True
             record = flow.load_record()
             if record is None:
                 raise NotPairedYet(NO_DEVICE)
-            s = _bounded(lambda: session_mod.Session(record), 45, session_mod.NO_ROUTE)
+            for attempt in (1, 2):
+                self.mobile.prepare(again=kept and attempt == 1 and self.mobile.on)
+                try:
+                    self.check_route()
+                    s = _bounded(lambda: session_mod.Session(record), 45, session_mod.NO_ROUTE)
+                except session_mod.RefusedOnMobileData:
+                    # Mobile data came back between the check and the dial.
+                    self.mobile.dial_ended(False)
+                    if attempt == 2 or not self.mobile.on or not self.mobile.can_ask():
+                        raise
+                    log("Mobile Data Mode: the dial was refused on mobile data; asking for Airplane Mode again")
+                    continue
+                except BaseException:
+                    self.mobile.dial_ended(False)
+                    raise
+                self.mobile.dial_ended(True)
+                break
             try:
                 values = services.device_values(s)
             except Exception:
@@ -493,10 +560,24 @@ class App:
         except session_mod.NotPaired:
             raise Failure(NO_DEVICE)
 
+    def pairing_network(self):
+        """Pairing needs Wi-Fi, mobile data or not: siboot announces itself to
+        Settings at the Wi-Fi address. A stand-in iPhone (SIBOOT_DEVICE)
+        passes, as it passes the route check."""
+        if session_mod.override_endpoint():
+            return
+        links = netinfo.links()
+        if links.known and not links.wifi:
+            log("pairing: not on Wi-Fi (%s)" % links.summary())
+            raise Failure(PAIRING_NEEDS_WIFI, {"title": "Pairing needs Wi-Fi", "action": None, "steps": [
+                "Join Wi-Fi and keep LocalDevVPN connected.", "Try again. siboot pairs this iPhone once; after that, "
+                "Mobile Data Mode (beta) works on mobile data."]})
+
     def pair_now(self):
         """A new pairing: announced to Settings, the code shown when it asks
         (on the page, and in the Picture in Picture that keeps a-Shell
         running behind Settings)."""
+        self.pairing_network()
         go = self.ask("pairing", "Pair this iPhone", button="Start pairing", steps=[
             "Tap Start pairing, then open Settings › Privacy & Security › Developer Mode.",
             "Tap Pair with siboot at the bottom.",
@@ -549,6 +630,7 @@ class App:
     def apple(self):
         """The signed-in Apple ID: kept while its token lasts, the saved one
         renewed without a password, else a sign-in popup."""
+        self.mobile.require_internet("apple")
         with self.apple_lock:
             if self.apple_pair and self.apple_pair[1].token_fresh():
                 return self.apple_pair
@@ -700,6 +782,7 @@ class App:
     def _downloaded_custom(self, url, sha256=""):
         """`url` downloaded as downloads/Custom.ipa, checked to be an IPA (and
         against `sha256` when given), and kept as Custom."""
+        self.mobile.require_internet("download")
         d = catalog.downloads_dir()
         os.makedirs(d, exist_ok=True)
         dest = os.path.join(d, "Custom.ipa")
@@ -766,6 +849,7 @@ class App:
 
         def run():
             self.local.cancel = cancel
+            mobile = self.mobile.begin("Install", cancelled="Install cancelled.")
             try:
                 try:
                     done, error, guide = self.install_run(c, custom), None, None
@@ -773,6 +857,7 @@ class App:
                     done, error, guide = None, str(e), e.guide
                 except Exception as e:
                     done, error, guide = None, words(e), None
+                self.mobile.finish(mobile)
                 with self.lock:
                     if self.job != number or cancel.is_set():
                         log("install: ended after its cancel")
@@ -816,6 +901,7 @@ class App:
         picked under Advanced), downloaded unless it's kept already. When the
         newest can't be asked for (GitHub blocked, or no internet), the copy
         kept from an earlier install is installed. (path, Release or None)"""
+        self.mobile.require_internet("download")
         ios = ios or "27.0"
         self.status("Finding the newest %s" % catalog.NAMES[build])
         release = c["version"]
@@ -848,10 +934,9 @@ class App:
         self.status("Checking Wi-Fi and LocalDevVPN")
         asked, early = False, None
         while True:
-            why = session_mod.route()
-            with self.lock:
-                self.i["device"]["vpn"] = why is None
-            if why is None:
+            why = self.note_route(session_mod.route())
+            # On mobile data alone, step 3 asks whether to use Mobile Data Mode.
+            if why is None or why == session_mod.MOBILE_DATA:
                 break
             if why == session_mod.NO_VPN and not asked:
                 asked = True
@@ -930,6 +1015,7 @@ class App:
 
         # 4 · Sign in to Apple ID.
         self.set_step("signin", ACTIVE)
+        self.mobile.require_internet("install")
         apple = self.apple()
         team = self.team(apple)
         self.set_step("signin", DONE)
@@ -1069,6 +1155,7 @@ class App:
             raise Failure("siboot didn't install this app, so it has no IPA to sign it again from." if only else
                           "siboot hasn't installed an app yet: there's nothing to refresh.")
         session = self.device_for_tool()
+        self.mobile.require_internet("refresh")
         apple = self.apple()
         team = self.team(apple)
         ctx = self.context(apple, team)
@@ -1245,6 +1332,7 @@ class App:
                 "data": base64.b64encode(record.remote_only_xml()).decode()}
 
     def pair_again(self):
+        self.pairing_network()
         self.check_route()
         record = self.pair_now()
         return "Paired with %s." % record.peer.name
@@ -1297,20 +1385,39 @@ class App:
 
     def enable_jit(self, bundle_id, name):
         s = self.device_for_tool()
-        if not jit.ddi_installed(s) and not os.path.isfile(os.path.join(state.path("ddi"), "BuildManifest.plist")):
-            try:
-                size = jit.ddi_download_size(sources.client())
-            except Exception:
-                size = 0
-            mb = " (%d MB)" % (size // 1000000) if size > 0 else ""
-            if not self.confirm("Download the Developer Disk Image?", "JIT needs it on this iPhone. siboot downloads "
-                                "it once%s." % mb, "Download"):
-                raise Cancelled("JIT cancelled.")
+        if not jit.ddi_installed(s):
+            if not os.path.isfile(os.path.join(state.path("ddi"), "BuildManifest.plist")):
+                try:
+                    size = jit.ddi_download_size(sources.client())
+                except Exception:
+                    size = 0
+                mb = " (%d MB)" % (size // 1000000) if size > 0 else ""
+                if not self.confirm("Download the Developer Disk Image?", "JIT needs it on this iPhone. siboot "
+                                    "downloads it once%s." % mb, "Download"):
+                    raise Cancelled("JIT cancelled.")
+            # Downloaded or not, Apple signs it for this iPhone.
+            self.mobile.require_internet("disk image")
         if jit.ensure_ddi(s, sources.client(), self.status):
             # debugserver appears with the image: RSD is asked again.
-            self.drop_session()
-            s = self.device_for_tool()
+            s = self.services_again(s)
         return jit.enable(s, bundle_id, name, self.status)
+
+    def services_again(self, s):
+        """The device's services once the disk image is on. In Mobile Data
+        Mode RSD is asked through the tunnel open, since a new tunnel needs
+        Airplane Mode again; otherwise, or when that doesn't list
+        debugserver, a new session is opened."""
+        if self.mobile.on:
+            try:
+                s.discover()
+                if jit.DEBUG_PROXY in s.services:
+                    log("jit: RSD asked again through the open tunnel")
+                    return s
+                log("jit: RSD asked again lists no debugserver; opening a new tunnel")
+            except session_mod.OpenError as e:
+                log("jit: RSD asked again through the open tunnel: %s; opening a new tunnel" % e)
+        self.drop_session()
+        return self.device_for_tool()
 
     def refresh_catalog(self):
         with self.lock:
@@ -1391,7 +1498,7 @@ class App:
                 pass
         with self.lock:
             self.i["device"] = {"paired": False, "name": "", "udid": "", "model": "", "ios": "", "devmode": None,
-                                "vpn": None}
+                                "vpn": None, "mobile": None}
             self.i["targets"] = self.i["apps"] = self.i["jit_apps"] = None
 
     def developer_mode(self, turn_on):

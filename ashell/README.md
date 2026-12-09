@@ -18,7 +18,8 @@ Minis ([`../minis`](../minis)) from the App Store; both are kept, discontinued.
 
 ## Running it
 
-Needs iOS 27 or later, Wi-Fi, and, from the App Store, a-Shell (or a-Shell
+Needs iOS 27 or later, Wi-Fi (mobile data too, once paired: [Mobile Data
+Mode](#mobile-data-mode-beta)), and, from the App Store, a-Shell (or a-Shell
 mini, much smaller) and
 [LocalDevVPN](https://apps.apple.com/app/id6755608044). Before the first run:
 
@@ -93,7 +94,8 @@ app:
 
 a-Shell comes to the front and siboot answers in one line, "Refreshed
 SideStore, LiveContainer.", or why not: keep a-Shell in front until then. A
-refresh needs what an install needs (Wi-Fi, LocalDevVPN, the pairing). Most
+refresh needs what an install needs (Wi-Fi, LocalDevVPN, the pairing; Mobile
+Data Mode needs the page, so on mobile data alone it says to join Wi-Fi). Most
 apps get a new profile in seconds; one signed with another certificate is
 signed and installed again. What only you can answer (a sign-in Apple asks for
 again, which team signs) stops it, and it says so: open siboot and refresh
@@ -231,6 +233,37 @@ stopped, with the Picture in Picture's button. It also lists what to check when
 the entry doesn't show: Developer Mode's page opened again, Wi-Fi, a-Shell's
 Local Network access, and a restart.
 
+### Mobile Data Mode (beta)
+
+SideInstaller 2.3.0's Mobile Data Mode, the same way. On mobile data without
+Wi-Fi, iOS refuses every new connection LocalDevVPN carries to the iPhone's
+pairing service, on every port; in Airplane Mode it takes them, and a tunnel
+opened then keeps working once mobile data is back (SideInstaller's notes:
+iPhone 16, iOS 27.2.1). a-Shell's `ifconfig` tells Wi-Fi (`en0` with an IPv4
+address) from mobile data (a `pdp_ip` interface that is up with an IPv4
+address or a global IPv6 one).
+
+So when what you start (an install, a refresh, a tool) needs a new tunnel on
+mobile data alone, siboot asks whether to try Mobile Data Mode or use Wi-Fi,
+the stable way. Tried, a popup walks you through Control Center to turn
+Airplane Mode on (it carries on by itself once mobile data is gone and
+LocalDevVPN still answers, and says so when LocalDevVPN dropped), siboot opens
+the tunnel, and another popup has Airplane Mode turned off before the sign-in,
+the download, Apple's signing or JIT's disk image. Every device service goes
+through that one tunnel on siboot's own TCP stack, and siboot keeps it while it
+answers, as it does on Wi-Fi; JIT asks RSD for debugserver through it once the
+disk image is on, instead of opening another. A task that ends in Airplane
+Mode says it can go off. A refused dial on mobile data no longer searches the
+other ports for 90 seconds.
+
+What it doesn't cover: pairing (siboot shows itself to Settings at the Wi-Fi
+address, so pairing needs Wi-Fi once), a tool's list read as its page opens
+(skipped on mobile data alone until you tap), and `siboot refresh` with no
+siboot running (no page to answer on). Every step is logged under "Mobile Data
+Mode:". Like SideInstaller's, it hasn't been tried feature by feature on an
+iPhone yet: whether a kept tunnel lasts through a sign-in with a code, and
+whether `pdp_ip`'s IPv6 addresses linger in Airplane Mode, are unknowns.
+
 ### Where GitHub is blocked
 
 iOS runs one VPN at a time, and from the first step on it has to be
@@ -292,6 +325,16 @@ cd ashell && python3 -c "import sys; sys.path.insert(0, '.'); from siboot import
 
 ## What's been tested
 
+- **2.2.0** (December 2026), SideInstaller's Mobile Data Mode (beta): on
+  mobile data without Wi-Fi, what you start offers it, has Airplane Mode turned
+  on for the tunnel and off for the internet, and keeps the tunnel
+  ([how](#mobile-data-mode-beta)); a refused dial on mobile data no longer
+  searches the other ports; pairing says it needs Wi-Fi. Tested with a stand-in
+  network (ifconfig's text for Wi-Fi, mobile data and Airplane Mode) and
+  iPhone: whole installs and tasks through the popups, declining, the kept
+  tunnel, the page's own loads, `siboot refresh` without the page, and the
+  page clicked through in a browser. On a Mac with Python 3.15 and
+  `cryptography` 3.4.8: 145 tests pass, 5 skipped. Not yet run on an iPhone.
 - **2.1.1** (December 2026), SideInstaller 2.4.2's fixes for what siboot
   shares: SideStore's certificate from SideStore builds on AltSign, which
   write it with the empty password ("Wrong password" before; SideInstaller

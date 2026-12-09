@@ -396,7 +396,8 @@ def action(app, r, web):
     if a not in ("answer", "check"):
         log("page: %s" % a)
     ok = {"ok": True}
-    task = lambda tool, title, job: reply(app.spawn_task(tool, title, job))
+    # `auto`: the page's own load as a tool's page opens, not a tap.
+    task = lambda tool, title, job: reply(app.spawn_task(tool, title, job, quiet=r.get("auto") is True))
     try:
         if a == "choose":
             app.choose_build(catalog.from_key(_s(r, "build")) or catalog.SIDEINSTALLER,
@@ -498,6 +499,9 @@ def action(app, r, web):
             return task("settings", "Developer Mode", lambda x: x.developer_mode(on))
         if a == "check":
             app.check_network()
+            return ok
+        if a == "mobile_note":
+            app.mobile.close_note()
             return ok
         if a == "update":
             return task("about", "Checking for updates", lambda x: x.update_siboot())
