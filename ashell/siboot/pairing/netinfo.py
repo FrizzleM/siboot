@@ -1,13 +1,18 @@
 """What this device's network looks like from inside a-Shell: its interfaces
 and addresses (from `ifconfig`, which a-Shell has, or sockets), the Wi-Fi
-IPv4 address the announcement's A record needs, LocalDevVPN's tunnel, and
-whether Wi-Fi or mobile data is on (`links`)."""
+IPv4 address the announcement's A record needs, the loopback's tunnel
+(WireGuard or LocalDevVPN), and whether Wi-Fi or mobile data is on
+(`links`)."""
 
 import re
 import socket
 import subprocess
 
 VPN_PEER = "10.7.0.1"
+# Which app the tunnel is, by the address it gives this device:
+# SideStore.conf (siboot's Loopback.conf is the same) and LocalDevVPN's
+# default.
+VPN_KINDS = {"10.7.0.10": "WireGuard", "10.7.0.0": "LocalDevVPN"}
 
 
 def _hwassist_split(text):
@@ -100,8 +105,8 @@ def route_address():
 
 
 def _is_vpn(iface, entry):
-    """LocalDevVPN's tunnel: a utun with an 10.7.x.x address (its own, or its
-    peer's; the peer is 10.7.0.1 in the versions we know)."""
+    """The loopback's tunnel: a utun with an 10.7.x.x address (its own, or
+    its peer's: LocalDevVPN's peer is 10.7.0.1)."""
     return iface.startswith(("utun", "ipsec")) and (
         entry["addr"].startswith("10.7.") or (entry["peer"] or "").startswith("10.7."))
 
@@ -109,7 +114,7 @@ def _is_vpn(iface, entry):
 def discover():
     """A dict: interfaces, inets [(iface, addr)] and inet6s [(iface, addr)] of
     every address this device has, wifi {iface, addr, mask, broadcast,
-    ifindex}, vpn {iface, addr, peer} (LocalDevVPN), v6 (en0's link-local),
+    ifindex}, vpn {iface, addr, peer} (the loopback), v6 (en0's link-local),
     how it was found."""
     text, how = run_ifconfig()
     ifaces = parse_ifconfig(text) if text else []
@@ -149,6 +154,21 @@ def discover():
     return info
 
 
+def vpn_of(text):
+    """The loopback's tunnel in `ifconfig`'s output: {iface, addr, peer, kind}
+    (kind: VPN_KINDS's name, or None), or None."""
+    for i in parse_ifconfig(text):
+        for e in i["inet"]:
+            if not _link_local(e["addr"]) and _is_vpn(i["name"], e):
+                return {"iface": i["name"], "addr": e["addr"], "peer": e["peer"] or VPN_PEER,
+                        "kind": VPN_KINDS.get(e["addr"])}
+    return None
+
+
+def discover_vpn():
+    return vpn_of(run_ifconfig()[0])
+
+
 class Links:
     """Wi-Fi and mobile data now, as SideInstaller's `NetworkStatus.Links`
     reads them. `known` is False when `ifconfig` gave nothing to read."""
@@ -159,7 +179,7 @@ class Links:
     @property
     def mobile_only(self):
         """On mobile data and not on Wi-Fi. iOS keeps this iPhone's remote
-        pairing listener closed then, so every new connection LocalDevVPN
+        pairing listener closed then, so every new connection the loopback
         carries to it is refused, on every port; a tunnel opened in Airplane
         Mode keeps working once mobile data is back (SideInstaller's notes:
         iPhone 16, iOS 27.2.1, 2026-11-26)."""

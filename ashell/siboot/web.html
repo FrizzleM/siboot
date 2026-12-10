@@ -760,7 +760,11 @@ function choose(build, channel) {
 
 function ping() { if (!document.hidden) fetch('api/use', {method: 'POST'}).catch(() => {}); }
 setInterval(ping, 45000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { ping(); pollSoon(); repaint(); } });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  ping(); pollSoon(); repaint();
+  if (ui.local && ui.local.closeWhenOn) act('check', null, true);
+});
 // Hidden: another app came in front (siboot knows then that the app it opened did).
 const hidden = () => { try { navigator.sendBeacon('api/hidden'); } catch (e) { /* no beacon */ } };
 document.addEventListener('visibilitychange', () => { if (document.hidden) hidden(); });
@@ -937,6 +941,10 @@ function track(old, next) {
   else if (old.run.running && (next.run.done || (next.run.error && !cancelled(next.run.error)))) ui.runPopup = true;
   const t = old.task, n = next.task;
   if (t && t.running && n && !n.running && n.tool === t.tool && !toolShown(n.tool)) toast(n.error || n.result, !!n.error);
+  if (ui.local && ui.local.loopback && ui.local.closeWhenOn && next.device.vpn === true) {
+    ui.local = null;
+    toast('Loopback is on' + (next.device.via ? ' · ' + next.device.via : '') + '.');
+  }
 }
 
 function toolShown(tool) {
@@ -1114,8 +1122,8 @@ function installHeader() {
   const d = S.device;
   let dot;
   if (d.vpn === true && d.mobile) dot = dotLine('On mobile data', 'warning');
-  else if (d.vpn === true) dot = dotLine(d.paired && d.name ? d.name + (d.ios ? ' · iOS ' + d.ios : '') : 'Tunnel connected', 'positive');
-  else if (d.vpn === false) dot = dotLine('Tunnel off', 'negative');
+  else if (d.vpn === true) dot = dotLine(d.paired && d.name ? d.name + (d.ios ? ' · iOS ' + d.ios : '') : 'Loopback on', 'positive');
+  else if (d.vpn === false) dot = dotLine('Loopback off', 'negative');
   else dot = dotLine(d.paired ? 'Paired with ' + (d.name || 'this iPhone') : 'Not paired yet', 'muted');
   return brand('SibootLogo', 'siboot', dot);
 }
@@ -1196,9 +1204,10 @@ function upload(file) {
 function requirement() {
   if (S.run.running || S.device.vpn !== false) return null;
   return card(h('div', {class: 'req'}, icon('warn', 'negative'), h('div', {class: 'text'},
-    h('div', {class: 'strong'}, 'Connect LocalDevVPN'),
-    meta('Open LocalDevVPN and tap Connect.'),
-    h('button', {class: 'linkish', type: 'button', onclick: () => act('check', null, true)}, icon('refresh'), 'Check again'))));
+    h('div', {class: 'strong'}, 'Turn on Loopback'),
+    meta('siboot reaches this iPhone through Loopback, a VPN in WireGuard.'),
+    h('div', {class: 'btns'}, secondary('Set up Loopback', loopbackLocal, {small: true, icon: 'link'}),
+      secondary('Check again', () => act('check', null, true), {small: true, icon: 'refresh'})))));
 }
 
 function surface() {
@@ -1636,8 +1645,9 @@ function drawSheet() {
     el.getBoundingClientRect();
     el.classList.add('show');
   }
+  const wg = S.loopback.wireguard;
   const sig = JSON.stringify([S.account, S.anisette, S.anisette_servers, S.device, S.downloads, ui.log,
-                             taskFor('settings'), taskFor('about'), S.version, busy()]);
+                             taskFor('settings'), taskFor('about'), S.version, busy(), wg && wg.error]);
   if (el._body._sig !== sig) {
     const at = el._body._sig === undefined ? null : measure(el._body);
     patch(el._body, sig, settingsBody);
@@ -1675,7 +1685,8 @@ function settingsBody() {
     card(sectionTitle('phone', 'iPhone'),
       h('div', {class: 'rows'},
         kv('Paired', d.paired ? d.name || 'Yes' : 'No'),
-        kv('LocalDevVPN', d.vpn == null ? 'Not checked' : d.vpn ? 'Connected' : 'Off'),
+        kv('Loopback', d.vpn == null ? 'Not checked' : d.vpn ? (d.via ? 'On · ' + d.via : 'On') : 'Off'),
+        S.loopback.wireguard && S.loopback.wireguard.error && kv('WireGuard', 'Another app answers it'),
         (d.mobile || S.mobile.on) && kv('Mobile Data Mode', S.mobile.on ? 'On (beta)' : 'Offered when you start something'),
         kv('Developer Mode', d.devmode == null ? 'Not checked' : d.devmode ? 'On' : 'Off')),
       taskBox('settings'),
@@ -1683,7 +1694,8 @@ function settingsBody() {
         d.devmode !== true && secondary('Show Developer Mode in Settings', () => act('devmode_show'), {disabled: busy() || !d.paired}),
         d.devmode === false && secondary('Turn on Developer Mode', () => localPopup({title: 'Turn on Developer Mode?', ok: 'Turn on',
           message: 'Only works without a passcode. The iPhone restarts.', onok: () => act('devmode_on')}), {disabled: busy()}),
-        secondary('Check LocalDevVPN', () => act('check'), {disabled: busy()}),
+        secondary('Check Loopback', () => act('check'), {disabled: busy()}),
+        secondary('Set up Loopback', loopbackLocal),
         d.paired && secondary('Forget pairing', () => localPopup({title: 'Forget the pairing?', ok: 'Forget', danger: true,
           message: 'siboot pairs again next time.', onok: () => act('forget_pairing')}), {danger: true, disabled: busy()}))),
     card(sectionTitle('file', 'Downloads'),
@@ -1866,6 +1878,10 @@ function questionPopup(q) {
                             secondary('Cancel', cancel)]});
   }
   if (q.kind === 'mobile') return mobilePopup(q);
+  if (q.kind === 'loopback') {
+    return popup({icon: 'link', title: q.title, body: loopbackBody(q.waiting || 'Waiting for Loopback…'),
+                  actions: secondary('Cancel', cancel)});
+  }
   if (q.kind === 'pairing' || q.kind === 'guide') {
     // Pairing goes on behind Settings: its Picture in Picture starts in this tap (only a tap may start one).
     const go = () => { if (q.kind === 'pairing') startPip('pair'); answer(q.id, true); };
@@ -1924,6 +1940,41 @@ function mobilePopup(q) {
     actions: secondary('Cancel', cancel)});
 }
 
+// siboot reaches this iPhone through a VPN that hands its connections to
+// 10.7.0.1 back to it (session.py). LocalDevVPN did that, and it's gone from
+// the App Store: WireGuard does it now, with siboot answering it itself
+// (loopback.py).
+
+/** The Turn on Loopback popup's body; `waiting`: what siboot waits for, when it's siboot's question. */
+function loopbackBody(waiting) {
+  const L = S.loopback;
+  const save = async () => { const j = await act('save_wireguard'); if (j.ok) toast(j.message); };
+  return [
+    h('p', {class: 'msg'}, 'siboot reaches this iPhone through a VPN that hands its connections back to it. ' +
+                           'LocalDevVPN did that, and it’s gone from the App Store: use WireGuard.'),
+    steps(['Get WireGuard from the App Store.',
+           'Tap Save ' + L.conf + '. In WireGuard, tap +, then Create from file or archive, and pick it in On My iPhone › ' +
+           APP() + ' › siboot.',
+           'Turn on Loopback in WireGuard, then come back here.']),
+    h('div', {class: 'btns'}, secondary('App Store', () => openLink(L.wireguard_store), {icon: 'out', small: true}),
+      secondary('Save ' + L.conf, save, {icon: 'file', small: true})),
+    notes(['WireGuard works only while siboot runs, and stops in Airplane Mode, so Mobile Data Mode can’t use it.',
+           'Still have LocalDevVPN? Connecting it works too.']),
+    waiting && h('div', {class: 'wait' + (waiting.startsWith('Waiting') ? '' : ' warning')}, spinner(), h('span', null, waiting)),
+  ];
+}
+
+/** Turn on Loopback from a tap (the Install tab, Settings). Opened while Loopback is off, it closes by itself once it's on. */
+function loopbackLocal() {
+  const check = async () => {
+    const j = await act('check', {now: true});
+    if (j.ok && !j.on) toast(j.message, true);
+  };
+  localPopup({loopback: true, closeWhenOn: S.device.vpn !== true,
+    build: () => popup({icon: 'link', title: 'Turn on Loopback', body: loopbackBody(null),
+      actions: [primary('Check again', check, {icon: 'refresh'}), secondary('Close', closeLocal)]})});
+}
+
 function connectingPopup() {
   return popup({icon: 'airplane', title: 'Connecting in Airplane Mode',
     body: h('div', {class: 'wait'}, spinner(), h('span', null, 'Keep Airplane Mode on until siboot asks you to turn it off.')),
@@ -1938,6 +1989,7 @@ function notePopup() {
 }
 
 function localBuild(l) {
+  if (l.build) return l.build();
   let field = null;
   if (l.input) field = h('input', Object.assign({class: 'field input', 'data-key': 'local'}, l.input));
   const ok = async () => {
@@ -1976,7 +2028,8 @@ function runPopup() {
 }
 
 function runGuideAction(what) {
-  if (what.startsWith('https://')) openLink(what);
+  if (what === 'loopback') loopbackLocal();
+  else if (what.startsWith('https://')) openLink(what);
   else if (what.startsWith('#')) { ui.runPopup = false; go(what.slice(1)); }
   else act(what);
 }
@@ -1989,6 +2042,8 @@ poll();
 ping();
 act('check', null, true);
 setInterval(() => { if (S && !document.hidden && ui.route === 'install' && !busy()) act('check', null, true); }, 30000);
+// While Turn on Loopback is open, it's checked often: it closes once Loopback answers.
+setInterval(() => { if (S && !document.hidden && ui.local && ui.local.closeWhenOn && !busy()) act('check', null, true); }, 3000);
 })();
 </script>
 </body>

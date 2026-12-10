@@ -657,6 +657,26 @@ class Page(unittest.TestCase):
         with open(os.path.join(state.exports(), "rp_pairing_file.plist"), "rb") as f:
             self.assertEqual(f.read(), b"<plist/>")
 
+    def test_loopback_actions(self):
+        """Turn on Loopback's buttons: WireGuard's App Store page opens (no
+        other app's link does), Loopback.conf is saved in Files, and Check
+        again answers (a stand-in iPhone here: on)."""
+        opened = []
+        self.app.open_app = lambda url: opened.append(url) or True
+        try:
+            link = self.app.snapshot()["loopback"]["wireguard_store"]
+            self.assertEqual(self.action(action="open_url", url=link), {"ok": True})
+            self.assertEqual(self.action(action="open_url", url="sing-box://import-remote-profile?url=x")["ok"], False)
+            self.assertEqual(opened, [link])
+        finally:
+            del self.app.open_app
+        saved = self.action(action="save_wireguard")
+        self.assertTrue(saved["ok"])
+        self.assertTrue(saved["message"].endswith("› siboot › Loopback.conf"), saved)
+        with open(os.path.join(state.exports(), "Loopback.conf"), encoding="utf-8") as f:
+            self.assertIn("Endpoint = 127.0.0.1:51820", f.read())
+        self.assertEqual(self.action(action="check", now=True), {"ok": True, "on": True, "message": ""})
+
     def test_an_ipa_from_files(self):
         url = "/%s/api/upload" % self.key
         o = {"Origin": "http://127.0.0.1:%d" % self.port, "Content-Type": "application/octet-stream"}
@@ -754,24 +774,46 @@ class Run(unittest.TestCase):
                          [("com.SideStore.SideStore.TEAM123456", "sidestore", self.ipa, "SERIAL")])
         self.assertFalse(siboot.busy())
 
-    def test_where_github_is_blocked_the_ipa_comes_first(self):
+    def loopback_off(self):
+        """Loopback off until the stand-in user turns it on (`on`)."""
         routes = iter([app_mod.session_mod.NO_VPN, None])
         self.patch(app_mod.session_mod, "route", lambda: next(routes))
+        loopback = {"on": False}
+        self.patch(app_mod.session_mod, "vpn_up", lambda tries=2, quiet=False: loopback["on"])
+        return loopback
+
+    def test_where_github_is_blocked_the_ipa_comes_first(self):
+        """Loopback off: the IPA is got first, then Turn on Loopback shows
+        until it answers, and closes by itself."""
+        loopback = self.loopback_off()
         siboot = app_mod.App()
         siboot.choose_build(catalog.SIDESTORE, catalog.STABLE)
         siboot.start_install()
-        self.wait(siboot, lambda s: s["question"], "Connect LocalDevVPN")
+        self.wait(siboot, lambda s: s["question"] and s["question"].get("waiting"), "Turn on Loopback")
         s = siboot.snapshot()
-        self.assertEqual((s["question"]["kind"], s["question"]["title"]), ("guide", "Connect LocalDevVPN"))
+        self.assertEqual((s["question"]["kind"], s["question"]["title"], s["question"]["waiting"]),
+                         ("loopback", "Turn on Loopback", app_mod.WAITING_LOOPBACK))
         steps = {x["key"]: x["state"] for x in s["run"]["steps"]}
         self.assertEqual((steps["network"], steps["download"]), ("waiting", "done"))
-        siboot.answer(s["question"]["id"], True)
+        self.assertEqual(s["loopback"]["wireguard_store"], "https://apps.apple.com/app/id1441195209")
+        self.assertNotIn("import", s["loopback"])
+        self.assertEqual(s["loopback"]["conf"], "Loopback.conf")
+        loopback["on"] = True
         self.wait(siboot, lambda s: not s["run"]["running"], "the run's end")
         self.assertEqual(siboot.snapshot()["run"]["error"], "")
 
-    def test_a_download_that_breaks_before_localdevvpn_is_tried_again(self):
-        routes = iter([app_mod.session_mod.NO_VPN, None])
-        self.patch(app_mod.session_mod, "route", lambda: next(routes))
+    def test_turn_on_loopback_cancelled(self):
+        self.loopback_off()
+        siboot = app_mod.App()
+        siboot.choose_build(catalog.SIDESTORE, catalog.STABLE)
+        siboot.start_install()
+        self.wait(siboot, lambda s: s["question"], "Turn on Loopback")
+        siboot.answer(siboot.snapshot()["question"]["id"], None)
+        self.wait(siboot, lambda s: not s["run"]["running"], "the run's end")
+        self.assertEqual(siboot.snapshot()["run"]["error"], "Install cancelled.")
+
+    def test_a_download_that_breaks_before_loopback_is_tried_again(self):
+        loopback = self.loopback_off()
         tries = []
 
         def download(build, channel, release, dest, progress):
@@ -784,10 +826,10 @@ class Run(unittest.TestCase):
         siboot = app_mod.App()
         siboot.choose_build(catalog.SIDESTORE, catalog.STABLE)
         siboot.start_install()
-        self.wait(siboot, lambda s: s["question"], "Connect LocalDevVPN")
+        self.wait(siboot, lambda s: s["question"], "Turn on Loopback")
         s = siboot.snapshot()
         self.assertEqual({x["key"]: x["state"] for x in s["run"]["steps"]}["download"], "pending")
-        siboot.answer(s["question"]["id"], True)
+        loopback["on"] = True
         self.wait(siboot, lambda s: not s["run"]["running"], "the run's end")
         self.assertEqual((siboot.snapshot()["run"]["error"], len(tries)), ("", 2))
 
@@ -1114,7 +1156,7 @@ class Tools(unittest.TestCase):
 # ---------------------------------------------------------------- Mobile Data Mode
 
 NETWORKS = {
-    # en0, pdp_ip0 and LocalDevVPN's utun as a-Shell's ifconfig shows them.
+    # en0 and pdp_ip0 as a-Shell's ifconfig shows them.
     "wifi": "en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"
             "\tinet 192.168.1.127 netmask 0xffffff00 broadcast 192.168.1.255\n",
     "mobile": "en0: flags=8822<BROADCAST,SMART,SIMPLEX,MULTICAST> mtu 1500\n"
@@ -1124,7 +1166,10 @@ NETWORKS = {
                 "pdp_ip0: flags=8011<UP,POINTOPOINT,MULTICAST> mtu 1500\n"
                 "\tinet6 fe80::1c8e:aaaa:bbbb:cccc%pdp_ip0 prefixlen 64 scopeid 0x2\n",
 }
+# The loopback's tunnel: LocalDevVPN's, another loopback app's, WireGuard's with Loopback.conf.
 VPN_IFACE = "utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1500\n\tinet 10.7.0.0 --> 10.7.0.1 netmask 0xffffff00\n"
+OTHER_IFACE = "utun5: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 4064\n\tinet 10.7.0.2 --> 10.7.0.2 netmask 0xffffff00\n"
+WIREGUARD_IFACE = "utun5: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1420\n\tinet 10.7.0.10 --> 10.7.0.10 netmask 0xffffff00\n"
 
 
 class MobileDataMode(unittest.TestCase):
@@ -1137,9 +1182,9 @@ class MobileDataMode(unittest.TestCase):
     def setUp(self):
         self.saved = []
         self.env = os.environ.pop("SIBOOT_DEVICE", None)
-        self.net = {"now": "mobile"}
-        self.patch(netinfo, "run_ifconfig", lambda: (NETWORKS[self.net["now"]] + VPN_IFACE, "test"))
-        self.patch(app_mod.session_mod, "vpn_up", lambda tries=2, quiet=False: True)
+        self.net = {"now": "mobile", "vpn": VPN_IFACE, "up": True}
+        self.patch(netinfo, "run_ifconfig", lambda: (NETWORKS[self.net["now"]] + self.net["vpn"], "test"))
+        self.patch(app_mod.session_mod, "vpn_up", lambda tries=2, quiet=False: self.net["up"])
         self.patch(mobiledata, "internet", lambda timeout=2: True)
         self.logged = []
         self.patch(mobiledata, "log", self.logged.append)
@@ -1215,7 +1260,7 @@ class MobileDataMode(unittest.TestCase):
             s = siboot.snapshot()
             q = s["question"]
             if q and q["kind"] == "mobile" and (not seen or seen[-1][0] != q["id"]):
-                seen.append((q["id"], q["stage"], q["message"]))
+                seen.append((q["id"], q["stage"], q["message"], q["steps"]))
                 if q["stage"] == "offer":
                     siboot.answer(q["id"], offer)
                 elif q["stage"] == "airplane_on":
@@ -1224,7 +1269,7 @@ class MobileDataMode(unittest.TestCase):
                     self.net["now"] = "mobile"
             if done(s):
                 self.seen = seen
-                return [stage for _, stage, _ in seen]
+                return [x[1] for x in seen]
             time.sleep(0.05)
         self.fail("timed out; popups so far: %s" % seen)
 
@@ -1254,6 +1299,58 @@ class MobileDataMode(unittest.TestCase):
         self.assertTrue(any(l.startswith("Mobile Data Mode: Install ended after ") and
                             "1 tunnel(s) opened in Airplane Mode, Airplane Mode asked for 2 time(s)." in l
                             for l in self.logged), self.logged)
+
+    def test_through_another_loopback(self):
+        """A loopback app siboot can't name may keep running in Airplane Mode:
+        the popup says to keep Loopback on."""
+        self.net["vpn"] = OTHER_IFACE
+        siboot, stages = self.install()
+        self.assertEqual(siboot.snapshot()["run"]["error"], "")
+        self.assertEqual(stages, ["offer", "airplane_on", "airplane_off"])
+        self.assertIn("Tap Airplane Mode to turn it on. Leave Wi-Fi off and Loopback on.", self.seen[1][3])
+        self.assertIsNone(siboot.snapshot()["device"]["via"])
+
+    def test_not_through_wireguard(self):
+        """WireGuard stops in Airplane Mode: Mobile Data Mode isn't offered,
+        and the install says to join Wi-Fi."""
+        self.net["vpn"] = WIREGUARD_IFACE
+        siboot, stages = self.install()
+        run = siboot.snapshot()["run"]
+        self.assertEqual(stages, [])
+        self.assertEqual(run["error"], app_mod.session_mod.MOBILE_DATA_WIREGUARD)
+        self.assertEqual(run["guide"]["title"], "Join Wi-Fi")
+        self.assertEqual(self.dials, [])
+        # A tool started by a tap: not offered either; the route check says why.
+        self.task(siboot, lambda a: a.device())
+        self.assertEqual(siboot.snapshot()["task"]["error"], app_mod.session_mod.MOBILE_DATA_WIREGUARD)
+        self.assertIn("Mobile Data Mode: not offered for Reading the iPhone: WireGuard stops in Airplane Mode.",
+                      self.logged)
+
+    def test_what_you_start_asks_for_loopback(self):
+        """Loopback off: a tool started by a tap shows Turn on Loopback, and
+        goes on once it's on; a page's own load doesn't ask."""
+        self.net.update(now="wifi", up=False)
+        siboot = app_mod.App()
+        self.assertTrue(siboot.spawn_task("apps", "Reading the iPhone", lambda a: a.device(), quiet=True))
+        for _ in range(200):
+            if not siboot.busy():
+                break
+            time.sleep(0.05)
+        self.assertEqual(siboot.snapshot()["task"]["error"], app_mod.session_mod.NO_VPN)
+        self.assertTrue(siboot.spawn_task("apps", "Reading the iPhone", lambda a: a.device()))
+        for _ in range(200):
+            q = siboot.snapshot()["question"]
+            if q:
+                break
+            time.sleep(0.05)
+        self.assertEqual((q["kind"], q["title"]), ("loopback", "Turn on Loopback"))
+        self.net["up"] = True
+        for _ in range(200):
+            if not siboot.busy():
+                break
+            time.sleep(0.05)
+        self.assertEqual(siboot.snapshot()["task"]["error"], "")
+        self.assertEqual(self.dials, ["wifi"])
 
     def test_use_wifi_instead(self):
         siboot, stages = self.install(offer=False)

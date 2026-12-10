@@ -2,8 +2,8 @@
 in siboot.
 
 While this iPhone is on mobile data and not on Wi-Fi, iOS keeps its remote
-pairing listener closed, so every new tunnel LocalDevVPN would carry to it is
-refused, on every port (`netinfo.Links.mobile_only`). In Airplane Mode the
+pairing listener closed, so every new tunnel the loopback would carry to it
+is refused, on every port (`netinfo.Links.mobile_only`). In Airplane Mode the
 listener is open, and a tunnel opened then keeps working once mobile data is
 back (SideInstaller's notes: iPhone 16, iOS 27.2.1, 2026-11-26), as
 StikDebug's Airplane Mode hint relies on.
@@ -21,7 +21,9 @@ with a tap. A tool's list read as its page opens (`quiet`) never does, nor
 does `siboot refresh` with no page to answer on (`App.headless`). Pairing
 still needs Wi-Fi: siboot announces itself to Settings at the Wi-Fi address.
 Every step is logged under "Mobile Data Mode:", to tell which features it
-works for."""
+works for. The loopback has to keep running in Airplane Mode: LocalDevVPN
+does, WireGuard doesn't (it pauses without a network), so through WireGuard
+it isn't offered."""
 
 import socket
 import threading
@@ -47,8 +49,19 @@ NEEDS = {
 
 # What a popup waits for, shown under its steps.
 WAIT_AIRPLANE = "Waiting for Airplane Mode…"
-WAIT_VPN = "Airplane Mode is on, but LocalDevVPN isn't connected. Open it and connect it again."
 WAIT_MOBILE = "Waiting for mobile data…"
+
+
+def wait_vpn(via):
+    """What the Airplane Mode popup waits for when the loopback stopped
+    (`via`: the app it went through, session.loopback_kind)."""
+    if via == session_mod.LOCALDEVVPN:
+        return "Airplane Mode is on, but LocalDevVPN isn't connected. Open it and connect it again."
+    return "Airplane Mode is on, but Loopback isn't. Turn it on again."
+
+
+def keep_on(via):
+    return "LocalDevVPN connected" if via == session_mod.LOCALDEVVPN else "Loopback on"
 
 # Where a request is tried once mobile data is back: the host the sign-in
 # goes to first.
@@ -158,7 +171,11 @@ class Mode:
                 self._log("%s not started on mobile data (%s): it wasn't a tap." % (a.name, links.summary()))
             return
         if not session_mod.vpn_up():
-            return                    # the route check says to connect LocalDevVPN
+            return                    # the route check says to turn on Loopback
+        via = session_mod.loopback_kind()
+        if via == session_mod.WIREGUARD:
+            self._log("not offered for %s: WireGuard stops in Airplane Mode." % a.name)
+            return                    # the route check says to join Wi-Fi
         self._accept(a, links)
         a.airplane += 1
         started = time.monotonic()
@@ -175,12 +192,12 @@ class Mode:
             if session_mod.vpn_up(tries=1, quiet=True):
                 self._log("Airplane Mode is on after %.1f s (%s)." % (time.monotonic() - started, now.summary()))
                 return True
-            return WAIT_VPN
+            return wait_vpn(via)
 
         self.app.hold(dict(stage="airplane_on", title="Turn on Airplane Mode",
                            message="The connection siboot kept has closed, so it needs a new one." if again else "",
                            steps=["Open Control Center: swipe down from the top-right corner of the screen.",
-                                  "Tap Airplane Mode to turn it on. Leave Wi-Fi off and LocalDevVPN connected.",
+                                  "Tap Airplane Mode to turn it on. Leave Wi-Fi off and %s." % keep_on(via),
                                   "Come back to %s. siboot carries on by itself." % app_name()]),
                       poll, a.cancelled)
         self.dialing = not netinfo.links().wifi
@@ -252,7 +269,8 @@ class Mode:
         self._set(note=False)
         answer = self.app.ask(
             "mobile", "Try Mobile Data Mode?",
-            "This iPhone is on mobile data, not Wi-Fi, and iOS doesn't accept new connections from LocalDevVPN then.",
+            "This iPhone is on mobile data, not Wi-Fi, and iOS doesn't accept new connections through the loopback "
+            "then.",
             notes=["Mobile Data Mode works around that with Airplane Mode: you turn it on while siboot connects, and "
                    "off again when siboot needs the internet. siboot tells you when."],
             button="Try Mobile Data Mode", stage="offer",

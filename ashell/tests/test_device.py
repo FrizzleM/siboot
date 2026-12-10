@@ -422,8 +422,8 @@ class Tunnel(unittest.TestCase):
 
 
 # What `ifconfig` shows in a-Shell on an iPhone: Wi-Fi, mobile data (pdp_ip0
-# up, not running), LocalDevVPN's utun, and Airplane Mode with only link-local
-# addresses left.
+# up, not running), a loopback's utun (LocalDevVPN's), and Airplane Mode with
+# only link-local addresses left.
 LO = """lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384
 \tinet 127.0.0.1 netmask 0xff000000
 \tinet6 ::1 prefixlen 128
@@ -494,13 +494,13 @@ class MobileData(unittest.TestCase):
         self.patch(session, "vpn_up", lambda tries=2, quiet=False: now["vpn"])
         self.assertEqual(session.route(), session.MOBILE_DATA)
         now["vpn"] = False
-        self.assertEqual(session.route(), session.NO_VPN, "LocalDevVPN is asked for first")
+        self.assertEqual(session.route(), session.NO_VPN, "Loopback is asked for first")
         now.update(ifconfig=LO + EN0_OFF + PDP_AIRPLANE + VPN, vpn=True)
-        self.assertIsNone(session.route(), "in Airplane Mode LocalDevVPN alone decides")
+        self.assertIsNone(session.route(), "in Airplane Mode the loopback alone decides")
         now["ifconfig"] = LO + WIFI + PDP_V4 + VPN
         self.assertIsNone(session.route())
         now["ifconfig"] = ""
-        self.assertIsNone(session.route(), "no ifconfig: LocalDevVPN alone decides, as before")
+        self.assertIsNone(session.route(), "no ifconfig: the loopback alone decides, as before")
 
     def test_a_refused_dial_on_mobile_data_knocks_on_no_other_port(self):
         os.environ.pop("SIBOOT_DEVICE", None)

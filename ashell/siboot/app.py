@@ -13,7 +13,7 @@ import threading
 import time
 import traceback
 
-from . import VERSION, ashell, catalog, handoff, held, install, mobiledata, sources, state
+from . import VERSION, ashell, catalog, handoff, held, install, loopback, mobiledata, sources, state
 from .apple import anisette, gsa, portal as portal_mod
 from .device import jit, services, session as session_mod, tcp, tls_psk, xpc
 from .log import line as log
@@ -29,6 +29,20 @@ NO_DEVICE = "This iPhone isn't paired yet. Pair it in Tools › Pairing."
 BUSY = "siboot is busy. Try again when it’s done."
 PAIRING_NEEDS_WIFI = ("Pairing needs Wi-Fi: siboot shows itself to Settings over Wi-Fi. Join Wi-Fi and pair once; "
                       "after that, Mobile Data Mode (beta) works on mobile data.")
+# Under the Turn on Loopback popup while nothing answers.
+WAITING_LOOPBACK = "Waiting for Loopback…"
+
+
+def route_guide(why):
+    """An install's guide for a route check that failed (session.route)."""
+    if why == session_mod.MOBILE_DATA_WIREGUARD:
+        return {"title": "Join Wi-Fi", "action": None, "steps": [
+            "Join Wi-Fi: WireGuard stops in Airplane Mode, so Mobile Data Mode can't use it.", "Tap Install again."]}
+    if why == session_mod.WIREGUARD_TAKEN:
+        return {"title": "Close the other app", "action": None, "steps": [
+            "Swipe SideStore and SideInstaller away in the App Switcher.", "Tap Install again."]}
+    return {"title": "Turn on Loopback", "action": ["Set up Loopback", "loopback"], "steps": [
+        "Join Wi-Fi.", "Turn on Loopback in WireGuard.", "Tap Install again."]}
 
 
 class Failure(Exception):
@@ -188,7 +202,7 @@ class App:
         self.mobile = mobiledata.Mode(self, Cancelled)
         self.i = {
             "device": {"paired": False, "name": "", "udid": "", "model": "", "ios": "", "devmode": None,
-                       "vpn": None, "mobile": None},
+                       "vpn": None, "via": None, "mobile": None},
             "mobile": {"on": False, "connecting": False, "note": False},
             "account": {"email": "", "team": "", "team_name": "", "free": None},
             "choice": None, "custom": None, "run": self._run(catalog.SIDEINSTALLER), "task": None,
@@ -244,7 +258,7 @@ class App:
                 "refreshing": i["refreshing"], "updates": sources_updates(i["catalog"], entries),
                 "installed": [e.json() for e in entries], "downloads": downloads,
                 "anisette": anisette.chosen() or "", "anisette_servers": anisette.SERVERS,
-                "mobile": dict(i["mobile"]),
+                "mobile": dict(i["mobile"]), "loopback": loopback.info(),
             }
 
     # ------------------------------------------------------------ popups
@@ -467,7 +481,7 @@ class App:
     # ------------------------------------------------------------ the device
 
     def check_network(self):
-        """The header's tunnel dot: Wi-Fi and LocalDevVPN checked in the
+        """The header's tunnel dot: Wi-Fi and Loopback checked in the
         background, unless an install or a task is using them."""
         if self.busy():
             return
@@ -475,16 +489,60 @@ class App:
         threading.Thread(target=lambda: self.note_route(session_mod.route()), daemon=True, name="route").start()
 
     def note_route(self, why):
-        """What a route check found, for the header: LocalDevVPN answers on
-        mobile data too, where only Mobile Data Mode opens a tunnel."""
+        """What a route check found, for the header and Tools: whether the
+        loopback answers, and through which app (`via`). It answers on
+        mobile data too, where only Mobile Data Mode opens a tunnel (not
+        through WireGuard, which stops in Airplane Mode)."""
+        up = why in (None, session_mod.MOBILE_DATA, session_mod.MOBILE_DATA_WIREGUARD)
+        via = session_mod.loopback_kind() if up and not session_mod.override_endpoint() else None
         with self.lock:
-            self.i["device"].update(vpn=why in (None, session_mod.MOBILE_DATA), mobile=why == session_mod.MOBILE_DATA)
+            self.i["device"].update(vpn=up, via=via, mobile=why == session_mod.MOBILE_DATA)
         return why
 
     def check_route(self):
         why = self.note_route(session_mod.route())
         if why:
             raise session_mod.NoRoute(why)
+
+    def check_loopback(self):
+        """Turn on Loopback's Check again: one quick try, then the whole
+        route check when it answers. Why not, or None."""
+        if not session_mod.override_endpoint() and not session_mod.vpn_up(tries=1, quiet=True):
+            return self.note_route(session_mod.not_up_why())
+        return self.note_route(session_mod.route())
+
+    def snapshot_device(self):
+        with self.lock:
+            return dict(self.i["device"])
+
+    def wait_for_loopback(self, cancelled):
+        """The Turn on Loopback popup (WireGuard) until the
+        loopback answers: it closes by itself once the user turned it on and
+        came back. Under it, what it still waits for. Its Cancel raises
+        Cancelled(`cancelled`)."""
+        log("device: Loopback isn't on; showing how to turn it on")
+        started = time.monotonic()
+
+        def poll():
+            if session_mod.vpn_up(tries=1, quiet=True):
+                log("device: Loopback answers, after %.0f s (%s)" % (time.monotonic() - started,
+                                                                     session_mod.loopback_kind() or "an app siboot can't tell"))
+                return True
+            why = session_mod.not_up_why()
+            return WAITING_LOOPBACK if why == session_mod.NO_VPN else why
+
+        self.hold(dict(kind="loopback", title="Turn on Loopback"), poll, cancelled)
+
+    def ensure_loopback(self):
+        """Before a new tunnel, in what the user started: the Turn on
+        Loopback popup while the loopback doesn't answer. Elsewhere (a page's
+        own load, `siboot refresh` without the page) the route check says
+        so instead."""
+        if session_mod.override_endpoint() or not self.mobile.can_ask():
+            return
+        if session_mod.vpn_up():
+            return
+        self.wait_for_loopback(self.mobile.action().cancelled)
 
     def device(self):
         """A live session (reused while it answers), or why there's none. On
@@ -507,6 +565,7 @@ class App:
             if record is None:
                 raise NotPairedYet(NO_DEVICE)
             for attempt in (1, 2):
+                self.ensure_loopback()
                 self.mobile.prepare(again=kept and attempt == 1 and self.mobile.on)
                 try:
                     self.check_route()
@@ -570,7 +629,7 @@ class App:
         if links.known and not links.wifi:
             log("pairing: not on Wi-Fi (%s)" % links.summary())
             raise Failure(PAIRING_NEEDS_WIFI, {"title": "Pairing needs Wi-Fi", "action": None, "steps": [
-                "Join Wi-Fi and keep LocalDevVPN connected.", "Try again. siboot pairs this iPhone once; after that, "
+                "Join Wi-Fi and keep Loopback on.", "Try again. siboot pairs this iPhone once; after that, "
                 "Mobile Data Mode (beta) works on mobile data."]})
 
     def pair_now(self):
@@ -914,8 +973,8 @@ class App:
                 if k:
                     log("install: %s; installing the kept %s %s" % (e, catalog.NAMES[build], k.get("version")))
                     return kept, None
-                raise Failure("%s Where GitHub is blocked: turn LocalDevVPN off, connect the VPN that reaches "
-                              "GitHub, and tap Install. siboot gets %s first, then asks for LocalDevVPN."
+                raise Failure("%s Where GitHub is blocked: turn Loopback off, connect the VPN that reaches "
+                              "GitHub, and tap Install. siboot gets %s first, then asks for Loopback."
                               % (e, catalog.SHORT[build]))
         dest = catalog.kept_path(build, c["channel"], c["version"].version if c["version"] else None)
         name = catalog.SHORT[build]
@@ -926,19 +985,20 @@ class App:
     def install_run(self, c, custom):
         build = c["build"]
 
-        # 1 · Connect the VPN. Where GitHub is blocked it's reached only
+        # 1 · Turn on Loopback (WireGuard, or LocalDevVPN where it's
+        # still installed). Where GitHub is blocked it's reached only
         # through another VPN, and iOS runs one VPN at a time: while
-        # LocalDevVPN isn't on, the IPA is got first (step 5, early), then
-        # LocalDevVPN is asked for.
+        # Loopback isn't on, the IPA is got first (step 5, early), then
+        # Loopback is asked for.
         self.set_step("network", ACTIVE)
-        self.status("Checking Wi-Fi and LocalDevVPN")
+        self.status("Checking Wi-Fi and Loopback")
         asked, early = False, None
         while True:
             why = self.note_route(session_mod.route())
             # On mobile data alone, step 3 asks whether to use Mobile Data Mode.
             if why is None or why == session_mod.MOBILE_DATA:
                 break
-            if why == session_mod.NO_VPN and not asked:
+            if why in (session_mod.NO_VPN, session_mod.WIREGUARD_TAKEN) and not asked:
                 asked = True
                 if build != catalog.CUSTOM:
                     self.set_step("download", ACTIVE)
@@ -950,17 +1010,14 @@ class App:
                     except Cancelled:
                         raise
                     except Exception as e:
-                        # Tried again at step 5, once LocalDevVPN is on.
-                        log("install: no download before LocalDevVPN: %s" % words(e))
+                        # Tried again at step 5, once Loopback is on.
+                        log("install: no download before Loopback: %s" % words(e))
                         self.set_step("download", PENDING)
                 self.set_step("network", WAITING)
-                if not self.guide("Connect LocalDevVPN", ["Open LocalDevVPN and tap Connect.",
-                                                          "Come back and tap Continue."], [], "Continue"):
-                    raise Cancelled("Install cancelled.")
+                self.wait_for_loopback("Install cancelled.")
                 self.set_step("network", ACTIVE)
                 continue
-            raise Failure(why, {"title": "Connect LocalDevVPN", "action": None, "steps": [
-                "Join Wi-Fi.", "Open LocalDevVPN and tap Connect.", "Tap Install again."]})
+            raise Failure(why, route_guide(why))
         self.set_step("network", DONE)
 
         # 2 · Get pairing file, 3 · Open the device link.
@@ -998,7 +1055,7 @@ class App:
                 continue
             if isinstance(last, session_mod.NoRoute):
                 raise Failure(str(last))
-            raise Failure("Couldn't reach this iPhone (%s). Check LocalDevVPN and try again." % last)
+            raise Failure("Couldn't reach this iPhone (%s). Check Loopback and try again." % last)
         with self.lock:
             devmode, ios = self.i["device"]["devmode"], self.i["device"]["ios"]
         if devmode is False:
@@ -1020,7 +1077,7 @@ class App:
         team = self.team(apple)
         self.set_step("signin", DONE)
 
-        # 5 · Download (done already when it came before LocalDevVPN).
+        # 5 · Download (done already when it came before Loopback).
         self.set_step("download", ACTIVE)
         if build == catalog.CUSTOM:
             ipa, release = custom["path"], None
@@ -1498,7 +1555,7 @@ class App:
                 pass
         with self.lock:
             self.i["device"] = {"paired": False, "name": "", "udid": "", "model": "", "ios": "", "devmode": None,
-                                "vpn": None, "mobile": None}
+                                "vpn": None, "via": None, "mobile": None}
             self.i["targets"] = self.i["apps"] = self.i["jit_apps"] = None
 
     def developer_mode(self, turn_on):

@@ -75,7 +75,9 @@ def checklist(app=None):
             "   Settings › Privacy & Security",
             "   (not there? it shows once",
             "   siboot starts pairing)",
-            "2. LocalDevVPN: Connect, on Wi-Fi",
+            "2. Loopback: On, on Wi-Fi",
+            "   (in WireGuard:",
+            "   siboot shows how)",
             "3. Local Network: Allow",
             "   (when %s asks)" % app] + ["4. " + keep[0]] + ["   " + l for l in keep[1:]]
 
@@ -338,6 +340,17 @@ def refresh_there(running, only):
     return follow(lambda: running.ask("api/state", timeout=8), lambda q: show_page(running.url()))
 
 
+def loopback(on):
+    """siboot's WireGuard server (device/wireguard.py) while siboot runs: on
+    with siboot, off as it quits or updates, so the next build can take the
+    port. Not with a stand-in iPhone (SIBOOT_DEVICE: tests)."""
+    from .device import session, wireguard
+    if not on:
+        wireguard.stop()
+    elif not session.override_endpoint():
+        wireguard.start()
+
+
 def refresh_here(only):
     """`siboot refresh` with no siboot running: refreshed in this window,
     without the page. A question it asks (a sign-in, a team) needs the
@@ -346,6 +359,7 @@ def refresh_here(only):
     from . import app as app_mod
     log("siboot %s refreshing %s, without the page" % (VERSION, only or "every app"))
     held.start()
+    loopback(True)
     app = app_mod.App()
     app.headless = True
     try:
@@ -358,6 +372,7 @@ def refresh_here(only):
         return follow(app.snapshot, cancel)
     finally:
         app.drop_session()
+        loopback(False)
         held.stop()
 
 
@@ -399,6 +414,7 @@ def serve(saved, restarted, kept):
     port = free_port(saved.port if saved else None)
     running = Running(port, saved.key if saved else os.urandom(16).hex())
     held.start()
+    loopback(True)
     app = app_mod.App()
     events = queue.Queue()
     app.on_updated = lambda: events.put("updated")
@@ -406,6 +422,7 @@ def serve(saved, restarted, kept):
     try:
         server.start()
     except OSError as e:
+        loopback(False)
         say("siboot can't serve its page on port %d: %s" % (port, e))
         return 1
     running.save()
@@ -454,6 +471,7 @@ def serve(saved, restarted, kept):
         event = "quit"
     server.stop()
     app.drop_session()
+    loopback(False)
     held.stop()
     if event == "updated":
         say(style(GREEN, "✓") + " siboot updated; starting it.")

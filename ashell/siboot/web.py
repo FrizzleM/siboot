@@ -42,6 +42,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from . import app as app_mod
 from . import ashell, catalog, state
 from .apple import anisette
+from .device import wireguard
 from .log import line as log
 
 CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; "
@@ -54,7 +55,8 @@ HEAD_WAIT = 15      # a request's head must come this soon (browsers open connec
 BODY_WAIT = 60      # an upload that sends nothing for this long has stopped
 PIECE = 4 << 20
 # Links the page may hand to iOS (`open_url`): the apps siboot installs and
-# hands over to, Settings' Shortcuts, and web pages (About's credits).
+# hands over to, Settings' Shortcuts and web pages (About's credits, the
+# App Store).
 OPENABLE = ("sideinstaller://", "sidestore://", "livecontainer://", "altstore-classic://", "shortcuts://",
             "https://")
 # What the page may save in the Files app's siboot folder.
@@ -498,6 +500,11 @@ def action(app, r, web):
             on = a == "devmode_on"
             return task("settings", "Developer Mode", lambda x: x.developer_mode(on))
         if a == "check":
+            if r.get("now") is True:
+                # Turn on Loopback's Check again: answered when it's done.
+                why = app.check_loopback()
+                on = app.snapshot_device()["vpn"] is True
+                return {"ok": True, "on": on, "message": "" if on else why}
             app.check_network()
             return ok
         if a == "mobile_note":
@@ -514,6 +521,11 @@ def action(app, r, web):
             return {"ok": ashell.copy(_s(r, "text"))}
         if a == "save_file":
             return {"ok": True, "message": save_file(_s(r, "name"), _s(r, "data"))}
+        if a == "save_wireguard":
+            path = wireguard.write_config(state.exports())
+            log("loopback: %s saved for WireGuard" % os.path.basename(path))
+            return {"ok": True, "message": "Saved in Files: On My iPhone › %s › siboot › %s"
+                                           % (ashell.app_name(), os.path.basename(path))}
         if a == "quit":
             log("quit from the page")
             threading.Thread(target=lambda: (time.sleep(0.3), web.quit()), daemon=True).start()
