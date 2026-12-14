@@ -29,6 +29,7 @@ SERVERS = [
     "https://mac-ani.jkcoxson.com",
     "https://ani.iloader.app",
     "https://ani3.stikstore.app",
+    "https://ani2.iloader.app",
     "https://ani.jkcoxson.com",
     "https://ani2.stikstore.app",
     "https://win.ani.sidestore.io",

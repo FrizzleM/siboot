@@ -369,6 +369,54 @@ class Afc:
         pass
 
 
+class Certificates(unittest.TestCase):
+    """listAllDevelopmentCerts also has Xcode's "Apple Development"
+    certificates, which revokeDevelopmentCert refuses (7252)."""
+
+    def listed(self, leaf):
+        return [
+            {"serialNumber": "IOS1", "machineName": "SideStore", "certificatePlatform": "ios", "certContent": leaf},
+            {"serialNumber": "IOS2", "machineName": "AltStore", "certificateType": {"name": "iOS Development",
+                                                                                   "platform": "ios"}},
+            {"serialNumber": "XCODE", "name": "Apple Development: Someone",
+             "certificateType": {"name": "Apple Development"}},
+            {"serialNumber": "MAC", "certificatePlatform": "mac"},
+            {"serialNumber": "UNSAID", "machineName": "Old tool"},
+        ]
+
+    def test_only_ios_certificates_are_listed(self):
+        ident, _, _ = identity()
+        p = portal.Portal(None, None)
+        p.certificates = lambda team: self.listed(ident.leaf)
+        certs = p.certificate_list("T1", ident.key)
+        self.assertEqual(sorted(c.serial for c in certs), ["IOS1", "IOS2", "UNSAID"])
+        self.assertEqual(certs.apple_development, 2)
+        self.assertEqual([c.serial for c in certs if c.current], ["IOS1"])
+        self.assertEqual(p.certificate_with_key("T1", ident.key).serial, "IOS1")
+
+    def test_a_full_team_says_what_was_left_out(self):
+        asked = []
+
+        class Full:
+            def certificate(self, team):
+                raise portal.PortalError("no room", portal.CERTS_FULL)
+
+            def certificate_list(self, team):
+                certs = portal.CertList([portal.CertSummary("IOS1", "SideStore", 0, False)])
+                certs.apple_development = 1
+                return certs
+
+        ctx = type("Ctx", (), {})()
+        ctx.team, ctx.portal = type("Team", (), {"id": "T1"})(), Full()
+        ctx.status = lambda text: None
+        ctx.ask = lambda title, message, options: asked.append((message, options)) or install.KEEP_IT
+        with self.assertRaises(install.InstallError):
+            install.certificate(ctx)
+        message, options = asked[0]
+        self.assertIn("Not listed: an Apple Development certificate", message)
+        self.assertEqual(len(options), 2)
+
+
 def sign_in():
     return handoff.SignIn("a@b.c", "000123-45-6789", "ABCDE12345", "tok", 1900000000, b"\x01\x02\x03", "MACHINE-ID",
                           bytes([7] * 16), bytes([9] * 40), ["https://ani.example", "http://insecure.example"])

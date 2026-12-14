@@ -142,6 +142,30 @@ class CertSummary:
         return {"serial": self.serial, "name": self.name, "expires": self.expires, "current": self.current}
 
 
+class CertList(list):
+    """`certificate_list`'s certificates, and how many it left out because
+    siboot can't revoke them (`apple_development`)."""
+
+    apple_development = 0
+
+
+def ios_certificate(c):
+    """Whether a certificate from listAllDevelopmentCerts is an iOS one, which
+    revokeDevelopmentCert takes. The list has the cross-platform "Apple
+    Development" certificates Xcode makes too, whose type names no platform,
+    and Apple refuses to revoke those by serial ("There is no 'ios' certificate
+    with serial number …", code 7252), so they're left out as isideload does
+    since aa13fec (2026-12-14). One that says nothing either way stays."""
+    platform = c.get("certificatePlatform")
+    if isinstance(platform, str):
+        return platform.lower() == "ios"
+    kind = c.get("certificateType")
+    if isinstance(kind, dict):
+        platform = kind.get("platform")
+        return isinstance(platform, str) and platform.lower() == "ios"
+    return True
+
+
 class Portal:
     def __init__(self, gs, account):
         self.gs, self.account = gs, account
@@ -200,12 +224,16 @@ class Portal:
         return _list(self.call("listAllDevelopmentCerts", team), "certificates")
 
     def certificate_list(self, team, key=None):
-        """The team's development certificates, newest expiry last; `current`
-        on the one made from `key` (siboot's own when None)."""
+        """The team's iOS development certificates (`ios_certificate`), newest
+        expiry last; `current` on the one made from `key` (siboot's own when
+        None)."""
         key = key if key is not None else load_key()
         modulus = crypto.rsa_public_pkcs1(key) if key is not None else None
-        out = []
+        out = CertList()
         for c in self.certificates(team):
+            if not ios_certificate(c):
+                out.apple_development += 1
+                continue
             content = c.get("certContent") if isinstance(c.get("certContent"), bytes) else b""
             try:
                 info = der.cert_info(content)
