@@ -1,6 +1,6 @@
 """Lockdown-style services reached through RSD ("*.shim.remote"): u32 BE
 length + XML plist, opened with the RSDCheckin exchange. On top: AFC,
-installation_proxy, house_arrest, misagent and lockdown GetValue."""
+installation_proxy, house_arrest, misagent, heartbeat and lockdown GetValue."""
 
 import os
 import plistlib
@@ -15,6 +15,7 @@ AFC = ("com.apple.afc.shim.remote",)
 INSTALL = ("com.apple.mobile.installation_proxy.shim.remote",)
 HOUSE_ARREST = ("com.apple.mobile.house_arrest.shim.remote",)
 MISAGENT = ("com.apple.misagent.shim.remote",)
+HEARTBEAT = ("com.apple.mobile.heartbeat.shim.remote",)
 AMFI = ("com.apple.amfi.lockdown.shim.remote",)
 
 
@@ -68,6 +69,29 @@ class ServiceConn:
         return self.recv()
 
 
+# --- heartbeat -------------------------------------------------------------------
+
+def heartbeat(session, done):
+    """Answers the iPhone's heartbeat ("Marco", then "Polo") until `done` is
+    set or the iPhone goes to sleep: iOS closes the service connections of a
+    host that stops answering it (jkcoxson/idevice heartbeat.rs), and
+    StikDebug keeps it answered for as long as a debug session lasts."""
+    s = ServiceConn.open(session, HEARTBEAT)
+    try:
+        while not done.is_set():
+            try:
+                d = s.recv(3)
+            except TimeoutError:
+                continue
+            if d.get("Command") == "SleepyTime":
+                log("heartbeat: the iPhone goes to sleep")
+                return
+            if "Interval" in d:
+                s.send({"Command": "Polo"})
+    finally:
+        s.close()
+
+
 # --- lockdown ------------------------------------------------------------------
 
 def developer_mode(session):
@@ -99,7 +123,7 @@ def device_values(session):
 # --- AFC -----------------------------------------------------------------------
 
 AFC_MAGIC = b"CFA6LPAA"
-OP_STATUS, OP_DATA, OP_REMOVE, OP_MKDIR = 0x01, 0x02, 0x08, 0x09
+OP_STATUS, OP_DATA, OP_READ_DIR, OP_REMOVE, OP_MKDIR = 0x01, 0x02, 0x03, 0x08, 0x09
 OP_OPEN, OP_OPEN_RESULT, OP_READ, OP_WRITE, OP_CLOSE = 0x0D, 0x0E, 0x0F, 0x10, 0x14
 READ, WRITE_TRUNCATE = 1, 3
 
@@ -142,6 +166,11 @@ class Afc:
 
     def mkdir(self, path):
         self._op(OP_MKDIR, self._path(path))
+
+    def read_dir(self, path):
+        """The names in a folder, without . and .."""
+        body = self._op(OP_READ_DIR, self._path(path))
+        return [n for n in body.decode("utf-8", "replace").split("\0") if n and n not in (".", "..")]
 
     def remove(self, path):
         self._op(OP_REMOVE, self._path(path))

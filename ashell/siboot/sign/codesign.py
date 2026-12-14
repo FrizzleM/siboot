@@ -37,6 +37,12 @@ SLOT_SIGNATURE = 0x10000
 
 MOST_COMMANDS = 4 << 20     # the most of a Mach-O's load commands siboot reads
 
+# The JIT requests an app makes of a debugger, as the little-endian words of
+# their instructions: `brk #0xf00d` (StikDebug's universal.js) and `brk
+# #0x69` (legacy.js). Found in an app's code, they say how to answer its JIT
+# when StikDebug's lists do not name it (device/jit.py). From siboot X.
+JIT_REQUESTS = ((b"\xa0\x01\x3e\xd4", "universal"), (b"\x20\x0d\x20\xd4", "legacy"))
+
 THIN = b"\xcf\xfa\xed\xfe"
 MACHO_MAGICS = (THIN, b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xce", b"\xca\xfe\xba\xbe",
                 b"\xca\xfe\xba\xbf")
@@ -44,6 +50,18 @@ MACHO_MAGICS = (THIN, b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\x
 
 class SignError(Exception):
     pass
+
+
+def jit_requests(page, found):
+    """Adds to `found` the kinds of JIT request (JIT_REQUESTS) whose
+    instruction is in `page`, a piece of code that starts at a 4-byte
+    boundary."""
+    for word, kind in JIT_REQUESTS:
+        at = -1 if kind in found else page.find(word)
+        while at >= 0 and at & 3:
+            at = page.find(word, at + 1)
+        if at >= 0:
+            found.add(kind)
 
 
 class Identity:

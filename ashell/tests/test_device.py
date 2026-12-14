@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import helpers  # noqa: E402,F401  (a scratch SIBOOT_HOME)
 import mock_pairing_device  # noqa: E402
-from siboot import crypto  # noqa: E402
+from siboot import awake, crypto  # noqa: E402
 from siboot.device import jit, rppairing, session, tls_psk, xpc  # noqa: E402
 from siboot.pairing import identity, netinfo, tlv8  # noqa: E402
 
@@ -60,29 +60,64 @@ class Jit(unittest.TestCase):
         self.assertEqual(jit.thread_of(stop), "1a2b")
         self.assertEqual(jit.le_hex(0x1234), "3412000000000000")
 
-    def test_scripts_follow_stikdebug_assignments(self):
-        self.assertEqual(jit.script_for("MeloNX"), jit.UNIVERSAL_JS)
-        self.assertEqual(jit.script_for("UTM"), jit.LEGACY_JS)
-        self.assertEqual(jit.script_for("Delta"), jit.DETACH)
+    def test_txm_as_stikdebug_reads_it(self):
+        txm = lambda product, os_version: jit.has_txm({"ProductType": product, "OSVersion": os_version})
+        self.assertTrue(txm("iPhone16,2", "27.1"))
+        self.assertTrue(txm("iPhone11,2", "27.0"))
+        self.assertFalse(txm("iPad8,11", "27.0"))
+        self.assertTrue(txm("iPhone14,2", "26.0"))
+        self.assertFalse(txm("iPhone13,4", "26.2"))
+        self.assertFalse(txm("iPhone14,10", "26.0"), "14,10 reads as 14.1")
+        self.assertTrue(txm("iPad14,5", "26.1"))
+        self.assertFalse(txm("iPad14,4", "26.1"))
+        self.assertFalse(txm("iPhone17,1", "18.6"))
+        self.assertFalse(txm("iPhone17,1", ""))
+
+    def test_scripts_follow_stikdebug_and_the_app(self):
+        txm = {"ProductType": "iPhone16,2", "OSVersion": "27.0"}
+        self.assertEqual(jit.choose("MeloNX", "x.melonx", [], txm), jit.UNIVERSAL_JS)
+        self.assertEqual(jit.choose("UTM", "x.utm", [], txm), jit.LEGACY_JS)
+        self.assertEqual(jit.choose("ARMSX2 iOS", "x.armsx2", [], txm), jit.LEGACY_JS)
+        self.assertEqual(jit.choose("Geode", "x.geode", [], txm), jit.GEODE_JS)
+        self.assertEqual(jit.choose("maciOS", "x.macios", [], txm), jit.MACIOS_JS)
+        # An app no list names makes the universal calls (iLoader X's Auto).
+        self.assertEqual(jit.choose("Delta", "x.delta", [], txm), jit.UNIVERSAL_JS)
+        self.assertEqual(jit.choose("LiveContainer", "z.y", [], txm), jit.UNIVERSAL_JS)
         # Names without case and accents; LiveContainer serves the apps inside it.
-        self.assertEqual(jit.script_for("MeloCafé"), jit.UNIVERSAL_JS)
-        self.assertEqual(jit.script_for("henge"), jit.UNIVERSAL_JS)
-        self.assertEqual(jit.script_for("LiveContainer", "com.kdt.livecontainer.ABCDE12345"), jit.UNIVERSAL_JS)
+        self.assertEqual(jit.choose("MeloCafé", "x", [], txm), jit.UNIVERSAL_JS)
+        self.assertEqual(jit.choose("henge", "x", [], txm), jit.UNIVERSAL_JS)
+        self.assertEqual(jit.choose("LiveContainer", "com.kdt.livecontainer.ABCDE12345", [], txm), jit.UNIVERSAL_JS)
+        self.assertEqual(jit.choose("LiveContainer2", "com.kdt.LiveContainer2.ABCDE12345", [], txm), jit.UNIVERSAL_JS)
+        # An app StikDebug does not list is served as its code asks.
+        self.assertEqual(jit.choose("Provenance", "x.p", ["legacy"], txm), jit.LEGACY_JS)
+        self.assertEqual(jit.choose("Other", "x.o", ["legacy", "universal"], txm), jit.UNIVERSAL_JS)
+        # Without TXM attach and detach is all, whatever was picked; with it the user's pick wins, "detach" (a pick
+        # of earlier versions) reading as Auto; not connected yet: as with TXM.
+        old = {"ProductType": "iPhone12,1", "OSVersion": "18.5"}
+        self.assertEqual(jit.choose("MeloNX", "x.melonx", ["universal"], old), jit.DETACH)
+        self.assertEqual(jit.choose("Delta", "x.delta", [], txm, "legacy"), jit.LEGACY_JS)
+        self.assertEqual(jit.choose("Delta", "x.delta", [], old, "universal"), jit.DETACH)
+        self.assertEqual(jit.choose("UTM", "x.utm", [], txm, "detach"), jit.LEGACY_JS)
+        self.assertEqual(jit.choose("MeloNX", "x.melonx", [], None), jit.UNIVERSAL_JS)
+        self.assertEqual(jit.choose("MeloNX", "x.melonx", [], txm, "nonsense"), jit.UNIVERSAL_JS)
 
 
 class FakeGdb:
     """debugserver as the served app sees it: scripted stops, memory with one
     instruction per stop's pc, and every packet siboot sent."""
 
-    def __init__(self, stops, code):
-        self.stops, self.code, self.sent = list(stops), code, []
+    def __init__(self, stops, code, closed=None):
+        self.stops, self.code, self.sent, self.last = list(stops), code, [], ""
+        self.conn = type("C", (), {"close": lambda _: (closed if closed is not None else []).append("conn")})()
 
     def command(self, packet, timeout=20):
         self.sent.append(packet)
-        if packet == "c":
-            return self.stops.pop(0)
+        if packet == "c" or packet.startswith(("vCont", "vAttach")):
+            self.last = self.stops.pop(0)
+            return self.last
         if packet.startswith("m"):
-            return self.code[int(packet[1:].split(",")[0], 16)].to_bytes(4, "little").hex()
+            at, n = (int(x, 16) for x in packet[1:].split(","))
+            return self.code[at].to_bytes(4, "little").hex() if at in self.code else "00" * n
         if packet.startswith("_M"):
             return "7000000000"
         return "OK"
@@ -91,12 +126,15 @@ class FakeGdb:
         self.sent += [p.split("#")[0] for p in data.decode().split("$") if p]
 
     def response(self, timeout=20):
+        if jit.is_output(self.last):
+            self.last = self.stops.pop(0)
+            return self.last
         return "OK"
 
 
-def stop(pc, x0=0, x1=0, x16=0, sig="05"):
+def stop(pc, x0=0, x1=0, x16=0, sig="05", x2=0):
     r = lambda n, v: "%s:%s;" % (n, jit.le_hex(v))
-    return "T%sthread:1a;%s%s%s%s" % (sig, r("00", x0), r("01", x1), r("10", x16), r("20", pc))
+    return "T%sthread:1a;%s%s%s%s%s" % (sig, r("00", x0), r("01", x1), r("02", x2), r("10", x16), r("20", pc))
 
 
 BRK = lambda imm: 0xD4200000 | (imm << 5)
@@ -123,29 +161,172 @@ class Serve(unittest.TestCase):
         self.assertIn("P20=%s;thread:1a;" % jit.le_hex(0x504), sent)
 
     def test_served_on_its_own_thread(self):
-        # JIT's task ends once the app runs: its requests are answered on a thread that ends with the app's detach.
+        # JIT's task ends once the app runs: its requests are answered on a thread of its own, on a tunnel of its
+        # own, that ends with the app's detach (the heartbeat and the silent audio with it).
         closed = []
-        conn = type("C", (), {"close": lambda self: closed.append(1)})()
-        gdb = FakeGdb([stop(0x100, 0, 0x4000, 1), stop(0x200, x16=0)], {0x100: BRK(0xF00D), 0x200: BRK(0xF00D)})
-        t = threading.Thread(target=jit._serve_on, args=(gdb, conn, jit.UNIVERSAL_JS, "App"))
+        own = type("Own", (), {"close": lambda self: closed.append("own"),
+                               "connect": lambda self, names: (_ for _ in ()).throw(OSError("no heartbeat here"))})()
+        gdb = FakeGdb([stop(0x100, 0, 0x4000, 1), stop(0x200, x16=0)], {0x100: BRK(0xF00D), 0x200: BRK(0xF00D)},
+                      closed)
+        t = threading.Thread(target=jit._serve_on, args=(own, gdb, jit.UNIVERSAL_JS, "App", "a.b", 9, False))
         with jit._serving_lock:
             jit._serving.append(t)
         t.start()
         t.join(5)
         self.assertEqual(jit.serving(), [])
-        self.assertEqual((gdb.sent[-1], closed), ("D", [1]))
-        # A tunnel that goes ends the serving quietly, its connection closed.
-        broken = FakeGdb([], {})
-        jit._serve_on(broken, conn, jit.UNIVERSAL_JS, "App")
-        self.assertEqual(closed, [1, 1])
+        self.assertEqual((gdb.sent[-1], closed), ("D", ["conn", "own"]))
+        self.assertEqual(awake._holders, 0, "the silent audio is let go")
+        # A tunnel that goes ends the serving quietly, its connections closed.
+        broken = FakeGdb([], {}, closed)
+        jit._serve_on(own, broken, jit.UNIVERSAL_JS, "App", "a.b", 9, False)
+        self.assertEqual(closed, ["conn", "own", "conn", "own"])
+
+    def test_output_comes_before_the_stop(self):
+        # What the app prints comes as O packets ahead of the stop: read past, never answered with another "c".
+        gdb = FakeGdb(["O48656c6c6f0a", stop(0x500, x16=0)], {0x500: BRK(0xF00D)})
+        self.assertEqual(jit.serve(gdb, jit.UNIVERSAL_JS), "detached")
+        self.assertEqual(gdb.sent.count("c"), 1)
+
+    def test_attach_as_iloader_x(self):
+        jit.attach(FakeGdb(["O00", "T11thread:1;"], {}), 0x1f3)
+        gdb = FakeGdb(["E96", "T11thread:1;"], {})
+        jit.attach(gdb, 0x1f3)                              # tried again once, half a second later
+        self.assertEqual(gdb.sent, ["vAttach;1f3", "vAttach;1f3"])
+        with self.assertRaises(jit.JitError):
+            jit.attach(FakeGdb(["E96", "E96"], {}), 1)
+        with self.assertRaises(jit.JitError):
+            jit.attach(FakeGdb(["W00"], {}), 1)
+
+    def test_liveContainer_relaunches_and_windows(self):
+        self.assertEqual(jit.serve(FakeGdb(["W2d"], {}), jit.UNIVERSAL_JS), "relaunched")
+        self.assertEqual(jit.exit_status("W2d;process:1f3"), 45)
+        lc = "/private/var/containers/Bundle/Application/X/LiveContainer.app/LiveContainer"
+        listed = jit.parse_processes({"processTokens": [
+            {"processIdentifier": 512, "executableURL": {"relative": "file://" + lc}},
+            {"processIdentifier": 600, "executableURL": {"relative": "file:///private/var/containers/Bundle/"
+                                                                       "Application/X/LiveContainer.app/PlugIns/"
+                                                                       "LiveProcess.appex/Live%20Process"}},
+            {"processIdentifier": 7}]})
+        self.assertEqual(listed[0], (512, lc))
+        self.assertEqual(jit.process_name(listed[1][1]), "Live Process")
+        self.assertEqual(listed[2], (7, ""))
+        folder = jit.app_folder(lc)
+        self.assertEqual(folder, "/private/var/containers/Bundle/Application/X/LiveContainer.app/")
+        self.assertTrue(jit.is_multitask_window(listed[1][1], folder))
+        self.assertFalse(jit.is_multitask_window(lc, folder))
+        self.assertTrue(jit.is_multitask_window("/x/LiveProcess", None))
+        self.assertTrue(jit.is_live_container("com.kdt.LiveContainer2.ABCDE"))
+
+    def test_a_relaunch_is_followed(self):
+        lc = "/b/LiveContainer.app/LiveContainer"
+
+        class Apps:
+            def __init__(self):
+                self.calls = 0
+
+            def processes(self):
+                self.calls += 1
+                return [(1, lc)] if self.calls < 3 else [(1, lc), (2, lc)]
+        spare = FakeGdb(["T11thread:1;"], {})
+        gdb, found = jit._follow_relaunch(Apps(), (1, lc), spare, None, "LiveContainer")
+        self.assertEqual((gdb, found, spare.sent), (spare, (2, lc), ["vAttach;2"]))
+        old, jit.RELAUNCH_WAIT = jit.RELAUNCH_WAIT, 0.1
+        try:
+            closed = []
+            none = FakeGdb([], {}, closed)
+            self.assertIsNone(jit._follow_relaunch(type("A", (), {"processes": lambda _: [(1, lc)]})(), (1, lc),
+                                                   none, None, "LiveContainer"))
+            self.assertEqual(closed, ["conn"])
+        finally:
+            jit.RELAUNCH_WAIT = old
 
     def test_the_app_quits(self):
         self.assertEqual(jit.serve(FakeGdb(["W00"], {}), jit.UNIVERSAL_JS), "ended")
+        # A signal passed back whose reply is the app's end.
+        self.assertEqual(jit.serve(FakeGdb([stop(0x300, sig="0b"), "X09"], {0x300: 0xD503201F}),
+                                   jit.UNIVERSAL_JS), "ended")
 
     def test_legacy_one_region(self):
         gdb = FakeGdb([stop(0x100, 0x5000000, 0x4000)], {0x100: BRK(0x69)})
         self.assertEqual(jit.serve(gdb, jit.LEGACY_JS), "detached")
         self.assertIn("M5000000,1:69", gdb.sent)
+
+    def test_a_legacy_app_under_universal(self):
+        # LiveContainer is served with universal.js; a legacy app inside asks with brk #0x69: its region, and the
+        # debugger stays (1.3.2 sent its SIGTRAP back and the app crashed; 1.4.0 let go after it).
+        gdb = FakeGdb([stop(0x100, 0x5000000, 0x8000), stop(0x200, x16=0)], {0x100: BRK(0x69), 0x200: BRK(0xF00D)})
+        self.assertEqual(jit.serve(gdb, jit.UNIVERSAL_JS), "detached")
+        self.assertIn("M5004000,1:69", gdb.sent)
+        self.assertNotIn("vCont;S05:1a", gdb.sent)
+        self.assertEqual(gdb.stops, [], "still attached after the legacy call")
+
+    def test_livecontainer_legacy_probe_is_refused_and_kept(self):
+        # LiveContainer 3.8 (and the app it relaunches into) makes the legacy call with nothing to prepare first:
+        # answered with an error, as iLoader X and StikDebug's universal.js do, and the universal calls follow.
+        # 1.4.0 let go there, and the app had no JIT.
+        gdb = FakeGdb([stop(0x100, 0x108c40068, 0), "O4869", stop(0x200, 0, 0x8000, 1), stop(0x250, sig="11"),
+                       stop(0x300, x16=0)],
+                      {0x100: BRK(0x69), 0x200: BRK(0xF00D), 0x250: 0xD503201F, 0x300: BRK(0xF00D)})
+        self.assertEqual(jit.serve(gdb, jit.UNIVERSAL_JS), "detached")
+        self.assertIn("P0=%s;thread:1a;" % jit.le_hex(jit.LEGACY_REFUSED), gdb.sent)
+        self.assertFalse([p for p in gdb.sent if p.startswith("M108c4")])
+        self.assertIn("M7000000000,1:69", gdb.sent)
+        self.assertNotIn("vCont;S11:1a", gdb.sent, "SIGSTOP is the debugger's own")
+        self.assertEqual(gdb.stops, [])
+
+    def test_a_universal_app_under_legacy(self):
+        # ARMSX2 is legacy.js's in StikDebug's list but asks with brk #0xf00d: answered, not sent back.
+        gdb = FakeGdb([stop(0x100, 0, 0x4000, 1), stop(0x200, 0x5000000, 0x4000)],
+                      {0x100: BRK(0xF00D), 0x200: BRK(0x69)})
+        self.assertEqual(jit.serve(gdb, jit.LEGACY_JS), "detached")
+        self.assertIn("_M4000,rx", gdb.sent)
+        self.assertNotIn("vCont;S05:1a", gdb.sent)
+
+    def test_macios_three_regions(self):
+        code = {0x100: BRK(0x69), 0x200: BRK(0x69), 0x300: BRK(0x69)}
+        gdb = FakeGdb([stop(a, 0x5000000 + a * 0x10000, 0x4000) for a in (0x100, 0x200, 0x300)], code)
+        self.assertEqual(jit.serve(gdb, jit.MACIOS_JS), "detached")
+        self.assertEqual(gdb.stops, [])
+
+    def test_geode_copies_and_lets_go(self):
+        code = {0x100: BRK(0x69), 0x200: BRK(0x70), 0x300: BRK(0x68), 0x400: BRK(0x71)}
+        gdb = FakeGdb([stop(0x100, 0x5000000, 0), stop(0x200, 0x7000, 0x9000, x2=8), stop(0x300),
+                       stop(0x400)], code)
+        self.assertEqual(jit.serve(gdb, jit.GEODE_JS), "detached")
+        self.assertIn("M500c000,1:69", gdb.sent)                  # 64 KB when Geode gives no size
+        self.assertIn("m9000,8", gdb.sent)
+        self.assertEqual(gdb.stops, [])
+        # Geode's own requests are only Geode's: elsewhere their SIGTRAP goes back.
+        gdb = FakeGdb([stop(0x200, 0x7000, 0x9000, x2=8), stop(0x100, 0x5000000, 0x4000)], code)
+        self.assertEqual(jit.serve(gdb, jit.LEGACY_JS), "detached")
+        self.assertIn("vCont;S05:1a", gdb.sent)
+        self.assertNotIn("m9000,8", gdb.sent)
+
+
+class Requests(unittest.TestCase):
+    def test_found_in_code_at_instruction_boundaries(self):
+        from siboot.sign import codesign
+        found = set()
+        codesign.jit_requests(b"\0\xa0\x01\x3e\xd4\0\0\0" + b"\x1f\x20\x03\xd5", found)
+        self.assertEqual(found, set(), "not on a 4-byte boundary")
+        codesign.jit_requests(b"\x1f\x20\x03\xd5" * 3 + b"\x20\x0d\x20\xd4", found)
+        self.assertEqual(found, {"legacy"})
+        codesign.jit_requests(b"\0\0\xa0\x01\x3e\xd4\0\0\xa0\x01\x3e\xd4", found)
+        self.assertEqual(found, {"legacy", "universal"})
+        self.assertEqual(int.from_bytes(codesign.JIT_REQUESTS[0][0], "little"), BRK(0xF00D))
+        self.assertEqual(int.from_bytes(codesign.JIT_REQUESTS[1][0], "little"), BRK(0x69))
+
+
+class Awake(unittest.TestCase):
+    def test_holds_overlap(self):
+        # No Objective-C runtime here: nothing plays, but the holds are counted all the same.
+        first, second = awake.hold(), awake.hold()
+        self.assertEqual(awake._holders, 2)
+        first()
+        first()
+        self.assertEqual(awake._holders, 1)
+        second()
+        self.assertEqual(awake._holders, 0)
 
 
 class FakeReply:

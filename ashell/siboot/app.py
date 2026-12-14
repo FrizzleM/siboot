@@ -13,7 +13,7 @@ import threading
 import time
 import traceback
 
-from . import VERSION, ashell, catalog, handoff, held, install, loopback, mobiledata, sources, state
+from . import VERSION, ashell, catalog, handoff, held, install, lcapps, loopback, mobiledata, sources, state
 from .apple import anisette, gsa, portal as portal_mod
 from .device import jit, services, session as session_mod, tcp, tls_psk, xpc
 from .log import line as log
@@ -92,6 +92,25 @@ def certificate_only(team, cert):
         log("handoff: no .p12 for SideInstaller: %s" % e)
         return None
     return handoff.SignIn("", "", team, "", 0, data, cert.machine_id, bytes(16), b"", [])
+
+
+def jit_requests_of(bundle_id):
+    """The kinds of JIT request found in the code of an app siboot installed
+    (bundle.jit_requests, read at its first JIT), else none known."""
+    e = next((x for x in install.installed() if x.bundle_id == bundle_id), None)
+    return e.jit_requests if e is not None else []
+
+
+def jit_target(name):
+    """`siboot openjit APP`: the app named by its bundle id as installed (with
+    the team) or as published, in any case, among the apps siboot
+    installed; else the id as typed (an app another tool installed).
+    (bundle id, name to show)."""
+    entries = install.installed()
+    want = name.strip().lower()
+    e = next((x for x in entries if x.bundle_id.lower() == want), None) or next(
+        (x for x in entries if x.original_id.lower() == want), None)
+    return (e.bundle_id, e.name) if e else (name.strip(), name.strip())
 
 
 def words(e):
@@ -209,7 +228,8 @@ class App:
         self.local = threading.local()
         self.hidden_at = 0.0        # when the page last went hidden (wall time): another app came in front
         self.on_updated = None      # set by main: siboot starts again into a new build
-        self.headless = False       # `siboot refresh` with no page to answer on (main)
+        self.headless = False       # `siboot refresh` / `openjit` with no page to answer on (main)
+        self.facts = None           # the iPhone's model and iOS (RSD's ProductType, OSVersion), once connected
         self.mobile = mobiledata.Mode(self, Cancelled)
         self.i = {
             "device": {"paired": False, "name": "", "udid": "", "model": "", "ios": "", "devmode": None,
@@ -218,7 +238,8 @@ class App:
             "account": {"email": "", "team": "", "team_name": "", "free": None},
             "choice": None, "custom": None, "run": self._run(catalog.SIDEINSTALLER), "task": None,
             "question": None, "next_id": 0, "pairing": None, "versions": None, "madeira_stable": None,
-            "apps": None, "certs": None, "targets": None, "app_ids": None, "jit_apps": None,
+            "apps": None, "certs": None, "targets": None, "app_ids": None, "jit_apps": None, "jit_txm": False,
+            "lc_apps": None,
             "catalog": sources.cached_catalog(), "sources": sources.sources(), "refreshing": False,
         }
         record = flow.load_record()
@@ -265,6 +286,7 @@ class App:
                 "builds": builds, "custom": i["custom"], "run": i["run"], "task": i["task"],
                 "question": i["question"], "pairing": i["pairing"], "versions": versions, "apps": i["apps"],
                 "certs": i["certs"], "targets": i["targets"], "app_ids": i["app_ids"], "jit_apps": i["jit_apps"],
+                "jit_txm": i["jit_txm"], "lc_apps": i["lc_apps"], "settings": state.settings(),
                 "sources": i["sources"], "suggested": sources.suggested(i["sources"]), "catalog": i["catalog"],
                 "refreshing": i["refreshing"], "updates": sources_updates(i["catalog"], entries),
                 "installed": [e.json() for e in entries], "downloads": downloads,
@@ -575,24 +597,7 @@ class App:
             record = flow.load_record()
             if record is None:
                 raise NotPairedYet(NO_DEVICE)
-            for attempt in (1, 2):
-                self.ensure_loopback()
-                self.mobile.prepare(again=kept and attempt == 1 and self.mobile.on)
-                try:
-                    self.check_route()
-                    s = self._open_session(record)
-                except session_mod.RefusedOnMobileData:
-                    # Mobile data came back between the check and the dial.
-                    self.mobile.dial_ended(False)
-                    if attempt == 2 or not self.mobile.on or not self.mobile.can_ask():
-                        raise
-                    log("Mobile Data Mode: the dial was refused on mobile data; asking for Airplane Mode again")
-                    continue
-                except BaseException:
-                    self.mobile.dial_ended(False)
-                    raise
-                self.mobile.dial_ended(True)
-                break
+            s = self._dial(record, kept)
             try:
                 values = services.device_values(s)
             except Exception:
@@ -614,8 +619,37 @@ class App:
                          name=field("DeviceName", "DeviceName") or record.peer.name,
                          model=field("ProductType", "ProductType") or record.peer.model,
                          ios=field("ProductVersion", "OSVersion"))
+            # What JIT's choice needs (TXM or not): the model and iOS, as RSD says them.
+            self.facts = {k: s.properties.get(k) for k in ("ProductType", "OSVersion")}
             self.session = s
             return s
+
+    def _dial(self, record, kept=False):
+        """A new tunnel, with the loopback on (`ensure_loopback`) and through
+        Mobile Data Mode on mobile data alone: it asks for Airplane Mode
+        first (`mobile.prepare`), and once more when mobile data came back
+        between the route check and the dial. `kept`: the tunnel kept from
+        Airplane Mode has closed. A JIT session's own tunnel is dialled the
+        same way (jit.enable)."""
+        for attempt in (1, 2):
+            self.ensure_loopback()
+            self.mobile.prepare(again=kept and attempt == 1 and self.mobile.on)
+            try:
+                self.check_route()
+                s = self._open_session(record)
+            except session_mod.RefusedOnMobileData:
+                # Mobile data came back between the check and the dial.
+                self.mobile.dial_ended(False)
+                if attempt == 2 or not self.mobile.on or not self.mobile.can_ask():
+                    raise
+                log("Mobile Data Mode: the dial was refused on mobile data; asking for Airplane Mode again")
+                continue
+            except BaseException:
+                self.mobile.dial_ended(False)
+                raise
+            self.mobile.dial_ended(True)
+            break
+        return s
 
     def _open_session(self, record):
         """A new tunnel to the iPhone. Looking for its pairing service can take
@@ -1456,18 +1490,52 @@ class App:
         return msg
 
     def load_jit_apps(self):
-        """Tools › JIT: the apps that can be debugged (get-task-allow)."""
+        """Tools › JIT: the apps that can be debugged (get-task-allow), with
+        the script Auto picks for each."""
         s = self.device_for_tool()
         self.status("Reading the apps")
-        listed = sorted(({"bundle_id": _text(a, "CFBundleIdentifier"), "name": display_name(a)}
+        listed = sorted(({"bundle_id": _text(a, "CFBundleIdentifier"), "name": display_name(a),
+                          "jit_auto": jit.choose(display_name(a), _text(a, "CFBundleIdentifier"),
+                                                 jit_requests_of(_text(a, "CFBundleIdentifier")), self.facts)}
                          for a in services.installed_apps(s)
                          if isinstance(a.get("Entitlements"), dict) and a["Entitlements"].get("get-task-allow") is True),
                         key=lambda a: a["name"])
         with self.lock:
             self.i["jit_apps"] = listed
+            self.i["jit_txm"] = jit.has_txm(self.facts or {})
         return ""
 
-    def enable_jit(self, bundle_id, name):
+    def enable_jit(self, bundle_id, name, script=None):
+        """JIT for an app: the developer disk image (once), then the app started
+        under the debugger and served as StikDebug serves it (device/jit.py).
+        `script`: the user's choice (`siboot openjit APP script`), else the
+        one saved for the app (Tools › JIT), else Auto (`jit.choose`)."""
+        chosen = script or state.settings()["jit_scripts"].get(bundle_id) or None
+        s = self.jit_device()
+        e = next((x for x in install.installed() if x.bundle_id == bundle_id), None)
+        if e is not None and not e.jit_read and not chosen and os.path.isfile(e.ipa):
+            # What Auto goes by when StikDebug's lists don't name the app: its code, read once.
+            self.status("Reading %s" % name)
+            try:
+                found = sorted(bundle.jit_requests(e.ipa))
+            except bundle.BundleError as err:
+                log("jit: %s's code not read: %s" % (name, err))
+            else:
+                log("jit: %s asks for JIT as %s" % (name, " and ".join(found) or "no script"))
+                saved = install.installed()
+                for x in saved:
+                    if x.bundle_id == bundle_id:
+                        x.jit_requests, x.jit_read = found, True
+                install.save(saved)
+        script = jit.choose(name, bundle_id, jit_requests_of(bundle_id), self.facts, chosen)
+        record = flow.load_record()
+        # A served app's own tunnel goes through Mobile Data Mode too: on mobile
+        # data alone, Airplane Mode is asked for again before it opens.
+        return jit.enable(s, lambda: self._dial(record), bundle_id, name, self.status, script)
+
+    def jit_device(self):
+        """The iPhone's services for JIT: the developer disk image on it
+        (downloaded once, asked first)."""
         s = self.device_for_tool()
         if not jit.ddi_installed(s):
             if not os.path.isfile(os.path.join(state.path("ddi"), "BuildManifest.plist")):
@@ -1484,7 +1552,62 @@ class App:
         if jit.ensure_ddi(s, sources.client(), self.status):
             # debugserver appears with the image: RSD is asked again.
             s = self.services_again(s)
-        return jit.enable(s, bundle_id, name, self.status)
+        return s
+
+    def lc_id(self, s):
+        """LiveContainer's identifier on the iPhone (the first one: its copies
+        share its apps), else the one siboot installed."""
+        ids = [_text(a, "CFBundleIdentifier") for a in services.installed_apps(s)]
+        lc = next((i for i in ids if i.lower().startswith("com.kdt.livecontainer")), None) or next(
+            (e.bundle_id for e in install.installed() if e.build == catalog.LIVECONTAINER
+             or e.original_id.lower().startswith("com.kdt.livecontainer")), None)
+        if lc is None:
+            raise Failure("LiveContainer isn't on this iPhone: install it from the Install tab first.")
+        return lc
+
+    def load_lc_apps(self):
+        """Tools › JIT › In LiveContainer: LiveContainer's apps, read in its
+        own Documents (lcapps.py), kept for `siboot openjit lc`."""
+        s = self.device_for_tool()
+        lc = self.lc_id(s)
+        self.status("Reading LiveContainer")
+        afc = services.app_container(s, lc, False)
+        try:
+            apps = lcapps.read(afc)
+        finally:
+            afc.close()
+        lcapps.save(lc, apps)
+        with self.lock:
+            self.i["lc_apps"] = apps
+            self.i["jit_txm"] = jit.has_txm(self.facts or {})
+        log("livecontainer: %d app(s) in %s" % (len(apps), lc))
+        return ""
+
+    def enable_jit_lc(self, bundle_id, script=None):
+        """JIT for an app inside LiveContainer, in one tap: LiveContainer
+        started under the debugger with the app as its `selected` one, as its
+        own JIT launch does (lcapps.py), served as StikDebug serves it.
+        `script`: the user's choice (`siboot openjit lc APP script`), else the
+        one saved for the app (Tools › JIT: "lc:" and its identifier), else
+        LiveContainer's (Universal: its apps ask through its process)."""
+        s = self.jit_device()
+        lc = self.lc_id(s)
+        before = (lcapps.saved() or {"apps": []})["apps"]
+        self.status("Reading LiveContainer")
+        afc = services.app_container(s, lc, False)
+        try:
+            a = lcapps.find(afc, bundle_id, before)
+            if a is not None:
+                lcapps.give_container(afc, a["folder"], a["bundle_id"])
+        finally:
+            afc.close()
+        if a is None:
+            raise Failure("LiveContainer doesn't have %s, or hides or locks it." % bundle_id.strip())
+        chosen = script or state.settings()["jit_scripts"].get(lcapps.PREFIX + a["bundle_id"]) or None
+        script = jit.choose(a["name"], lc, [], self.facts, chosen)
+        record = flow.load_record()
+        return jit.enable(s, lambda: self._dial(record), lc, a["name"], self.status, script,
+                          ["-selected", a["folder"]])
 
     def services_again(self, s):
         """The device's services once the disk image is on. In Mobile Data
@@ -1575,7 +1698,7 @@ class App:
 
     def forget_pairing(self):
         self.drop_session()
-        for f in (flow.record_path(), state.path("device-port")):
+        for f in (flow.record_path(), state.path("device-port"), state.path(lcapps.SAVED)):
             try:
                 os.remove(f)
             except OSError:
@@ -1583,7 +1706,7 @@ class App:
         with self.lock:
             self.i["device"] = {"paired": False, "name": "", "udid": "", "model": "", "ios": "", "devmode": None,
                                 "vpn": None, "via": None, "mobile": None}
-            self.i["targets"] = self.i["apps"] = self.i["jit_apps"] = None
+            self.i["targets"] = self.i["apps"] = self.i["jit_apps"] = self.i["lc_apps"] = None
 
     def developer_mode(self, turn_on):
         s = self.device_for_tool()
