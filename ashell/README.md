@@ -264,9 +264,10 @@ SideInstaller 2.3.0's Mobile Data Mode, the same way. On mobile data without
 Wi-Fi, iOS refuses every new connection the loopback carries to the iPhone's
 pairing service, on every port; in Airplane Mode it takes them, and a tunnel
 opened then keeps working once mobile data is back (SideInstaller's notes:
-iPhone 16, iOS 27.2.1). a-Shell's `ifconfig` tells Wi-Fi (`en0` with an IPv4
-address) from mobile data (a `pdp_ip` interface that is up with an IPv4
-address or a global IPv6 one).
+iPhone 16, iOS 27.2.1). a-Shell's `ifconfig` tells Wi-Fi (an `en` interface
+with an IPv4 address that isn't link-local: usually `en0`, but one iPhone14,5
+had it on `en2`) from mobile data (a `pdp_ip` interface that is up with an
+IPv4 address or a global IPv6 one).
 
 So when what you start (an install, a refresh, a tool) needs a new tunnel on
 mobile data alone, siboot asks whether to try Mobile Data Mode or use Wi-Fi,
@@ -278,8 +279,8 @@ the download, Apple's signing or JIT's disk image. Every device service goes
 through that one tunnel on siboot's own TCP stack, and siboot keeps it while it
 answers, as it does on Wi-Fi; JIT asks RSD for debugserver through it once the
 disk image is on, instead of opening another. A task that ends in Airplane
-Mode says it can go off. A refused dial on mobile data no longer searches the
-other ports for 90 seconds.
+Mode says it can go off. A refused dial on mobile data searches no other
+port.
 
 It needs a loopback that keeps running in Airplane Mode: LocalDevVPN, where
 it's still installed. WireGuard stops there, so through WireGuard it isn't

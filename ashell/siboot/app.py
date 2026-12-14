@@ -83,6 +83,17 @@ def _bounded(f, secs, why):
     return out.get("value")
 
 
+def certificate_only(team, cert):
+    """The certificate alone, as a sign-in to hand over: what SideInstaller
+    reads (siboot X's)."""
+    try:
+        data = p12.pkcs12(cert.der, cert.key, cert.machine_id, "siboot")
+    except Exception as e:
+        log("handoff: no .p12 for SideInstaller: %s" % e)
+        return None
+    return handoff.SignIn("", "", team, "", 0, data, cert.machine_id, bytes(16), b"", [])
+
+
 def words(e):
     """An exception in words for the page; one siboot didn't expect is
     logged with where it happened."""
@@ -569,7 +580,7 @@ class App:
                 self.mobile.prepare(again=kept and attempt == 1 and self.mobile.on)
                 try:
                     self.check_route()
-                    s = _bounded(lambda: session_mod.Session(record), 45, session_mod.NO_ROUTE)
+                    s = self._open_session(record)
                 except session_mod.RefusedOnMobileData:
                     # Mobile data came back between the check and the dial.
                     self.mobile.dial_ended(False)
@@ -605,6 +616,17 @@ class App:
                          ios=field("ProductVersion", "OSVersion"))
             self.session = s
             return s
+
+    def _open_session(self, record):
+        """A new tunnel to the iPhone. Looking for its pairing service can take
+        a minute or more (session.endpoint: the saved port, 49152, mDNS, then
+        every dynamic port): the install or task shows how far, and can be
+        cancelled, so that isn't bounded; the tunnel then has 45 s. A bound
+        on both said to join Wi-Fi when the search ran long (siboot X)."""
+        def searching(pct):
+            self.progress(session_mod.SEARCHING % pct, pct)
+        where = session_mod.endpoint(searching)
+        return _bounded(lambda: session_mod.Session(record, where), 45, session_mod.NO_ANSWER)
 
     def drop_session(self):
         with self.session_lock:
@@ -1053,7 +1075,7 @@ class App:
                     pass
                 self.set_step("connect", PENDING)
                 continue
-            if isinstance(last, session_mod.NoRoute):
+            if isinstance(last, session_mod.NoRoute) or str(last) in (session_mod.NOT_FOUND, session_mod.MOVED):
                 raise Failure(str(last))
             raise Failure("Couldn't reach this iPhone (%s). Check Loopback and try again." % last)
         with self.lock:
@@ -1127,8 +1149,13 @@ class App:
         self.status("Handing over the pairing")
         notes = []
         if prepared.build and record is not None:
-            sign_in = self.sign_in_handoff(apple, team, sh.cert) if prepared.build in (
-                catalog.SIDESTORE, catalog.LIVECONTAINER, catalog.MADEIRA) else None
+            if prepared.build == catalog.SIDEINSTALLER:
+                # SideInstaller takes the certificate alone, which needs no
+                # anisette identity.
+                sign_in = certificate_only(team.id, sh.cert)
+            else:
+                sign_in = self.sign_in_handoff(apple, team, sh.cert) if prepared.build in (
+                    catalog.SIDESTORE, catalog.LIVECONTAINER, catalog.MADEIRA) else None
             signed = handoff.Signed(prepared.info, prepared.source,
                                     prepared.sidestore_executable or prepared.executable)
             try:

@@ -369,6 +369,129 @@ class MockDevice(threading.Thread):
         conn.close()
 
 
+def handshake_server(reply):
+    """A listener that answers one handshake per connection with `reply`
+    (the message it got, for an echo): its port."""
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def run():
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            try:
+                head = rppairing.read_exact(conn, 11)
+                body = rppairing.read_exact(conn, int.from_bytes(head[9:], "big"))
+                conn.sendall(head + body if reply is None else rppairing.frame(reply))
+            except (OSError, rppairing.VerifyError):
+                pass                 # a connection only opened (the sweep's)
+            finally:
+                conn.close()
+
+    threading.Thread(target=run, daemon=True).start()
+    return listener
+
+
+DEVICE_REPLY = {"message": {"plain": {"_0": {"response": {"_1": {"handshake": {"_0": {
+    "peerDeviceInfo": {"name": "Mock device"}}}}}}}}, "originatedBy": "device", "sequenceNumber": 0}
+
+
+class Finding(unittest.TestCase):
+    """Where the RemotePairing service answers (siboot X's tests, from
+    BariStore 1.3.3: a socket that read its own handshake, come back through
+    the loopback, was taken for it; a search that gave up after 90 s and
+    missed it)."""
+
+    def setUp(self):
+        real = session.LOOPBACK
+        session.LOOPBACK = "127.0.0.1"
+        self.addCleanup(lambda: setattr(session, "LOOPBACK", real))
+
+    def test_knock_wants_the_device_answer(self):
+        device, echo = handshake_server(DEVICE_REPLY), handshake_server(None)
+        self.addCleanup(device.close)
+        self.addCleanup(echo.close)
+        self.assertEqual(session.knock("127.0.0.1", device.getsockname()[1], 3), session.ANSWERED)
+        self.assertEqual(session.knock("127.0.0.1", echo.getsockname()[1], 3), session.CLOSED)
+        closed = socket.create_server(("127.0.0.1", 0))
+        port = closed.getsockname()[1]
+        closed.close()
+        self.assertEqual(session.knock("127.0.0.1", port, 3), session.CLOSED)
+        self.assertTrue(rppairing.answers_handshake(DEVICE_REPLY))
+        self.assertFalse(rppairing.answers_handshake({"message": {"plain": {"_0": rppairing.handshake()}}}))
+
+    def test_sweep_finds_the_service_among_closed_ports(self):
+        device, echo = handshake_server(DEVICE_REPLY), handshake_server(None)
+        self.addCleanup(device.close)
+        self.addCleanup(echo.close)
+        closed = []
+        for _ in range(40):
+            c = socket.create_server(("127.0.0.1", 0))
+            closed.append(c.getsockname()[1])
+            c.close()
+        shown = []
+        ports = closed[:20] + [echo.getsockname()[1]] + closed[20:] + [device.getsockname()[1]]
+        self.assertEqual(session._sweep(ports, lambda pct: None, wait=1.0), device.getsockname()[1])
+        self.assertIsNone(session._sweep(closed, shown.append, window=8, rate=100, wait=1.0))
+        self.assertTrue(shown and shown == sorted(shown) and shown[-1] == 99)
+
+    def test_sweep_with_nothing_answering_is_no_route(self):
+        # Nothing answers at all, as with Loopback off. On macOS: an address of
+        # 127/8 that lo0 doesn't have, where a connection goes nowhere (macOS
+        # takes connections into a full listen queue too). Linux has all of
+        # 127/8: there, a listener whose queue is full drops what comes.
+        if sys.platform == "darwin":
+            session.LOOPBACK, port = "127.0.0.2", 50123
+        else:
+            full = socket.socket()
+            full.bind(("127.0.0.1", 0))
+            full.listen(0)
+            port = full.getsockname()[1]
+            queued = []
+            for _ in range(3):
+                q = socket.socket()
+                q.setblocking(False)
+                q.connect_ex(("127.0.0.1", port))
+                queued.append(q)
+            self.addCleanup(lambda: [x.close() for x in queued + [full]])
+            time.sleep(0.2)
+        with self.assertRaises(session.NoRoute):
+            session._sweep([port], lambda pct: None, wait=0.3)
+
+    def test_the_search_shows_each_step_once_and_saves_the_port(self):
+        os.environ.pop("SIBOOT_DEVICE", None)
+        saved, shown = [], []
+        real = (session.knock, session._saved_port, session.advertised_ports, session._sweep, session._save_port,
+                netinfo.run_ifconfig)
+        self.addCleanup(lambda: (setattr(session, "knock", real[0]), setattr(session, "_saved_port", real[1]),
+                                 setattr(session, "advertised_ports", real[2]), setattr(session, "_sweep", real[3]),
+                                 setattr(session, "_save_port", real[4]), setattr(netinfo, "run_ifconfig", real[5])))
+        session.knock = lambda host, port, answer: session.ANSWERED if port == 50001 else session.CLOSED
+        session._saved_port = lambda: None
+        session._save_port = saved.append
+        netinfo.run_ifconfig = lambda: (LO + WIFI + VPN, "test")
+
+        def sweep(ports, progress):
+            for pct in (0, 0, 10, 10, 99):
+                progress(pct)
+            return 50002 if 50002 in ports else None
+
+        session._sweep = sweep
+        # mDNS gives the port first: no sweep.
+        session.advertised_ports = lambda wait=1.0: [50001]
+        self.assertEqual(session.endpoint(shown.append), (session.LOOPBACK, 50001))
+        self.assertEqual((saved, shown), ([50001], []))
+        # Otherwise every dynamic port is searched, each step shown once.
+        session.advertised_ports = lambda wait=1.0: []
+        self.assertEqual(session.endpoint(shown.append), (session.LOOPBACK, 50002))
+        self.assertEqual((saved, shown), ([50001, 50002], [0, 10, 99]))
+        session._sweep = lambda ports, progress: None
+        with self.assertRaises(session.OpenError) as raised:
+            session.endpoint()
+        self.assertEqual(str(raised.exception), session.NOT_FOUND)
+
+
 class Tunnel(unittest.TestCase):
     def setUp(self):
         self.record = identity.PairingRecord(identity.HostIdentity.generate(), identity.Peer(
@@ -386,7 +509,7 @@ class Tunnel(unittest.TestCase):
 
     def test_pair_verify_tunnel_and_the_first_packet(self):
         d = self.device(self.record.host.public_key())
-        t = session.Tunnel(self.record)
+        t = session.Tunnel(self.record, session.endpoint())
         try:
             self.assertEqual(t.rsd_port, RSD_PORT)
             threading.Thread(target=lambda: self.try_connect(t), daemon=True).start()
@@ -415,10 +538,30 @@ class Tunnel(unittest.TestCase):
     def test_a_host_the_device_does_not_know(self):
         d = self.device(crypto.ed25519_public(os.urandom(32)))
         with self.assertRaises(session.NotPaired):
-            session.Tunnel(self.record)
+            session.Tunnel(self.record, session.endpoint())
         d.join(5)
         self.assertFalse(d.verified)
         self.assertIsNone(d.error)
+
+    def test_a_port_that_refuses_is_looked_for_again(self):
+        closed = socket.create_server(("127.0.0.1", 0))
+        port = closed.getsockname()[1]
+        closed.close()
+        real = netinfo.run_ifconfig
+        self.addCleanup(lambda: setattr(netinfo, "run_ifconfig", real))
+        # On mobile data alone every port refuses: Airplane Mode, and the port is kept.
+        netinfo.run_ifconfig = lambda: (LO + EN0_OFF + PDP_V4 + VPN, "test")
+        session._save_port(port)
+        with self.assertRaises(session.RefusedOnMobileData):
+            session.Tunnel(self.record, ("127.0.0.1", port))
+        self.assertEqual(session._saved_port(), port)
+        # On Wi-Fi it moved: looked for again next time.
+        netinfo.run_ifconfig = lambda: (LO + WIFI + VPN, "test")
+        with self.assertRaises(session.OpenError) as raised:
+            session.Tunnel(self.record, ("127.0.0.1", port))
+        self.assertNotIsInstance(raised.exception, session.NoRoute)
+        self.assertEqual(str(raised.exception), session.MOVED)
+        self.assertIsNone(session._saved_port())
 
 
 # What `ifconfig` shows in a-Shell on an iPhone: Wi-Fi, mobile data (pdp_ip0
@@ -433,6 +576,9 @@ WIFI = """en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
 \tinet 192.168.1.127 netmask 0xffffff00 broadcast 192.168.1.255
 """
 EN0_OFF = """en0: flags=8822<BROADCAST,SMART,SIMPLEX,MULTICAST> mtu 1500
+"""
+WIFI_EN2 = """en2: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+\tinet 192.168.1.7 netmask 0xffffff00 broadcast 192.168.1.255
 """
 PDP_V4 = """pdp_ip0: flags=8011<UP,POINTOPOINT,MULTICAST> mtu 1500
 \tinet6 fe80::1c8e:aaaa:bbbb:cccc%pdp_ip0 prefixlen 64 scopeid 0x2
@@ -455,7 +601,7 @@ VPN = """utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1500
 
 class MobileData(unittest.TestCase):
     """Wi-Fi and mobile data read from `ifconfig`, the route check that says
-    which, and a refused dial on mobile data that knocks on no other port."""
+    which, and a refused dial on mobile data that searches no other port."""
 
     def setUp(self):
         self.saved = []
@@ -473,6 +619,7 @@ class MobileData(unittest.TestCase):
 
     def test_links(self):
         cases = [((LO, WIFI, PDP_V4, VPN), (True, True, False)),     # Wi-Fi and mobile data: Wi-Fi wins
+                 ((LO, EN0_OFF, WIFI_EN2, PDP_V4, VPN), (True, True, False)),  # Wi-Fi on en2 (siboot X)
                  ((LO, EN0_OFF, PDP_V4, VPN), (False, True, True)),  # mobile data alone
                  ((LO, EN0_OFF, PDP_V6, VPN), (False, True, True)),  # an IPv6-only carrier
                  ((LO, EN0_OFF, PDP_AIRPLANE, VPN), (False, False, False)),
@@ -502,23 +649,25 @@ class MobileData(unittest.TestCase):
         now["ifconfig"] = ""
         self.assertIsNone(session.route(), "no ifconfig: the loopback alone decides, as before")
 
-    def test_a_refused_dial_on_mobile_data_knocks_on_no_other_port(self):
+    def test_a_refused_dial_on_mobile_data_searches_no_other_port(self):
         os.environ.pop("SIBOOT_DEVICE", None)
-        knocked = []
+        knocked, swept = [], []
         self.patch(session, "knock", lambda host, port, answer: knocked.append(port) or session.CLOSED)
         self.patch(session, "_saved_port", lambda: None)
+        self.patch(session, "advertised_ports", lambda wait=1.0: [])
+        self.patch(session, "_sweep", lambda ports, progress, **kw: swept.append(len(ports)) or (
+            49160 if 49160 in ports else None))
         self.patch(netinfo, "run_ifconfig", lambda: (LO + EN0_OFF + PDP_V4 + VPN, "test"))
         with self.assertRaises(session.RefusedOnMobileData) as raised:
             session.endpoint()
-        self.assertEqual(knocked, [session.PAIRING_PORT])
+        self.assertEqual((knocked, swept), ([session.PAIRING_PORT], []))
         self.assertIsInstance(raised.exception, session.NoRoute)
         self.assertIn("Turn on Airplane Mode", str(raised.exception))
-        # On Wi-Fi the other ports are knocked on, as before.
+        # On Wi-Fi the other ports are searched, as before.
         self.patch(netinfo, "run_ifconfig", lambda: (LO + WIFI + VPN, "test"))
-        self.patch(session, "knock", lambda host, port, answer: knocked.append(port) or (
-            session.ANSWERED if port == 49160 else session.CLOSED))
         self.patch(session.state, "write_private", lambda path, text: None)
         self.assertEqual(session.endpoint(), (session.LOOPBACK, 49160))
+        self.assertEqual(len(swept), 1)
 
 
 if __name__ == "__main__":

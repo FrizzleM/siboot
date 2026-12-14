@@ -8,7 +8,10 @@ loopback anyway (SideInstaller's `placementPairingFile`). So every app gets
 that record, where it reads it:
 
 * SideInstaller: `Library/Application Support/rp_pairing_file.plist`, marked
-  imported, as Side by Side hands one over.
+  imported, as Side by Side hands one over; and the certificate siboot signed
+  it with (`handoff_certificate.p12`, its password beside it and in the
+  preferences), which SideInstaller signs with once the same Apple ID is
+  signed in, rather than make a second one (a free Apple ID's limit).
 * SideStore (and the SideStore inside LiveContainer, under
   `Documents/SideStore`): `ALTPairingFile.mobiledevicepairing` for older
   builds, `PairingFile_RemoteRP.plist` with `isPairingReset` off and
@@ -51,6 +54,17 @@ MADEIRA_SIGNING_KEY = "MadeiraSigningAccountVersion"
 MADEIRA_SERVERS = 6
 
 STANDALONE, IN_LIVECONTAINER = "standalone", "livecontainer"
+
+# Where SideInstaller keeps its pairing, and where it takes the certificate
+# siboot signed it with (`CertManager.importHandedOverCertificate`; iLoader X,
+# a fork of SideInstaller, reads it from the same names, as siboot X writes it).
+SIDEINSTALLER_PAIRING = "/Library/Application Support/rp_pairing_file.plist"
+SIDEINSTALLER_MERGED = "/Library/Application Support/combined_pairing_file.plist"
+SIDEINSTALLER_CERTIFICATE = "/Library/Application Support/handoff_certificate.p12"
+# Its password beside it as well as in the preferences: iOS's preferences
+# daemon can hand an app an earlier install's copy of those.
+SIDEINSTALLER_CERTIFICATE_PASSWORD = "/Library/Application Support/handoff_certificate.password"
+SIDEINSTALLER_CERTIFICATE_PASSWORD_KEY = "handoffCertificatePassword"
 
 
 def _documents(home):
@@ -253,17 +267,32 @@ def hand_over(session, build, bundle_id, record, signed, sign_in=None):
                 afc.mkdir("/Library")
             except services.ServiceError:
                 pass
-            write_checked(afc, "/Library/Application Support/rp_pairing_file.plist", rp)
+            write_checked(afc, SIDEINSTALLER_PAIRING, rp)
             try:
-                afc.remove("/Library/Application Support/combined_pairing_file.plist")
+                afc.remove(SIDEINSTALLER_MERGED)
             except services.ServiceError:
                 pass
+            prefs = {"importedPairingFileName": "siboot.plist"}
+            if sign_in is not None:
+                # The certificate siboot signed SideInstaller with, which
+                # SideInstaller takes once its Apple ID is signed in: both
+                # then sign with one certificate, all a free Apple ID has
+                # room for, and neither revokes the other's.
+                try:
+                    write_checked(afc, SIDEINSTALLER_CERTIFICATE, sign_in.p12)
+                    write_checked(afc, SIDEINSTALLER_CERTIFICATE_PASSWORD, sign_in.p12_password.encode())
+                    prefs[SIDEINSTALLER_CERTIFICATE_PASSWORD_KEY] = sign_in.p12_password
+                    handed.certificate = True
+                except services.ServiceError as e:
+                    handed.notes.append("Couldn't give SideInstaller the certificate (%s)." % e)
             try:
-                update_plist(afc, "/Library/Preferences/%s.plist" % bundle_id,
-                             lambda p: p.__setitem__("importedPairingFileName", "siboot.plist"))
+                update_plist(afc, "/Library/Preferences/%s.plist" % bundle_id, lambda p: p.update(prefs))
             except services.ServiceError as e:
                 handed.notes.append("SideInstaller may offer to pair again (%s)." % e)
             handed.pairing = True
+            if handed.certificate:
+                handed.notes.append("Open SideInstaller and sign in with the same Apple ID: it signs with "
+                                    "siboot's certificate, and it's paired already.")
         finally:
             afc.close()
     elif build in (catalog.SIDESTORE, catalog.LIVECONTAINER):

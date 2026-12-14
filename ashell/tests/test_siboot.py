@@ -461,6 +461,28 @@ class Handoff(unittest.TestCase):
         handoff.hand_over(None, catalog.ALTSTORE, "com.rileytestut.AltStore.T", rec, handoff.Signed({}))
         self.assertIn("/Documents/ALTPairingFile.plist", self.containers[("com.rileytestut.AltStore.T", False)])
 
+    def test_sideinstaller_gets_the_certificate_it_was_signed_with(self):
+        rec, s = record(), sign_in()
+        handed = handoff.hand_over(None, catalog.SIDEINSTALLER, "com.frizzlem.sideinstaller.C", rec,
+                                   handoff.Signed({}), s)
+        files = self.containers[("com.frizzlem.sideinstaller.C", False)]
+        self.assertEqual(files["/Library/Application Support/rp_pairing_file.plist"], rec.remote_only_xml())
+        self.assertEqual(files["/Library/Application Support/handoff_certificate.p12"], s.p12)
+        self.assertEqual(files["/Library/Application Support/handoff_certificate.password"], s.p12_password.encode())
+        prefs = plistlib.loads(files["/Library/Preferences/com.frizzlem.sideinstaller.C.plist"])
+        self.assertEqual((prefs["importedPairingFileName"], prefs["handoffCertificatePassword"]),
+                         ("siboot.plist", s.p12_password))
+        self.assertTrue(handed.pairing and handed.certificate)
+        self.assertTrue(any("same Apple ID" in n for n in handed.notes))
+        # Tools › Pairing: the pairing alone.
+        handed = handoff.hand_over(None, catalog.SIDEINSTALLER, "com.frizzlem.sideinstaller.D", rec,
+                                   handoff.Signed({}))
+        files = self.containers[("com.frizzlem.sideinstaller.D", False)]
+        self.assertNotIn("/Library/Application Support/handoff_certificate.p12", files)
+        self.assertNotIn("handoffCertificatePassword",
+                         plistlib.loads(files["/Library/Preferences/com.frizzlem.sideinstaller.D.plist"]))
+        self.assertTrue(handed.pairing and not handed.certificate)
+
 
 # ---------------------------------------------------------------- sources
 
@@ -1177,7 +1199,8 @@ class MobileDataMode(unittest.TestCase):
     what the user starts offers it, has Airplane Mode turned on for the
     tunnel and off for the internet, and keeps the tunnel. The iPhone's
     network is ifconfig's text, which the stand-in user changes as each
-    popup says; the iPhone refuses a dial while it is on mobile data."""
+    popup says; the iPhone refuses a dial while it is on mobile data. The
+    port search (session.endpoint) is stood in for: it has its own tests."""
 
     def setUp(self):
         self.saved = []
@@ -1185,6 +1208,7 @@ class MobileDataMode(unittest.TestCase):
         self.net = {"now": "mobile", "vpn": VPN_IFACE, "up": True}
         self.patch(netinfo, "run_ifconfig", lambda: (NETWORKS[self.net["now"]] + self.net["vpn"], "test"))
         self.patch(app_mod.session_mod, "vpn_up", lambda tries=2, quiet=False: self.net["up"])
+        self.patch(app_mod.session_mod, "endpoint", lambda progress=None: ("10.7.0.1", 49152))
         self.patch(mobiledata, "internet", lambda timeout=2: True)
         self.logged = []
         self.patch(mobiledata, "log", self.logged.append)
@@ -1194,7 +1218,7 @@ class MobileDataMode(unittest.TestCase):
         class Dialled:
             udid, properties, services = "00008140-TEST", {}, {}
 
-            def __init__(self, rec):
+            def __init__(self, rec, where):
                 test.dials.append(test.net["now"])
                 if test.net["now"] == "mobile":
                     raise app_mod.session_mod.RefusedOnMobileData("refused on mobile data")
@@ -1435,10 +1459,10 @@ class MobileDataMode(unittest.TestCase):
 
         dial = app_mod.session_mod.Session
 
-        def flaky(rec):
+        def flaky(rec, where):
             if self.net["now"] == "airplane" and poll_then_off() == "mobile":
                 self.net["now"] = "mobile"
-            return dial(rec)
+            return dial(rec, where)
 
         self.patch(app_mod.session_mod, "Session", flaky)
         self.assertEqual(self.task(siboot, lambda a: a.device_for_tool() and "read"),

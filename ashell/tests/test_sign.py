@@ -302,6 +302,28 @@ class P12(unittest.TestCase):
         helpers.rmtree(d)
 
 
+class TripleDes(unittest.TestCase):
+    """Triple DES where `cryptography` 43+ keeps it (its `decrepit` module,
+    the old name warning), and a 16-byte key as the 24 bytes it stands for
+    (siboot X)."""
+
+    def test_a_16_byte_key_and_no_warning(self):
+        import warnings
+        from cryptography.hazmat.primitives.ciphers import Cipher, modes
+        from siboot import crypto
+        try:
+            from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
+        except ImportError:
+            from cryptography.hazmat.primitives.ciphers.algorithms import TripleDES
+        key, iv, plain = bytes(range(1, 17)), bytes(range(8)), b"two-key 3DES ok!"
+        e = Cipher(TripleDES(key + key[:8]), modes.CBC(iv), backend=crypto.BACKEND).encryptor()
+        data = e.update(plain) + e.finalize()
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            self.assertEqual(crypto.des3_cbc_decrypt(key, iv, data), plain)
+            self.assertEqual(crypto.des3_cbc_decrypt(key + key[:8], iv, data), plain)
+
+
 class SideStoreP12(unittest.TestCase):
     """The archives SideStore sends for its certificate, SideInstaller's
     fixtures (rust-core/testdata/p12): one RSA-2048 key and a self-signed

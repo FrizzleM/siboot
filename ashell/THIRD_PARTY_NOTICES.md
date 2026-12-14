@@ -23,6 +23,14 @@ certificate and pairing-tool import. BariStore's own notices
 reads protocols and behaviour from, a-Shell's source among them; siboot adds
 none.
 
+Later BariStore code came by way of [siboot X](https://github.com/iamgasgass/sibootX),
+a fork of siboot that ports it, under the same licence: from BariStore 1.3.3
+(`c0b19f9`), how the pairing service is looked for (`device/session.py`'s
+knock, mDNS question and search of the dynamic ports, `device/rppairing.py`'s
+handshake check, `pairing/mdns.py`'s PTR targets) with its tests in
+`tests/test_device.py`; from BariStore 1.3.4, Wi-Fi on any `en` interface
+(`pairing/netinfo.py`) with its tests in `tests/test_pairing.py`.
+
 ```
 MIT License
 

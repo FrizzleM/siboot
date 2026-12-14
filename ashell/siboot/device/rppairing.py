@@ -27,9 +27,25 @@ class VerifyError(Exception):
     pass
 
 
+class Refused(VerifyError):
+    """Nothing listens on the RemotePairing service's port any more."""
+
+
 def frame(envelope):
     body = json.dumps(envelope, separators=(",", ":"), sort_keys=True).encode()
     return b"RPPairing" + len(body).to_bytes(2, "big") + body
+
+
+def handshake():
+    """The handshake a host opens with."""
+    return {"request": {"_0": {"handshake": {"_0": {
+        "hostOptions": {"attemptPairVerify": True}, "wireProtocolVersion": WIRE_VERSION}}}}}
+
+
+def answers_handshake(reply):
+    """Whether `reply` is the device's answer to the handshake (not a host's
+    request: our own, come back)."""
+    return isinstance(_at(reply, "message", "plain", "_0", "response"), dict)
 
 
 def read_exact(sock, n):
@@ -101,19 +117,20 @@ class Control:
 
     @classmethod
     def open(cls, host, port, record):
-        """Raises NotPaired or VerifyError."""
+        """Raises NotPaired, Refused (nothing listens there) or VerifyError."""
         try:
             sock = socket.create_connection((host, port), timeout=8)
         except socket.timeout:
             raise VerifyError("%s:%d did not answer (%s)" % (host, port, NO_ANSWER))
+        except ConnectionRefusedError:
+            raise Refused("%s:%d refused" % (host, port))
         except OSError as e:
             raise VerifyError("%s:%d: %s (%s)" % (host, port, e.strerror or e, NO_ANSWER))
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         sock.settimeout(30)
         c = cls(sock)
         try:
-            c._send_plain({"request": {"_0": {"handshake": {"_0": {
-                "hostOptions": {"attemptPairVerify": True}, "wireProtocolVersion": WIRE_VERSION}}}}})
+            c._send_plain(handshake())
             reply = c._recv()
             c.peer_info = _at(reply, "message", "plain", "_0", "response", "_1", "handshake", "_0", "peerDeviceInfo")
             c._verify(record)

@@ -111,11 +111,26 @@ def _is_vpn(iface, entry):
         entry["addr"].startswith("10.7.") or (entry["peer"] or "").startswith("10.7."))
 
 
+def _lan(ifaces, route=None):
+    """(interface, inet entry) of this device's Wi-Fi, or None. Wi-Fi is
+    usually en0, but not always: interface names are not API, and a user's
+    iPhone14,5 had its Wi-Fi address on en2 and none on en0 (BariStore 1.3.3
+    looked at en0 only and said "Not on Wi-Fi", as siboot's `links` did).
+    So any `en` interface (Wi-Fi, or Ethernet through an adapter) with an
+    IPv4 address that is not link-local: the one the system routes the local
+    network through first, then en0, then the first. From BariStore 1.3.4, by
+    way of siboot X (iamgasgass/sibootX)."""
+    found = [(i, e) for i in ifaces if re.fullmatch(r"en\d+", i["name"])
+             for e in i["inet"] if not _link_local(e["addr"])]
+    return next((f for f in found if f[1]["addr"] == route), None) or \
+        next((f for f in found if f[0]["name"] == "en0"), None) or (found[0] if found else None)
+
+
 def discover():
     """A dict: interfaces, inets [(iface, addr)] and inet6s [(iface, addr)] of
     every address this device has, wifi {iface, addr, mask, broadcast,
-    ifindex}, vpn {iface, addr, peer} (the loopback), v6 (en0's link-local),
-    how it was found."""
+    ifindex} (`_lan`), vpn {iface, addr, peer} (the loopback), v6 (the Wi-Fi
+    interface's link-local address), how it was found."""
     text, how = run_ifconfig()
     ifaces = parse_ifconfig(text) if text else []
     info = {"how": how, "interfaces": ifaces, "wifi": None, "vpn": None, "v6": None, "route": route_address(),
@@ -124,24 +139,18 @@ def discover():
         for e in i["inet"]:
             if not e["addr"].startswith("127."):
                 info["inets"].append((i["name"], e["addr"]))
-            if _link_local(e["addr"]):
-                continue
-            if _is_vpn(i["name"], e):
+            if not _link_local(e["addr"]) and _is_vpn(i["name"], e):
                 info["vpn"] = {"iface": i["name"], "addr": e["addr"], "peer": e["peer"] or VPN_PEER}
-                continue
-            if i["name"].startswith(("utun", "ipsec", "pdp_ip")) or i["name"] == "lo0":
-                continue
-            if info["wifi"] is None or i["name"] == "en0":
-                mask = e["mask"] or "255.255.255.0"
-                info["wifi"] = {"iface": i["name"], "addr": e["addr"], "mask": mask,
-                                "broadcast": e["broadcast"] or _broadcast(e["addr"], mask)}
         for a in i["inet6"]:
             if a != "::1":
                 info["inet6s"].append((i["name"], a))
-        if i["name"] == "en0" and info["v6"] is None:
-            for a in i["inet6"]:
-                if a.lower().startswith("fe80"):
-                    info["v6"] = a.split("%")[0]
+    lan = _lan(ifaces, info["route"])
+    if lan:
+        i, e = lan
+        mask = e["mask"] or "255.255.255.0"
+        info["wifi"] = {"iface": i["name"], "addr": e["addr"], "mask": mask,
+                        "broadcast": e["broadcast"] or _broadcast(e["addr"], mask)}
+        info["v6"] = next((a.split("%")[0] for a in i["inet6"] if a.lower().startswith("fe80")), None)
     if not ifaces and info["route"] and not info["route"].startswith("10.7."):
         info["wifi"] = {"iface": "?", "addr": info["route"], "mask": "255.255.255.0",
                         "broadcast": _broadcast(info["route"], "255.255.255.0")}
@@ -197,17 +206,18 @@ class Links:
 
 
 def links_of(text):
-    """Links from `ifconfig`'s output: Wi-Fi is en0 with an IPv4 address;
-    mobile data is a pdp_ip interface that is up with an IPv4 address, or an
-    IPv6 one that isn't link-local (an IPv6-only carrier gives it no IPv4).
-    Up, not running too as SideInstaller asks: iOS's ifconfig commonly shows
+    """Links from `ifconfig`'s output. Wi-Fi is what `_lan` finds: an `en`
+    interface with an IPv4 address that isn't link-local, en0 or not. Mobile
+    data is a pdp_ip interface that is up with an IPv4 address, or an IPv6
+    one that isn't link-local (an IPv6-only carrier gives it no IPv4). Up,
+    not running too, as SideInstaller asks: iOS's ifconfig commonly shows
     pdp_ip0 as `flags=8011<UP,POINTOPOINT,MULTICAST>`."""
     if not text.strip():
         return Links(False, False, known=False)
-    wifi = mobile = False
-    for i in parse_ifconfig(text):
-        if i["name"] == "en0" and any(not _link_local(e["addr"]) for e in i["inet"]):
-            wifi = True
+    ifaces = parse_ifconfig(text)
+    wifi = _lan(ifaces) is not None
+    mobile = False
+    for i in ifaces:
         if i["name"].startswith("pdp_ip") and "UP" in i["flags"]:
             if i["inet"] or any(not a.lower().startswith("fe80") for a in i["inet6"]):
                 mobile = True
