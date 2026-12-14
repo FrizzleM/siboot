@@ -382,16 +382,25 @@ def install(session, prepared, status):
 # Installed: what siboot remembers about an app it installed, for a refresh
 # (installed.json): `build` which of SideInstaller's builds it is ("" for
 # another app), `ipa` the IPA it was signed from, kept for signing it again.
+# `jit_requests`: the kinds of JIT request found in its code (bundle.jit_requests), read once at its first JIT
+# (`jit_read`).
 FIELDS = {"bundle_id": "", "original_id": "", "name": "", "version": "", "build": "", "channel": "", "ipa": "",
-          "team": "", "cert_serial": "", "expires": 0, "installed_at": 0}
+          "team": "", "cert_serial": "", "expires": 0, "installed_at": 0, "jit_requests": [], "jit_read": False}
 
 
 class Installed:
     def __init__(self, **kw):
         for k, default in FIELDS.items():
             v = kw.get(k)
-            ok = isinstance(v, int) and not isinstance(v, bool) if isinstance(default, int) else isinstance(v, str)
-            setattr(self, k, v if ok else default)
+            if isinstance(default, bool):
+                ok = isinstance(v, bool)
+            elif isinstance(default, int):
+                ok = isinstance(v, int) and not isinstance(v, bool)
+            elif isinstance(default, list):
+                ok, v = isinstance(v, list), sorted(x for x in v if isinstance(x, str)) if isinstance(v, list) else v
+            else:
+                ok = isinstance(v, str)
+            setattr(self, k, v if ok else (list(default) if isinstance(default, list) else default))
 
     def json(self):
         return {k: getattr(self, k) for k in FIELDS}

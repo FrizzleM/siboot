@@ -3,6 +3,9 @@
     siboot             open siboot
     siboot refresh     refresh the apps siboot installed
     siboot refresh ID  refresh one (its bundle ID)
+    siboot openjit APP open APP with JIT
+    siboot openjit lc APP
+                       open an app inside LiveContainer with JIT
     siboot update      update siboot
     siboot log         print the log
     siboot --version
@@ -16,7 +19,8 @@ Typed in that window while it runs: `quit` quits, `log` prints the log,
 window finds the running one and shows its page there, and `siboot refresh`
 (a Shortcut's Execute Command, README) has it refresh, or refreshes without
 the page when none runs, answering in one line as BariStore's `baristore
-refresh` does. As BariStore does, siboot makes its page's listener again when
+refresh` does; `siboot openjit` (siboot X's) opens an app with JIT the same
+way, and without the page serves it until it lets go. As BariStore does, siboot makes its page's listener again when
 iOS took it (web.py), and starts again into a new build after an update, at
 the same address (the page reloads by itself)."""
 
@@ -37,6 +41,13 @@ USAGE = """siboot          open siboot
 siboot refresh  refresh your apps
 siboot refresh BUNDLE-ID
                 refresh one app
+siboot openjit APP [script]
+                open APP with JIT
+                (its bundle id)
+siboot openjit lc APP [script]
+                open APP with JIT
+                in LiveContainer
+                (its identifier)
 siboot update   update siboot
 siboot log      print the log
 siboot --version"""
@@ -238,8 +249,10 @@ def main(argv, restarted=False, kept=None):
     if command in ("--version", "-V"):
         say("siboot %s" % VERSION)
         return 0
-    if command in ("-h", "--help", "help") or command not in (None, "update", "log", "refresh") or \
-            len(argv) > (2 if command == "refresh" else 1):
+    lc = argv[1:2] == ["lc"]
+    known = {None: 1, "update": 1, "log": 1, "refresh": 2, "openjit": 4 if lc else 3}
+    if command in ("-h", "--help", "help") or command not in known or len(argv) > known[command] or \
+            (command == "openjit" and len(argv) < (3 if lc else 2)):
         say(USAGE)
         return 0 if command in ("-h", "--help", "help") else 2
     if command == "log":
@@ -251,6 +264,10 @@ def main(argv, restarted=False, kept=None):
     if command == "refresh":
         only = argv[1] if len(argv) > 1 else None
         return refresh_there(there, only) if there else refresh_here(only)
+    if command == "openjit" and lc:
+        return open_jit_lc(argv[2], argv[3] if len(argv) > 3 else None, there)
+    if command == "openjit":
+        return open_jit(argv[1], argv[2] if len(argv) > 2 else None, there)
     if command == "update":
         if there:
             say(style(BOLD, "siboot is running: update it"))
@@ -287,24 +304,25 @@ def one_line(text):
     return " ".join(str(text).split())
 
 
-def ended(task, asked=None):
-    """A refresh's answer in one plain line (a Shortcut gets the command's
+def ended(task, asked=None, failing=FAILING):
+    """A task's answer in one plain line (a Shortcut gets the command's
     output: BariStore 1.2.4-alpha.1); whether it went well."""
     error = one_line(task.get("error") or "")
     if asked:
-        say("%s: %s needs an answer on siboot's page. Type siboot, then refresh from My apps." % (FAILING, asked))
+        where = "then refresh from My apps" if failing == FAILING else "and try there"
+        say("%s: %s needs an answer on siboot's page. Type siboot, %s." % (failing, asked, where))
     elif error:
-        say("%s: %s" % (FAILING, error[:1].lower() + error[1:]))
+        say("%s: %s" % (failing, error[:1].lower() + error[1:]))
     else:
         say(one_line(task.get("result") or "Done."))
     return not error and not asked
 
 
-def follow(snapshot, on_question):
-    """A refresh task followed to its end: its answer said; 0 when it went
-    well. `snapshot()`: siboot's state, None when it didn't answer.
-    `on_question(question)`: what to do with a question it asks; the title
-    to report it by when it was answered with Cancel."""
+def follow(snapshot, on_question, failing=FAILING):
+    """A task (a refresh, a JIT launch) followed to its end: its answer said;
+    0 when it went well. `snapshot()`: siboot's state, None when it didn't
+    answer. `on_question(question)`: what to do with a question it asks;
+    the title to report it by when it was answered with Cancel."""
     lost, seen, asked = 0, None, None
     while True:
         time.sleep(0.5)
@@ -312,7 +330,7 @@ def follow(snapshot, on_question):
         if s is None:
             lost += 1
             if lost == 20:
-                say("%s: siboot stopped answering." % FAILING)
+                say("%s: siboot stopped answering." % failing)
                 return 1
             continue
         lost = 0
@@ -322,22 +340,28 @@ def follow(snapshot, on_question):
             asked = on_question(q) or asked
         task = s.get("task")
         if task is None:
-            say("The refresh ended: its answer is on siboot's page.")
+            say("It ended: its answer is on siboot's page.")
             return 0
         if not task.get("running"):
-            return 0 if ended(task, asked) else 1
+            return 0 if ended(task, asked, failing) else 1
+
+
+def run_there(running, request, failing):
+    """A task of the siboot running in another window: started there, its
+    page showing it too; a question it asks is answered on the page, shown
+    here."""
+    reply = running.ask("api/action", request, timeout=8)
+    if not reply or reply.get("ok") is not True:
+        say("%s: %s" % (failing, one_line((reply or {}).get("message") or "siboot didn't answer.")))
+        return 1
+    return follow(lambda: running.ask("api/state", timeout=8), lambda q: show_page(running.url()), failing)
 
 
 def refresh_there(running, only):
     """`siboot refresh` while siboot runs (in another window): that one
-    refreshes, its page showing it too; a question it asks is answered on
-    the page, shown here."""
+    refreshes."""
     request = {"action": "refresh", "bundle_id": only} if only else {"action": "refresh"}
-    reply = running.ask("api/action", request, timeout=8)
-    if not reply or reply.get("ok") is not True:
-        say("%s: %s" % (FAILING, one_line((reply or {}).get("message") or "siboot didn't answer.")))
-        return 1
-    return follow(lambda: running.ask("api/state", timeout=8), lambda q: show_page(running.url()))
+    return run_there(running, request, FAILING)
 
 
 def loopback(on):
@@ -351,29 +375,86 @@ def loopback(on):
         wireguard.start()
 
 
-def refresh_here(only):
-    """`siboot refresh` with no siboot running: refreshed in this window,
-    without the page. A question it asks (a sign-in, a team) needs the
-    page: it's answered with Cancel, and said. Mobile Data Mode isn't
-    offered (`headless`): on mobile data alone, it says so."""
+def run_here(tool, title, job, failing, wait=lambda: None):
+    """A task with no siboot running: done in this window, without the page.
+    A question it asks (a sign-in, a team, a download) needs the page: it's
+    answered with Cancel, and said. Mobile Data Mode isn't offered
+    (`headless`): on mobile data alone, it says so. `wait()`: what to wait
+    for once it ended, before the tunnel closes (an app JIT serves)."""
     from . import app as app_mod
-    log("siboot %s refreshing %s, without the page" % (VERSION, only or "every app"))
     held.start()
     loopback(True)
     app = app_mod.App()
     app.headless = True
     try:
-        app.spawn_task("apps", "Refreshing", lambda x: x.refresh(only))
+        app.spawn_task(tool, title, job)
 
         def cancel(q):
             app.answer(q.get("id"), None)
             return q.get("title") or "A question"
 
-        return follow(app.snapshot, cancel)
+        code = follow(app.snapshot, cancel, failing)
+        wait()
+        return code
     finally:
         app.drop_session()
         loopback(False)
         held.stop()
+
+
+def refresh_here(only):
+    """`siboot refresh` with no siboot running: refreshed in this window."""
+    log("siboot %s refreshing %s, without the page" % (VERSION, only or "every app"))
+    return run_here("apps", "Refreshing", lambda x: x.refresh(only), FAILING)
+
+
+def _serving_ends():
+    """Waits for the apps JIT serves (an emulator's JIT requests) to let go or
+    quit: `siboot openjit` without the page ends with them."""
+    from .device import jit
+    for t in jit.serving():
+        t.join()
+
+
+def open_jit(name, script, there):
+    """`siboot openjit APP [script]` (siboot X's): a Shortcut on the Home
+    Screen opens an app with JIT, through the running siboot or here. Here,
+    an app that is served is served until it lets go or quits, before the
+    command ends. `script`: one of jit.SCRIPTS, else the app's saved or
+    Auto one."""
+    from . import app as app_mod
+    from .device import jit
+    if script is not None and script not in jit.SCRIPTS:
+        say(USAGE)
+        return 2
+    bundle_id, shown = app_mod.jit_target(name)
+    failing = "Can't open %s with JIT" % shown
+    if there:
+        return run_there(there, {"action": "jit", "bundle_id": bundle_id, "name": shown, "script": script or ""},
+                         failing)
+    log("siboot %s opening %s with JIT, without the page" % (VERSION, bundle_id))
+    return run_here("jit", "JIT for %s" % shown, lambda x: x.enable_jit(bundle_id, shown, script), failing,
+                    _serving_ends)
+
+
+def open_jit_lc(bundle_id, script, there):
+    """`siboot openjit lc APP [script]` (siboot X's): an app inside
+    LiveContainer, by its identifier (Tools › JIT › In LiveContainer), opened
+    with JIT at once: no page, no LiveContainer screen."""
+    from . import lcapps
+    from .device import jit
+    if script is not None and script not in jit.SCRIPTS:
+        say(USAGE)
+        return 2
+    bundle_id = bundle_id.strip()
+    shown = lcapps.name_of(bundle_id)
+    failing = "Can't open %s with JIT" % shown
+    if there:
+        return run_there(there, {"action": "jit", "lc": True, "bundle_id": bundle_id, "name": shown,
+                                 "script": script or ""}, failing)
+    log("siboot %s opening %s in LiveContainer with JIT, without the page" % (VERSION, bundle_id))
+    return run_here("jit", "JIT for %s" % shown, lambda x: x.enable_jit_lc(bundle_id, script), failing,
+                    _serving_ends)
 
 
 def refresh_typed(app, running, parts):

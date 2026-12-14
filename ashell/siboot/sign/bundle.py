@@ -6,6 +6,7 @@ into the signed IPA (`Packing`)."""
 
 import hashlib
 import plistlib
+import struct
 import zipfile
 import zlib
 
@@ -174,6 +175,54 @@ def peek(path):
         raise BundleError("The app has no bundle identifier.")
     shown = text("CFBundleDisplayName") or text("CFBundleName") or text("CFBundleExecutable")
     return Peek(shown, text("CFBundleIdentifier"), text("CFBundleShortVersionString"), extensions, removable)
+
+
+def jit_requests(path):
+    """The kinds of JIT request in the code of the app an IPA holds
+    (codesign.jit_requests over its executable's __TEXT, read a piece at a
+    time), read once at the app's first JIT (device/jit.py `choose`); a fat
+    executable's first slice. From siboot X."""
+    found = set()
+    with archive(path) as z:
+        info_name = _main_info_name(z.namelist())
+        if info_name is None:
+            raise BundleError("This IPA has no app in Payload/.")
+        info = _plist(z.read(info_name)) or {}
+        exe = info.get("CFBundleExecutable")
+        try:
+            member = z.getinfo(info_name[:-len("Info.plist")] + exe)
+        except (KeyError, TypeError):
+            raise BundleError("The app's executable is missing.")
+        with z.open(member) as f:
+            first, length = codesign.read_exact(f, 4), member.file_size
+            if first in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
+                fat = first + codesign.read_exact(f, 4 + 20)
+                if len(fat) < 28:
+                    raise BundleError("The app's executable is cut short.")
+                at, length = struct.unpack_from(">II", fat, 16)
+                codesign.read_exact(f, at - 28)
+                first = codesign.read_exact(f, 4)
+            head = codesign.read_head(f, length, first)
+            try:
+                text = codesign.Thin(head, length).text
+            except codesign.SignError as e:
+                raise BundleError(str(e)) from e
+            start, limit = text.fileoff, text.fileoff + text.filesize
+
+            def scan(piece, at):
+                lo, hi = max(start - at, 0), min(limit - at, len(piece))
+                if lo < hi:
+                    codesign.jit_requests(piece[lo:hi], found)
+
+            scan(head, 0)
+            at = len(head)
+            while at < limit and len(found) < len(codesign.JIT_REQUESTS):
+                piece = codesign.read_exact(f, min(1 << 20, limit - at))
+                if not piece:
+                    break
+                scan(piece, at)
+                at += len(piece)
+    return found
 
 
 def profile_plist(profile):

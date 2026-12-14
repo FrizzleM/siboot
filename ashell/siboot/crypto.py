@@ -37,8 +37,17 @@ def aes_cbc(key, iv, data, encrypt):
 
 def des3_cbc_decrypt(key, iv, data):
     """Triple-DES-CBC without padding (a 24- or 16-byte key), for the
-    PKCS#12 archives OpenSSL 1.x and LibreSSL write."""
-    c = Cipher(algorithms.TripleDES(key), modes.CBC(iv), backend=BACKEND).decryptor()
+    PKCS#12 archives OpenSSL 1.x and LibreSSL write. From `cryptography` 43
+    it lives in its `decrepit` module, and the old name warns that it will
+    go (a-Shell's 3.4.8 has only the old one); a 16-byte key is given as the
+    24 bytes it stands for (siboot X)."""
+    if len(key) == 16:
+        key += key[:8]
+    try:
+        from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES
+    except ImportError:
+        TripleDES = algorithms.TripleDES
+    c = Cipher(TripleDES(key), modes.CBC(iv), backend=BACKEND).decryptor()
     return c.update(data) + c.finalize()
 
 

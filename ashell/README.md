@@ -73,6 +73,8 @@ Ctrl-C.
 |---|---|
 | `siboot` | Opens siboot. Typed in another a-Shell window while siboot runs, it opens that one's page. |
 | `siboot refresh` | Refreshes every app siboot installed (`siboot refresh <bundle ID>`: one of them) and answers in one line. With siboot running, that one refreshes; otherwise it refreshes in this window, without the page. For a Shortcut: [below](#refreshing-from-shortcuts). |
+| `siboot openjit <bundle ID> [script]` | Opens an app with JIT ([below](#jit)), as Tools › JIT does: through siboot when it runs, else here, serving the app until it lets go or quits. The bundle ID as **My apps** shows it, or as published. |
+| `siboot openjit lc <identifier> [script]` | Opens an app inside LiveContainer with JIT, by the identifier Tools › JIT › **In LiveContainer** shows. |
 | `siboot update` | Puts the published build in place of this one (also: About › Check for updates, which starts siboot again into it; or the install line again). |
 | `siboot log` | Prints siboot's log, to share when something goes wrong. |
 | `siboot --version` | Its version. |
@@ -107,6 +109,31 @@ To have it run by itself, make that Shortcut, then Shortcuts › Automation ›
 New Automation: **Time of Day**, Daily (or **When Charger Is Connected**),
 **Run Immediately**, then **Run Shortcut** with it. Once a day keeps 7-day apps
 going.
+
+### JIT
+
+Tools › JIT starts an app under the debugger, from siboot X 2.3.0–2.9.0
+(BariStore 1.3.3, iLoader X 1.6), and answers it as
+[StikDebug](https://github.com/StephenDev0/StikDebug) does
+([`siboot/device/jit.py`](siboot/device/jit.py)). On an iPhone without TXM
+(most before iOS 26) attaching is all JIT takes: the app is let go at once. With
+TXM, the app asks the debugger for executable memory while it runs, so siboot
+keeps answering it, on a tunnel of its own, through the app's relaunches, with
+a-Shell kept awake by silent audio while it does. Each app gets a script,
+picked under its name: **Universal** (StikDebug's universal.js, `brk #0xf00d`:
+apps made for iOS 26 and LiveContainer), **Legacy** (legacy.js, `brk #0x69`:
+UTM and older emulators), **Geode** or **maciOS**. **Auto** goes by
+StikDebug's lists of apps, then by the requests found in the app's own code
+(read once from the IPA siboot signed it from), then Universal. The pick is
+kept; `siboot openjit APP script` overrides it once.
+
+**In LiveContainer** lists the apps inside LiveContainer (not its hidden or
+locked ones, nor those it shares with LiveContainer2 and 3) and opens one with
+JIT at once: LiveContainer starts under the debugger with the app as its
+selected one, as LiveContainer's own JIT launch does, so no LiveContainer
+screen comes in between. An app LiveContainer never ran gets its data
+container first. For a Shortcut on the Home Screen: **Execute Command**
+(a-Shell) with `siboot openjit lc` and the identifier shown there.
 
 ## The app
 
@@ -264,9 +291,10 @@ SideInstaller 2.3.0's Mobile Data Mode, the same way. On mobile data without
 Wi-Fi, iOS refuses every new connection the loopback carries to the iPhone's
 pairing service, on every port; in Airplane Mode it takes them, and a tunnel
 opened then keeps working once mobile data is back (SideInstaller's notes:
-iPhone 16, iOS 27.2.1). a-Shell's `ifconfig` tells Wi-Fi (`en0` with an IPv4
-address) from mobile data (a `pdp_ip` interface that is up with an IPv4
-address or a global IPv6 one).
+iPhone 16, iOS 27.2.1). a-Shell's `ifconfig` tells Wi-Fi (an `en` interface
+with an IPv4 address that isn't link-local: usually `en0`, but one iPhone14,5
+had it on `en2`) from mobile data (a `pdp_ip` interface that is up with an
+IPv4 address or a global IPv6 one).
 
 So when what you start (an install, a refresh, a tool) needs a new tunnel on
 mobile data alone, siboot asks whether to try Mobile Data Mode or use Wi-Fi,
@@ -278,8 +306,8 @@ the download, Apple's signing or JIT's disk image. Every device service goes
 through that one tunnel on siboot's own TCP stack, and siboot keeps it while it
 answers, as it does on Wi-Fi; JIT asks RSD for debugserver through it once the
 disk image is on, instead of opening another. A task that ends in Airplane
-Mode says it can go off. A refused dial on mobile data no longer searches the
-other ports for 90 seconds.
+Mode says it can go off. A refused dial on mobile data searches no other
+port.
 
 It needs a loopback that keeps running in Airplane Mode: LocalDevVPN, where
 it's still installed. WireGuard stops there, so through WireGuard it isn't

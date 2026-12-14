@@ -466,9 +466,17 @@ def action(app, r, web):
             return task("entitlements", "Asking Apple", lambda x: x.add_capabilities(app_id, caps))
         if a == "jit_apps":
             return task("jit", "Reading the apps", lambda x: x.load_jit_apps())
+        if a == "lc_apps":
+            return task("jit", "Reading LiveContainer", lambda x: x.load_lc_apps())
         if a == "jit":
-            bid, name = _s(r, "bundle_id"), _s(r, "name")
-            return task("jit", "JIT for %s" % name, lambda x: x.enable_jit(bid, name))
+            bid, name, script = _s(r, "bundle_id"), _s(r, "name"), _s(r, "script") or None
+            if r.get("lc") is True:
+                return task("jit", "JIT for %s" % name, lambda x: x.enable_jit_lc(bid, script))
+            return task("jit", "JIT for %s" % name, lambda x: x.enable_jit(bid, name, script))
+        if a == "settings":
+            # Tools › JIT's script per app (state.settings).
+            state.save_settings(r.get("settings") if isinstance(r.get("settings"), dict) else {})
+            return ok
         if a == "sources_refresh":
             app.refresh_catalog()
             return ok

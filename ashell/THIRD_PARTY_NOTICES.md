@@ -23,6 +23,24 @@ certificate and pairing-tool import. BariStore's own notices
 reads protocols and behaviour from, a-Shell's source among them; siboot adds
 none.
 
+Later BariStore code came by way of [siboot X](https://github.com/iamgasgass/sibootX),
+a fork of siboot that ports it, under the same licence: from BariStore 1.3.3
+(`c0b19f9`), how the pairing service is looked for (`device/session.py`'s
+knock, mDNS question and search of the dynamic ports, `device/rppairing.py`'s
+handshake check, `pairing/mdns.py`'s PTR targets) with its tests in
+`tests/test_device.py`; from BariStore 1.3.4, Wi-Fi on any `en` interface
+(`pairing/netinfo.py`) with its tests in `tests/test_pairing.py`. JIT as
+StikDebug serves it, with a script for each app (siboot X 2.3.0–2.9.0, from
+BariStore 1.3.3 and iLoader X 1.6): `device/jit.py` whole (its `choose`,
+`has_txm`, serving, relaunches and LiveContainer's windows), `awake.py`,
+`device/services.py`'s heartbeat and AFC folder listing, the JIT requests read
+from an app's code (`sign/codesign.py`'s `jit_requests`, `sign/bundle.py`'s
+`jit_requests`), `state.py`'s settings, and `siboot openjit`; JIT for an app
+inside LiveContainer (siboot X 2.9.0): `lcapps.py` and `siboot openjit lc`;
+with their tests in `tests/test_device.py` and `tests/test_siboot.py`.
+StikDebug's scripts (AGPL) are not copied: their behaviour is written again,
+as BariStore and iLoader X write it.
+
 ```
 MIT License
 

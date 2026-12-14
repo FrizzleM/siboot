@@ -469,5 +469,63 @@ class Ways(unittest.TestCase):
         self.assertEqual(d["uni6-global"], [("2a02::99b", port, 0, 0)])
 
 
+class PointerTarget(unittest.TestCase):
+    def test_parse_gives_the_name_a_ptr_points_to(self):
+        a = mdns.Announcement("_remotepairing._tcp.local", "ABC-123", "host.local", ["192.168.1.7"], 49152, [])
+        records = mdns.parse(a.packet(120))[2]
+        self.assertEqual([r[6] for r in records if r[2] == mdns.PTR], ["ABC-123._remotepairing._tcp.local"])
+        self.assertTrue(all(r[6] is None for r in records if r[2] != mdns.PTR))
+
+
+# ifconfig as a user's iPhone14,5 gave it (BariStore 1.3.3: "Not on Wi-Fi", by way of siboot X): Wi-Fi on en2,
+# nothing on en0, Personal Hotspot's bridge and a loopback's tunnel beside it.
+EN2 = """lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384
+\tinet 127.0.0.1 netmask 0xff000000
+en0: flags=8822<BROADCAST,SMART,SIMPLEX,MULTICAST> mtu 1500
+\tether 1a:2b:3c:4d:5e:6f
+en2: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+\tinet6 fe80::1c2d:3e4f:5a6b:7c8d%en2 prefixlen 64 secured scopeid 0xc
+\tinet 192.168.1.7 netmask 0xffffff00 broadcast 192.168.1.255
+pdp_ip0: flags=8011<UP,POINTOPOINT,MULTICAST> mtu 1500
+\tinet 10.120.4.9 --> 10.120.4.9 netmask 0xff000000
+bridge100: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500
+\tinet 172.20.10.1 netmask 0xfffffff0 broadcast 172.20.10.15
+utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1500
+\tinet 10.7.1.1 --> 10.7.0.1 netmask 0xffffff00
+"""
+
+
+class WifiInterface(unittest.TestCase):
+    def setUp(self):
+        self.run, self.route = netinfo.run_ifconfig, netinfo.route_address
+        netinfo.route_address = lambda: None
+
+    def tearDown(self):
+        netinfo.run_ifconfig, netinfo.route_address = self.run, self.route
+
+    def test_wifi_on_en2(self):
+        netinfo.run_ifconfig = lambda: (EN2, "subprocess")
+        self.assertTrue(netinfo.links().wifi)
+        info = netinfo.discover()
+        self.assertEqual((info["wifi"]["iface"], info["wifi"]["addr"], info["wifi"]["broadcast"]),
+                         ("en2", "192.168.1.7", "192.168.1.255"))
+        self.assertEqual(info["v6"], "fe80::1c2d:3e4f:5a6b:7c8d")
+        self.assertEqual(info["vpn"]["addr"], "10.7.1.1")
+
+    def test_mobile_data_and_hotspot_are_not_wifi(self):
+        text = EN2.replace("\tinet 192.168.1.7 netmask 0xffffff00 broadcast 192.168.1.255\n", "")
+        netinfo.run_ifconfig = lambda: (text, "subprocess")
+        self.assertFalse(netinfo.links().wifi)
+        self.assertIsNone(netinfo.discover()["wifi"])
+
+    def test_the_routed_address_first_then_en0(self):
+        text = EN2.replace("en0: flags=8822<BROADCAST,SMART,SIMPLEX,MULTICAST> mtu 1500\n",
+                           "en0: flags=8863<UP,BROADCAST,RUNNING> mtu 1500\n\tinet 10.0.0.5 netmask 0xffffff00\n")
+        netinfo.run_ifconfig = lambda: (text, "subprocess")
+        self.assertEqual(netinfo.discover()["wifi"]["iface"], "en0")
+        netinfo.route_address = lambda: "192.168.1.7"
+        self.assertEqual(netinfo.discover()["wifi"]["iface"], "en2")
+
+
 if __name__ == "__main__":
     unittest.main()

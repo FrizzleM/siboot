@@ -1,11 +1,13 @@
-"""Where siboot keeps its files, and how secrets are written.
+"""Where siboot keeps its files, its settings, and how secrets are written.
 
 a-Shell's $HOME is the app's container and can't be written; its Documents
 folder can (the terminal starts there). Everything lives in
 ~/Documents/.siboot, which the Files app doesn't show; what the user should
 see (exports) goes to ~/Documents/siboot."""
 
+import json
 import os
+import threading
 
 
 def home():
@@ -76,3 +78,38 @@ def read_text(name, default=""):
             return f.read()
     except (OSError, UnicodeDecodeError):
         return default
+
+
+# What settings.json may hold, with the defaults (BariStore's state.settings,
+# as siboot X keeps it): the JIT script picked for each app (Tools › JIT; an
+# app inside LiveContainer under "lc:" and its identifier).
+DEFAULTS = {"jit_scripts": {}}
+
+_settings_lock = threading.Lock()
+
+
+def _merge(into, patch):
+    """Known keys of `patch` with the same type replace the saved ones."""
+    if isinstance(patch, dict):
+        for k, v in patch.items():
+            if k in into and type(into[k]) is type(v):
+                into[k] = v
+
+
+def settings():
+    s = json.loads(json.dumps(DEFAULTS))
+    try:
+        with open(path("settings.json"), "rb") as f:
+            _merge(s, json.load(f))
+    except (OSError, ValueError):
+        pass
+    s["jit_scripts"] = {k: v for k, v in s["jit_scripts"].items() if isinstance(k, str) and isinstance(v, str)}
+    return s
+
+
+def save_settings(patch):
+    with _settings_lock:
+        s = settings()
+        _merge(s, patch)
+        write_private(path("settings.json"), json.dumps(s))
+    return s
