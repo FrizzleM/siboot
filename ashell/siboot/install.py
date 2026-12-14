@@ -103,6 +103,10 @@ def certificate(ctx):
               for c in certs]
     message = ("Revoke one so siboot can make its own? Apps signed with it stop opening until they're signed "
                "again.")
+    if certs.apple_development:
+        message += (" Not listed: %s, the kind Xcode makes, which Apple doesn't let siboot revoke." %
+                    ("an Apple Development certificate" if certs.apple_development == 1 else
+                     "%d Apple Development certificates" % certs.apple_development))
     pick = ctx.ask("No room for another certificate", message, labels + [KEEP_IT])
     if pick not in labels:
         raise InstallError("Stopped. Nothing was revoked.")
