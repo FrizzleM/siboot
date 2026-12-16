@@ -5,7 +5,10 @@ Pairing writes into the apps that read a pairing file.
 On iOS 27 the only pairing there is is the RemotePairing (RPPairing) record:
 lockdownd pairs no more, and no app could use a lockdown record through the
 loopback anyway (SideInstaller's `placementPairingFile`). So every app gets
-that record, where it reads it:
+that record, where it reads it. A pairing file imported from a computer
+(below iOS 27: pairing/imported.py) goes as it came, its lockdown record
+given the UDID if it lacks one, and SideStore gets each record in its own
+file, loading the lockdown one below iOS 26.4:
 
 * SideInstaller: `Library/Application Support/rp_pairing_file.plist`, marked
   imported, as Side by Side hands one over; and the certificate siboot signed
@@ -33,6 +36,7 @@ import zipfile
 
 from . import catalog
 from .device import services
+from .pairing import flow
 from .log import line as log
 
 # SideStore's server "SideStore (New)", and the current Mac SideInstaller
@@ -259,7 +263,10 @@ def hand_over(session, build, bundle_id, record, signed, sign_in=None):
     """Gives `build`, just installed as `bundle_id`, what it reads. Failures
     are notes, unless the app can't work without the pairing (SideStore)."""
     handed = Handed()
-    rp = record.remote_only_xml()
+    udid = getattr(session, "udid", "") or ""
+    # The whole pairing file, which each app reads its record of (an imported
+    # one may hold a lockdown record besides the RemotePairing one).
+    rp = record.handed_over(udid)
     if build == catalog.SIDEINSTALLER:
         afc, _ = _container(session, bundle_id)
         try:
@@ -272,7 +279,7 @@ def hand_over(session, build, bundle_id, record, signed, sign_in=None):
                 afc.remove(SIDEINSTALLER_MERGED)
             except services.ServiceError:
                 pass
-            prefs = {"importedPairingFileName": "siboot.plist"}
+            prefs = {"importedPairingFileName": record.imported or "siboot.plist"}
             if sign_in is not None:
                 # The certificate siboot signed SideInstaller with, which
                 # SideInstaller takes once its Apple ID is signed in: both
@@ -300,19 +307,29 @@ def hand_over(session, build, bundle_id, record, signed, sign_in=None):
         afc, whole = _container(session, bundle_id)
         try:
             docs = _documents(home)
-            for name in ("ALTPairingFile.mobiledevicepairing", "PairingFile_RemoteRP.plist"):
+            # Nightlies keep one file per record and reject one holding both;
+            # older builds read ALTPairingFile, lockdown first (minimuxer).
+            lockdown_xml, remote_xml = record.split(udid)
+            files = [("ALTPairingFile.mobiledevicepairing", lockdown_xml or remote_xml),
+                     ("PairingFile_RemoteRP.plist", remote_xml), ("PairingFile_Lockdown.plist", lockdown_xml)]
+            for name, data in files:
+                if data is None:
+                    continue
                 path = vended(docs + name, whole)
                 if path is None:
                     raise services.ServiceError("SideStore's Documents can't be reached")
-                write_checked(afc, path, rp)
+                write_checked(afc, path, data)
             handed.pairing = True
+            # The record SideStore loads: lockdown where lockdownd still takes
+            # the loopback (below iOS 26.4) or it's the only one.
+            protocol = "lockdown" if lockdown_xml and (flow.lockdown_works() or not remote_xml) else "rppairing"
             prefs = vended(_preferences(home, bundle_id), whole)
             if prefs:
                 changed = []
 
                 def edit(p):
                     p["isPairingReset"] = False
-                    p["activePairingProtocol"] = "rppairing"
+                    p["activePairingProtocol"] = protocol
                     changed.extend(sidestore_anisette(p))
 
                 try:
@@ -433,6 +450,6 @@ def write_into(session, target, bundle_id, record):
         path = vended("Documents/" + target.path, whole)
         if path is None:
             raise services.ServiceError("the app's Documents can't be reached")
-        write_checked(afc, path, record.remote_only_xml())
+        write_checked(afc, path, record.handed_over(getattr(session, "udid", "") or ""))
     finally:
         afc.close()

@@ -7,7 +7,7 @@
 **SideInstaller from a terminal. Sideload straight from your iPhone. No PC, no certificate.**
 
 [![Install](https://img.shields.io/badge/Install-siboot-2ea44f?style=for-the-badge)](#how-to-use-it)
-[![Version](https://img.shields.io/badge/version-2.3.0-2669ed?style=for-the-badge)](ashell#whats-been-tested)
+[![Version](https://img.shields.io/badge/version-2.4.0-2669ed?style=for-the-badge)](ashell#whats-been-tested)
 [![Platform](https://img.shields.io/badge/platform-iOS%2027%2B-lightgrey?style=for-the-badge&logo=apple)](#requirements)
 [![Runs in](https://img.shields.io/badge/runs%20in-a--Shell-orange?style=for-the-badge)](https://apps.apple.com/app/id1473805438)
 
@@ -36,7 +36,8 @@
 
 [SideInstaller](https://github.com/FrizzleM/SideInstaller) installs SideStore and LiveContainer on an
 iPhone without a PC. But SideInstaller is itself a sideloaded app, so something has to install it
-first. On iOS 27 that something can be siboot.
+first. On iOS 27 that something can be siboot, and on iOS 17 to 26 too, with a pairing file made on a
+computer.
 
 siboot is SideInstaller's install engine as one small program that runs in
 [a-Shell](https://apps.apple.com/app/id1473805438) or [a-Shell mini](https://apps.apple.com/app/id1543537943), free terminals on the App Store. It pairs the
@@ -58,7 +59,8 @@ this repository.
 
 ## Requirements
 
-- An iPhone or iPad on **iOS 27 or later**
+- An iPhone or iPad on **iOS 27 or later**, or on iOS 17 to 26 with a pairing file made on a computer
+  ([how](ashell#below-ios-27-a-pairing-file-from-a-computer))
 - Wi-Fi
 - [a-Shell](https://apps.apple.com/app/id1473805438) or [a-Shell mini](https://apps.apple.com/app/id1543537943), and
   [WireGuard](https://apps.apple.com/app/id1441195209), all free on the App Store. LocalDevVPN was taken down
@@ -124,7 +126,8 @@ reached. [Details](ashell#where-github-is-blocked).
 | iOS 27+ in a-Shell or a-Shell mini | ✅ Yes |
 | iOS 27+ in rootshell | ❌ No longer: rootshell 1.0.17 took WebAssembly out, which siboot 1.0 ran on ([`rootshell/`](rootshell#readme), discontinued) |
 | iOS 27+ in Open Minis | ⚠️ Discontinued: still works where Open Minis 1.16+ is installed, SideInstaller only ([`minis/`](minis#readme)) |
-| iOS 26 and older | ❌ No: use [SideInstaller's other ways](https://github.com/FrizzleM/SideInstaller#compatibility) |
+| iOS 17–26 in a-Shell or a-Shell mini | ⚠️ With a pairing file made on a computer (idevice_pair, jitterbugpair, or StikDebug's or SideStore's), imported in siboot ([how](ashell#below-ios-27-a-pairing-file-from-a-computer)); not yet run on an iPhone |
+| iOS 16 and older | ❌ No: use [SideInstaller's other ways](https://github.com/FrizzleM/SideInstaller#compatibility) |
 
 ## Is siboot safe?
 

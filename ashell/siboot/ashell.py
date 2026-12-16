@@ -38,6 +38,33 @@ def app_name():
     return "a-Shell mini" if os.environ.get("APPNAME") == "a-Shell-mini" else "a-Shell"
 
 
+def ios_version():
+    """This iPhone's iOS as (major, minor), from the Darwin kernel a-Shell
+    runs on (`os.uname`): Darwin 23 is iOS 17, 24 is 18, 25 is 26 (Apple
+    skipped 19 to 25) and 26 is 27; its minor is iOS's (Darwin 25.4.0 is
+    iOS 26.4). `$SIBOOT_IOS` ("26.3") stands in for it in tests. None when
+    it can't be told."""
+    text = os.environ.get("SIBOOT_IOS")
+    try:
+        if text:
+            parts = [int(p) for p in text.split(".")[:2]]
+            return parts[0], parts[1] if len(parts) > 1 else 0
+        u = os.uname()
+        if u.sysname != "Darwin":
+            return None
+        parts = [int(p) for p in u.release.split(".")[:2]]
+    except (ValueError, OSError, AttributeError):
+        return None
+    major, minor = parts[0], parts[1] if len(parts) > 1 else 0
+    return (major - 6 if major <= 24 else major + 1), minor
+
+
+def ios_text():
+    """This iPhone's iOS for the page and messages ("26.3"), or ""."""
+    v = ios_version()
+    return "%d.%d" % v if v else ""
+
+
 def _run(args, timeout=10, data=None):
     """The command's exit status, or None outside a-Shell (tests, a
     computer). a-Shell's commands are no files on a PATH: they are run

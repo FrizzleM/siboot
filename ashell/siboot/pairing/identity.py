@@ -14,6 +14,8 @@ from .siphash import siphash24
 MODEL = "Mac17,7"
 WIRE_VERSION = 26
 SERVICE_TYPE = "_remotepairing-pairable-host._tcp"
+# Every RemotePairing key a pairing file may hold (alt_irk is optional).
+REMOTE_KEYS = ("public_key", "private_key", "identifier", "alt_irk")
 
 
 class HostIdentity:
@@ -73,10 +75,15 @@ class Peer:
 
 
 class PairingRecord:
-    """Our host identity and the device it paired with (pairing.plist)."""
+    """Our host identity and the device it paired with (pairing.plist), or a
+    pairing file made on a computer and imported (imported.py): its
+    RemotePairing keys as `host` (None without them), its lockdown record as
+    `lockdown` (a dictionary; None without one), `imported` the file's name
+    and `raw` its bytes."""
 
-    def __init__(self, host, peer):
+    def __init__(self, host, peer, lockdown=None, imported=None, raw=None):
         self.host, self.peer = host, peer
+        self.lockdown, self.imported, self.raw = lockdown, imported, raw
 
     @classmethod
     def from_bytes(cls, data):
@@ -97,6 +104,39 @@ class PairingRecord:
 
     def remote_only_xml(self):
         return remote_only_xml(self.host)
+
+    def handed_over(self, udid=""):
+        """The pairing file apps are given and Export saves. siboot's own
+        pairing: the RemotePairing keys alone. An imported file: as it came,
+        each app reading the record it knows (SideInstaller's
+        CompositePairingFile), with the device's UDID put in when its
+        lockdown record has none, which minimuxer needs (pymobiledevice3 and
+        idevicepair leave it out; SideInstaller's placementPairingFile)."""
+        if self.raw is None:
+            return self.remote_only_xml()
+        udid = udid or self.peer.udid
+        if self.lockdown is None or self.lockdown.get("UDID") or not udid:
+            return self.raw
+        d = plistlib.loads(self.raw)
+        d["UDID"] = udid
+        return plistlib.dumps(d, fmt=plistlib.FMT_XML)
+
+    def split(self, udid=""):
+        """(lockdown, remote): each record alone as an XML plist, or None
+        without it. SideStore nightlies keep one file per protocol and reject
+        a file holding both (SideInstaller's SideStorePairingHandoff)."""
+        if self.raw is None:
+            return None, self.remote_only_xml()
+        d = plistlib.loads(self.raw)
+        remote = {k: d[k] for k in REMOTE_KEYS if k in d} if self.host is not None else None
+        lockdown = None
+        if self.lockdown is not None:
+            lockdown = dict(self.lockdown)
+            udid = udid or self.peer.udid
+            if udid and not lockdown.get("UDID"):
+                lockdown["UDID"] = udid
+        xml = lambda v: plistlib.dumps(v, fmt=plistlib.FMT_XML) if v is not None else None
+        return xml(lockdown), xml(remote)
 
 
 def record_xml(identity, peer):

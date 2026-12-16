@@ -15,6 +15,7 @@ Mobile Data Mode (app.py, mobiledata.py) has the user turn on. WireGuard
 stops in Airplane Mode (the app pauses with no network), so Mobile Data Mode
 works only through LocalDevVPN."""
 
+import collections
 import errno
 import json
 import os
@@ -29,7 +30,7 @@ import uuid
 from .. import state
 from ..log import line as log
 from ..pairing import mdns, netinfo
-from . import rppairing, tls_psk, wireguard, xpc
+from . import lockdown, rppairing, tls_psk, wireguard, xpc
 from .tcp import Reassembler, Stack, TcpError
 
 LOOPBACK = "10.7.0.1"
@@ -53,6 +54,12 @@ NO_ANSWER = "The device stopped answering. Turn Loopback off and on, then try ag
 NOT_FOUND = "The device's pairing service doesn't answer. Restart the device, then try again."
 MOVED = "The device's pairing service moved. Try again."
 SEARCHING = "Looking for the device's pairing service (%d%%)."
+LOCKDOWN_CLOSED = ("This iPhone hung up on the connection as soon as it opened. From iOS 26.4 on it does that to "
+                   "lockdown pairing files, like this one, when they come through Loopback, so a new one of the same "
+                   "kind won't help. A remote pairing file works: on a computer, open idevice_pair, choose "
+                   "“Remote pairing”, click “Create”, then “Save to file…”, and import "
+                   "that file in siboot.")
+LOCKDOWN_REFUSED = "lockdownd refused the connection: %s"
 
 
 class OpenError(Exception):
@@ -74,6 +81,11 @@ class NotPaired(OpenError):
         return "this device no longer accepts siboot's pairing; pair again"
 
 
+class LockdownClosed(OpenError):
+    """lockdownd hung up at once, as iOS 26.4 and later do through the
+    loopback: a RemotePairing file is what it takes."""
+
+
 def host_uuid():
     """The host UUID every RemoteXPC handshake presents (fixed per install)."""
     try:
@@ -92,6 +104,22 @@ def override_endpoint():
     v = os.environ.get("SIBOOT_DEVICE", "")
     host, _, port = v.rpartition(":")
     return (host, int(port)) if host and port.isdigit() else None
+
+
+# Where lockdownd answers, for the lockdown route (a pairing file with a
+# lockdown record): `Tunnel` takes it in place of the RemotePairing
+# service's (host, port).
+LockdownAt = collections.namedtuple("LockdownAt", "host port")
+
+
+def lockdown_endpoint():
+    """lockdownd through the loopback, 10.7.0.1:62078 (its port is fixed);
+    SIBOOT_LOCKDOWN=host:port points at a mock in tests."""
+    v = os.environ.get("SIBOOT_LOCKDOWN", "")
+    host, _, port = v.rpartition(":")
+    if host and port.isdigit():
+        return LockdownAt(host, int(port))
+    return LockdownAt(LOOPBACK, lockdown.PORT)
 
 
 def tcp_echo(host, wait):
@@ -446,11 +474,53 @@ def _connects(ports, window, rate, wait, silent, answered, done):
 
 
 class Tunnel:
-    """Pair-verify, createListener, TLS-PSK, CDTunnel, and our TCP stack on
-    it. `where`: the RemotePairing service's (host, port), as `endpoint`
-    found it."""
+    """The CDTunnel to the device and our TCP stack on it, by one of two
+    routes. `where` the RemotePairing service's (host, port), as `endpoint`
+    found it: pair-verify, createListener, then TLS-PSK. `where` a
+    LockdownAt (`lockdown_endpoint`): a lockdown session with the record's
+    lockdown keys, then CoreDeviceProxy in TLS, under lockdownd's heartbeat
+    (lockdown.py)."""
 
     def __init__(self, record, where):
+        self.heartbeat = None
+        if isinstance(where, LockdownAt):
+            self.route = "lockdown"
+            reader, writer = self._open_lockdown(record, where)
+        else:
+            self.route = "RemotePairing"
+            reader, writer = self._open_rppairing(record, where)
+        self._start(reader, writer)
+
+    def _open_lockdown(self, record, where):
+        if record.lockdown is None:
+            raise OpenError("this pairing has no lockdown record")
+        try:
+            stream, self.heartbeat = lockdown.core_device_proxy(where.host, where.port, record.lockdown)
+        except lockdown.NotPaired as e:
+            log("device: %s" % e)
+            raise NotPaired()
+        except lockdown.HungUp as e:
+            log("device: %s" % e)
+            raise LockdownClosed(LOCKDOWN_CLOSED)
+        except lockdown.Refused as e:
+            log("device: %s" % e)
+            links = netinfo.links()
+            if links.mobile_only:
+                log("device: on mobile data, not Wi-Fi (%s)" % links.summary())
+                raise RefusedOnMobileData(REFUSED_ON_MOBILE_DATA % (where.host, where.port))
+            raise OpenError(LOCKDOWN_REFUSED % e)
+        except socket.timeout:
+            raise NoRoute(NO_ROUTE)
+        except (lockdown.LockdownError, OSError) as e:
+            raise OpenError("lockdown: %s" % e)
+        self.sock = stream.sock
+        log("device: CoreDeviceProxy up through lockdownd (%s)" % ("TLS" if isinstance(stream, lockdown.TlsStream)
+                                                                    else "plain"))
+        return stream, stream
+
+    def _open_rppairing(self, record, where):
+        if record.host is None:
+            raise OpenError("this pairing has no RemotePairing record")
         host, pairing_port = where
         try:
             self.control = rppairing.Control.open(host, pairing_port, record)
@@ -487,6 +557,10 @@ class Tunnel:
             self.control.close()
             raise OpenError("tunnel port %d: %s" % (port, e))
         log("device: TLS-PSK tunnel up on port %d" % port)
+        return reader, writer
+
+    def _start(self, reader, writer):
+        """The CDTunnel handshake on the stream, then our TCP stack on it."""
         try:
             request = json.dumps({"mtu": 16000, "type": "clientHandshakeRequest"}, separators=(",", ":")).encode()
             writer.write(b"CDTunnel" + len(request).to_bytes(2, "big") + request)
@@ -576,11 +650,19 @@ class Tunnel:
                     c.close()
                 except OSError:
                     pass
+        # Last: iOS closes the tunnel once its heartbeat stops, which it does
+        # here unless another tunnel is open under it.
+        beat, self.heartbeat = self.heartbeat, None
+        lockdown.release(beat)
 
 
 class Session:
     def __init__(self, record, where):
         self.tunnel = Tunnel(record, where)
+        # On the lockdown route lockdownd's heartbeat is answered already, and
+        # another (JIT's, over RSD) would end it (SideInstaller's
+        # startDebugHeartbeat).
+        self.on_lockdown = self.tunnel.route == "lockdown"
         try:
             self.discover()
         except OpenError:

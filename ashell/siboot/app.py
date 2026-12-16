@@ -17,7 +17,7 @@ from . import VERSION, ashell, catalog, handoff, held, install, lcapps, loopback
 from .apple import anisette, gsa, portal as portal_mod
 from .device import jit, services, session as session_mod, tcp, tls_psk, xpc
 from .log import line as log
-from .pairing import flow, netinfo
+from .pairing import flow, imported, netinfo
 from .sign import bundle, p12
 
 # SideInstaller's eight steps, as its Install tab names them.
@@ -26,6 +26,18 @@ PENDING, ACTIVE, WAITING, DONE, FAILED = "pending", "active", "waiting", "done",
 
 DEVMODE_OFF = "Developer Mode is off."
 NO_DEVICE = "This iPhone isn't paired yet. Pair it in Tools › Pairing."
+# Below iOS 27 Settings has no Pair with siboot: a pairing file made on a
+# computer is imported instead (pairing/imported.py), as SideInstaller asks.
+NEEDS_PAIRING_FILE = ("iOS %s can't pair with itself: that needs iOS 27. Import a pairing file made on a computer "
+                      "in Tools › Pairing.")
+IMPORTED_REFUSED = ("This iPhone doesn't take the pairing file you imported (%s): it's for another iPhone, or this "
+                    "one was erased or its computers' trust reset since. Make a new one on a computer and import it.")
+IMPORT_GUIDE = {"title": "Import a pairing file", "action": ["Open Tools › Pairing", "#tools/pairing"], "steps": [
+    "On a computer, open idevice_pair with this iPhone plugged in and unlocked.",
+    "Choose “Remote pairing” (iOS 26.4 and later need it; “Lockdown” works below), click “Create”, then "
+    "“Save to file…”. A jitterbugpair or StikDebug pairing file works below iOS 26.4 too.",
+    "Put the file in Files on this iPhone (AirDrop, iCloud Drive).",
+    "In siboot, open Tools › Pairing and tap Import pairing file."]}
 BUSY = "siboot is busy. Try again when it’s done."
 PAIRING_NEEDS_WIFI = ("Pairing needs Wi-Fi: siboot shows itself to Settings over Wi-Fi. Join Wi-Fi and pair once; "
                       "after that, Mobile Data Mode (beta) works on mobile data.")
@@ -56,6 +68,19 @@ class Failure(Exception):
 
 class Cancelled(Failure):
     pass
+
+
+def unpaired_device():
+    """What the page knows of the iPhone before a pairing. `imported`: the
+    pairing file's name when siboot connects with one imported."""
+    return {"paired": False, "name": "", "udid": "", "model": "", "ios": "", "devmode": None, "vpn": None,
+            "via": None, "mobile": None, "imported": ""}
+
+
+def not_paired():
+    """Why there's no device yet: not paired, or (below iOS 27, which can't
+    pair with itself) no pairing file imported."""
+    return NO_DEVICE if flow.can_self_pair() else NEEDS_PAIRING_FILE % ashell.ios_text()
 
 
 class NotPairedYet(Exception):
@@ -232,8 +257,7 @@ class App:
         self.facts = None           # the iPhone's model and iOS (RSD's ProductType, OSVersion), once connected
         self.mobile = mobiledata.Mode(self, Cancelled)
         self.i = {
-            "device": {"paired": False, "name": "", "udid": "", "model": "", "ios": "", "devmode": None,
-                       "vpn": None, "via": None, "mobile": None},
+            "device": unpaired_device(),
             "mobile": {"on": False, "connecting": False, "note": False},
             "account": {"email": "", "team": "", "team_name": "", "free": None},
             "choice": None, "custom": None, "run": self._run(catalog.SIDEINSTALLER), "task": None,
@@ -245,7 +269,7 @@ class App:
         record = flow.load_record()
         if record is not None:
             self.i["device"].update(paired=True, udid=record.peer.udid, name=record.peer.name,
-                                    model=record.peer.model)
+                                    model=record.peer.model, imported=record.imported or "")
         account = gsa.Account.load()
         if account is not None:
             self.i["account"]["email"] = account.email
@@ -292,6 +316,8 @@ class App:
                 "installed": [e.json() for e in entries], "downloads": downloads,
                 "anisette": anisette.chosen() or "", "anisette_servers": anisette.SERVERS,
                 "mobile": dict(i["mobile"]), "loopback": loopback.info(),
+                "self_pair": flow.can_self_pair(), "lockdown_works": flow.lockdown_works(),
+                "this_ios": ashell.ios_text(),
             }
 
     # ------------------------------------------------------------ popups
@@ -596,7 +622,7 @@ class App:
                     kept = True
             record = flow.load_record()
             if record is None:
-                raise NotPairedYet(NO_DEVICE)
+                raise NotPairedYet(not_paired())
             s = self._dial(record, kept)
             try:
                 values = services.device_values(s)
@@ -618,7 +644,7 @@ class App:
                 d.update(devmode=dm, paired=True, udid=field("UniqueDeviceID", "UniqueDeviceID") or s.udid,
                          name=field("DeviceName", "DeviceName") or record.peer.name,
                          model=field("ProductType", "ProductType") or record.peer.model,
-                         ios=field("ProductVersion", "OSVersion"))
+                         ios=field("ProductVersion", "OSVersion"), imported=record.imported or "")
             # What JIT's choice needs (TXM or not): the model and iOS, as RSD says them.
             self.facts = {k: s.properties.get(k) for k in ("ProductType", "OSVersion")}
             self.session = s
@@ -659,8 +685,24 @@ class App:
         on both said to join Wi-Fi when the search ran long (siboot X)."""
         def searching(pct):
             self.progress(session_mod.SEARCHING % pct, pct)
-        where = session_mod.endpoint(searching)
-        return _bounded(lambda: session_mod.Session(record, where), 45, session_mod.NO_ANSWER)
+
+        # An imported file may open two ways (flow.routes): the likeliest
+        # first, then the other; what the first said is what's reported,
+        # unless the loopback itself doesn't carry it (NoRoute), which the
+        # other wouldn't change.
+        ways = flow.routes(record)
+        first = None
+        for at, way in enumerate(ways):
+            where = session_mod.lockdown_endpoint() if way == flow.LOCKDOWN else session_mod.endpoint(searching)
+            try:
+                return _bounded(lambda: session_mod.Session(record, where), 45, session_mod.NO_ANSWER)
+            except session_mod.NoRoute:
+                raise
+            except session_mod.OpenError as e:
+                first = first or e
+                if at + 1 < len(ways):
+                    log("device: the %s route didn't open (%s); trying %s" % (way, e, ways[at + 1]))
+        raise first or session_mod.OpenError("this pairing file holds no record siboot can use")
 
     def drop_session(self):
         with self.session_lock:
@@ -673,7 +715,7 @@ class App:
         try:
             return self.device()
         except session_mod.NotPaired:
-            raise Failure(NO_DEVICE)
+            raise Failure(not_paired())
 
     def pairing_network(self):
         """Pairing needs Wi-Fi, mobile data or not: siboot announces itself to
@@ -691,7 +733,10 @@ class App:
     def pair_now(self):
         """A new pairing: announced to Settings, the code shown when it asks
         (on the page, and in the Picture in Picture that keeps a-Shell
-        running behind Settings)."""
+        running behind Settings). Below iOS 27 Settings has no Pair with
+        siboot: a pairing file is imported instead."""
+        if not flow.can_self_pair():
+            raise Failure(NEEDS_PAIRING_FILE % ashell.ios_text(), IMPORT_GUIDE)
         self.pairing_network()
         go = self.ask("pairing", "Pair this iPhone", button="Start pairing", steps=[
             "Tap Start pairing, then open Settings › Privacy & Security › Developer Mode.",
@@ -736,7 +781,7 @@ class App:
         self.drop_session()
         with self.lock:
             self.i["device"].update(paired=True, udid=record.peer.udid, name=record.peer.name,
-                                    model=record.peer.model)
+                                    model=record.peer.model, imported="")
             self.i["targets"] = None
         return record
 
@@ -1080,6 +1125,8 @@ class App:
         paired_now = False
         while True:
             if flow.load_record() is None:
+                if not flow.can_self_pair():
+                    raise Failure(NEEDS_PAIRING_FILE % ashell.ios_text(), IMPORT_GUIDE)
                 self.set_step("pair", WAITING)
                 self.pair_now()
                 paired_now = True
@@ -1102,13 +1149,23 @@ class App:
                 session = s
                 break
             if isinstance(last, session_mod.NotPaired) and not paired_now:
-                log("install: the iPhone no longer takes the saved pairing; pairing again")
-                try:
-                    os.remove(flow.record_path())
-                except OSError:
-                    pass
+                record = flow.load_record()
+                if record is not None and record.imported:
+                    # Only an iPhone that pairs with itself gets past a refused file.
+                    if not flow.can_self_pair():
+                        raise Failure(IMPORTED_REFUSED % record.imported, IMPORT_GUIDE)
+                    log("install: the iPhone doesn't take the imported pairing file; pairing it with itself")
+                    imported.clear()
+                else:
+                    log("install: the iPhone no longer takes the saved pairing; pairing again")
+                    try:
+                        os.remove(flow.record_path())
+                    except OSError:
+                        pass
                 self.set_step("connect", PENDING)
                 continue
+            if isinstance(last, session_mod.LockdownClosed):
+                raise Failure(str(last), IMPORT_GUIDE)
             if isinstance(last, session_mod.NoRoute) or str(last) in (session_mod.NOT_FOUND, session_mod.MOVED):
                 raise Failure(str(last))
             raise Failure("Couldn't reach this iPhone (%s). Check Loopback and try again." % last)
@@ -1427,7 +1484,7 @@ class App:
         s = self.device_for_tool()
         record = flow.load_record()
         if record is None:
-            raise Failure(NO_DEVICE)
+            raise Failure(not_paired())
         written = []
         for target, bid, shown in handoff.match_targets(services.installed_apps(s)):
             if only is not None and bid != only:
@@ -1443,13 +1500,58 @@ class App:
         return "Written to %s. Reopen it to use it." % ", ".join(written)
 
     def export_pairing(self):
+        """The pairing file as apps get it: siboot's own RemotePairing record,
+        or the file imported, under its own name (as a .plist, which Files
+        opens and siboot saves)."""
         record = flow.load_record()
         if record is None:
-            raise Failure(NO_DEVICE)
-        return {"name": "rp_pairing_file.plist", "type": "application/x-plist",
-                "data": base64.b64encode(record.remote_only_xml()).decode()}
+            raise Failure(not_paired())
+        name = "rp_pairing_file.plist"
+        if record.imported:
+            stem = os.path.splitext(os.path.basename(record.imported))[0] or "pairing_file"
+            name = stem + ".plist"
+        with self.lock:
+            udid = self.i["device"]["udid"]
+        return {"name": name, "type": "application/x-plist",
+                "data": base64.b64encode(record.handed_over(udid)).decode()}
+
+    def import_pairing(self, filename, data):
+        """A pairing file picked in Files (the page sends it whole, in base64):
+        the pairing siboot connects with from now on, in place of the one
+        before, as SideInstaller's Import pairing file. Its words for the
+        page."""
+        if self.busy():
+            raise Failure(BUSY)
+        try:
+            raw = base64.b64decode(data or "", validate=True)
+        except (ValueError, TypeError):
+            raise Failure("The file wasn't received whole.")
+        try:
+            k = flow.import_file(raw, filename)
+        except ValueError as e:
+            log("pairing: %s isn't a pairing file (%d bytes)" % (os.path.basename(filename or ""), len(raw)))
+            raise Failure(str(e))
+        record = flow.load_record()
+        self.drop_session()
+        with self.lock:
+            # What the network says (Loopback on or off) stays: only the pairing changed.
+            was = self.i["device"]
+            self.i["device"] = dict(unpaired_device(), paired=True, udid=k.udid, imported=record.imported,
+                                    **{n: was.get(n) for n in ("vpn", "via", "mobile")})
+            self.i["targets"] = self.i["apps"] = self.i["jit_apps"] = self.i["lc_apps"] = None
+        log("pairing: imported %s (%d bytes, %s record%s%s)" % (
+            record.imported, len(raw), k.records(), "s" if k.remote and k.lockdown else "",
+            ", UDID %s" % k.udid if k.udid else ""))
+        said = "Imported %s. siboot connects with it from now on." % record.imported
+        if not k.remote and ashell.ios_version() is not None and not flow.lockdown_works():
+            # Nothing stops the import: the connection says it again, with the way out.
+            said += (" It holds only a lockdown record, which iOS %s refuses through Loopback: make a remote "
+                     "pairing file instead (idevice_pair › Remote pairing)." % ashell.ios_text())
+        return said
 
     def pair_again(self):
+        if not flow.can_self_pair():
+            raise Failure(NEEDS_PAIRING_FILE % ashell.ios_text(), IMPORT_GUIDE)
         self.pairing_network()
         self.check_route()
         record = self.pair_now()
@@ -1538,9 +1640,11 @@ class App:
         (downloaded once, asked first)."""
         s = self.device_for_tool()
         if not jit.ddi_installed(s):
-            if not os.path.isfile(os.path.join(state.path("ddi"), "BuildManifest.plist")):
+            # iOS 26.4 and later take a cryptex; iOS 17 to 26.3 (an imported
+            # pairing file) the personalized image (jit.uses_cryptex).
+            if not jit.ddi_kept(s):
                 try:
-                    size = jit.ddi_download_size(sources.client())
+                    size = jit.ddi_download_size(sources.client(), s)
                 except Exception:
                     size = 0
                 mb = " (%d MB)" % (size // 1000000) if size > 0 else ""
@@ -1698,14 +1802,13 @@ class App:
 
     def forget_pairing(self):
         self.drop_session()
-        for f in (flow.record_path(), state.path("device-port"), state.path(lcapps.SAVED)):
-            try:
-                os.remove(f)
-            except OSError:
-                pass
+        flow.forget()
+        try:
+            os.remove(state.path(lcapps.SAVED))
+        except OSError:
+            pass
         with self.lock:
-            self.i["device"] = {"paired": False, "name": "", "udid": "", "model": "", "ios": "", "devmode": None,
-                                "vpn": None, "via": None, "mobile": None}
+            self.i["device"] = unpaired_device()
             self.i["targets"] = self.i["apps"] = self.i["jit_apps"] = self.i["lc_apps"] = None
 
     def developer_mode(self, turn_on):

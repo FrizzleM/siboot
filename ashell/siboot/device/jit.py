@@ -3,7 +3,11 @@ the way StikDebug does it over the same pairing and loopback:
 
 1. The Developer Disk Image: on iOS 26.4+ a cryptex, installed through
    cryptexd (`com.apple.security.cryptexd.remote`) with a Cryptex1 ticket
-   Apple's TSS signs for this device. The files come from
+   Apple's TSS signs for this device; on iOS 17 to 26.3 (reached with an
+   imported pairing file) the personalized image, mounted through the image
+   mounter (`com.apple.mobile.mobile_image_mounter.shim.remote`) with an
+   ApImg4Ticket from TSS, as StikDebug and SideInstaller mount it there. The
+   files come from
    doronz88/DeveloperDiskImage, as StikDebug downloads them: from
    raw.githubusercontent.com, or jsDelivr's copy when GitHub doesn't answer
    (siboot 2.1.1, SideInstaller #179: an HTTP 504), as where it's blocked.
@@ -16,9 +20,10 @@ the way StikDebug does it over the same pairing and loopback:
    them, until they let go; any other app, and every app without TXM, is
    detached at once, which is all JIT needs there.
 
-Protocols read from jkcoxson/idevice (MIT): cryptexd, tss, core_device
-app_service, debug_proxy, heartbeat. Script behaviour from StikDebug (AGPL), not code."""
+Protocols read from jkcoxson/idevice (MIT): cryptexd, mobile_image_mounter,
+tss, core_device app_service, debug_proxy, heartbeat. Script behaviour from StikDebug (AGPL), not code."""
 
+import hashlib
 import os
 import plistlib
 import re
@@ -33,6 +38,14 @@ from . import services
 from .xpc import I64, FileTransfer, RemoteXpc
 
 DDI_PATH = "PersonalizedImages/Xcode_iOS_DDI_Cryptex"
+PERSONALIZED_PATH = "PersonalizedImages/Xcode_iOS_DDI_Personalized"
+# Each disk image: its folder in doronz88/DeveloperDiskImage, and in ~/.siboot.
+CRYPTEX_DDI = (DDI_PATH, "ddi")
+PERSONALIZED_DDI = (PERSONALIZED_PATH, "ddi-personalized")
+PERSONALIZED_FILES = ("BuildManifest.plist", "Image.dmg", "Image.dmg.trustcache")
+# The first iOS that takes the disk image as a cryptex only.
+CRYPTEX_FROM = (26, 4)
+IMAGE_MOUNTER = ("com.apple.mobile.mobile_image_mounter.shim.remote",)
 # Each file is under jsDelivr's 20 MB limit for GitHub files.
 DDI_MIRRORS = ("https://raw.githubusercontent.com/doronz88/DeveloperDiskImage/main",
                "https://cdn.jsdelivr.net/gh/doronz88/DeveloperDiskImage@main")
@@ -80,10 +93,40 @@ def cryptexd(session, routine, argv, files=()):
     return reply.get("argv")
 
 
+def _version(text):
+    try:
+        parts = [int(p) for p in str(text).split(".")[:2]]
+    except ValueError:
+        return None
+    return (parts[0], parts[1] if len(parts) > 1 else 0) if parts else None
+
+
+def uses_cryptex(session):
+    """Whether the disk image goes on as a cryptex (iOS 26.4 and later) or is
+    mounted personalized (iOS 17 to 26.3), by the iOS RSD gives, else this
+    iPhone's own (the same iPhone, through the loopback)."""
+    props = getattr(session, "properties", None) or {}
+    v = _version(props.get("OSVersion") or props.get("ProductVersion") or "")
+    if v is None:
+        v = ashell.ios_version()
+    return v is None or v >= CRYPTEX_FROM
+
+
 def ddi_installed(session):
+    if not uses_cryptex(session):
+        return len(images_mounted(session)) > 0
     argv = cryptexd(session, "copy-installed", {})
     listed = _d(argv, "remote-cryptex-array")
     return any(_d(c, "remote-cryptex-identifier") == DDI_IDENTIFIER for c in listed or [])
+
+
+def ddi_kept(session):
+    """Whether the disk image this device takes was downloaded already."""
+    if uses_cryptex(session):
+        return os.path.isfile(os.path.join(state.path(CRYPTEX_DDI[1]), "BuildManifest.plist"))
+    d = state.path(PERSONALIZED_DDI[1])
+    return all(os.path.isfile(os.path.join(d, n)) and os.path.getsize(os.path.join(d, n)) > 0
+               for n in PERSONALIZED_FILES)
 
 
 def cryptex_identity(manifest):
@@ -115,9 +158,9 @@ def _number(v, key):
     raise JitError("the cryptex identity has no %s" % key)
 
 
-def ddi_urls(name):
+def ddi_urls(name, variant=CRYPTEX_DDI):
     """Where a disk image file comes from, in the order tried."""
-    return ["%s/%s/%s" % (mirror, DDI_PATH, name) for mirror in DDI_MIRRORS]
+    return ["%s/%s/%s" % (mirror, variant[0], name) for mirror in DDI_MIRRORS]
 
 
 def _manifest(client):
@@ -132,9 +175,27 @@ def _manifest(client):
     return plistlib.loads(_fetch(client, "BuildManifest.plist"))
 
 
-def ddi_download_size(client):
+def _size(client, name, variant):
+    for url in ddi_urls(name, variant):
+        try:
+            r = client.head(url)
+            r.read()
+        except http.HttpError:
+            continue
+        if r.ok:
+            return r.content_length() or 0
+    return 0
+
+
+def ddi_download_size(client, session=None):
     """How many bytes the disk image still needs to download (0 when it is
-    kept already): the manifest, then the size each payload's server gives."""
+    kept already): the cryptex's manifest, then the size each payload's
+    server gives; the personalized image's three files (`session` on iOS 17
+    to 26.3)."""
+    if session is not None and not uses_cryptex(session):
+        d = state.path(PERSONALIZED_DDI[1])
+        return sum(_size(client, n, PERSONALIZED_DDI) for n in PERSONALIZED_FILES
+                   if not (os.path.isfile(os.path.join(d, n)) and os.path.getsize(os.path.join(d, n)) > 0))
     d = state.path("ddi")
     try:
         identity = cryptex_identity(_manifest(client))
@@ -148,21 +209,14 @@ def ddi_download_size(client):
         p = os.path.join(d, name)
         if os.path.exists(p) and os.path.getsize(p) > 0:
             continue
-        for url in ddi_urls(name):
-            try:
-                r = client.head(url)
-                r.read()
-            except http.HttpError:
-                continue
-            if r.ok:
-                total += r.content_length() or 0
-                break
+        total += _size(client, name, CRYPTEX_DDI)
     return total
 
 
-def _fetch(client, name):
-    """A disk image file, downloaded once and kept in ~/.siboot/ddi."""
-    d = state.path("ddi")
+def _fetch(client, name, variant=CRYPTEX_DDI):
+    """A disk image file, downloaded once and kept in ~/.siboot/ddi (the
+    personalized image's in ddi-personalized)."""
+    d = state.path(variant[1])
     os.makedirs(d, exist_ok=True)
     path = os.path.join(d, name)
     try:
@@ -173,7 +227,7 @@ def _fetch(client, name):
     except OSError:
         pass
     failed = []
-    for url in ddi_urls(name):
+    for url in ddi_urls(name, variant):
         host = url.split("/")[2]
         try:
             r = client.get(url, timeout=900)
@@ -211,6 +265,26 @@ def _ddi_files(client, progress):
     return identity, payloads
 
 
+def _tss(client, req):
+    """Apple's TSS answer to `req`, a dictionary."""
+    try:
+        r = client.post(TSS_URL, headers={"Cache-Control": "no-cache", "Content-type": 'text/xml; charset="utf-8"',
+                                          "User-Agent": "InetURL/1.0"},
+                        body=plistlib.dumps(req, fmt=plistlib.FMT_XML), timeout=60)
+        text = r.text()
+    except http.HttpError as e:
+        raise JitError("Apple's signing server: %s" % e) from e
+    if "REQUEST_STRING=" not in text:
+        raise JitError("Apple's signing server refused the disk image (%s)" % text.split("&REQUEST_STRING=")[0][:200])
+    try:
+        reply = plistlib.loads(text.split("REQUEST_STRING=", 1)[1].encode())
+    except Exception as e:
+        raise JitError("TSS answer: %s" % e) from e
+    if not isinstance(reply, dict):
+        raise JitError("TSS answered without a dictionary")
+    return reply
+
+
 def cryptex_ticket(client, identity, chip, nonce):
     """Apple's Cryptex1 ticket for this device and nonce (TSS)."""
     req = {"@HostPlatformInfo": "mac", "@VersionInfo": "libauthinstall-1033.0.2",
@@ -240,19 +314,7 @@ def cryptex_ticket(client, identity, chip, nonce):
         if key.startswith("Cryptex1,") and isinstance(entry, dict) and _d(entry, "Info", "Personalize") is True \
                 and "Digest" in entry:
             req[key] = {"Digest": entry["Digest"]}
-    try:
-        r = client.post(TSS_URL, headers={"Cache-Control": "no-cache", "Content-type": 'text/xml; charset="utf-8"',
-                                          "User-Agent": "InetURL/1.0"},
-                        body=plistlib.dumps(req, fmt=plistlib.FMT_XML), timeout=60)
-        text = r.text()
-    except http.HttpError as e:
-        raise JitError("Apple's signing server: %s" % e) from e
-    if "REQUEST_STRING=" not in text:
-        raise JitError("Apple's signing server refused the disk image (%s)" % text.split("&REQUEST_STRING=")[0][:200])
-    try:
-        reply = plistlib.loads(text.split("REQUEST_STRING=", 1)[1].encode())
-    except Exception as e:
-        raise JitError("TSS answer: %s" % e) from e
+    reply = _tss(client, req)
     ticket = reply.get("Cryptex1,Ticket") or reply.get("ApImg4Ticket")
     if not isinstance(ticket, bytes):
         raise JitError("Apple's answer has no Cryptex1 ticket")
@@ -264,6 +326,8 @@ def ensure_ddi(session, client, progress):
     was installed now (the RSD service list then needs a fresh session)."""
     if ddi_installed(session):
         return False
+    if not uses_cryptex(session):
+        return mount_personalized(session, client, progress)
     identity, payloads = _ddi_files(client, progress)
     progress("Asking Apple to sign the disk image for this device")
     chip = cryptexd(session, "read-personalization-id", {})
@@ -297,6 +361,162 @@ def ensure_ddi(session, client, progress):
         argv[key] = FileTransfer(i + 1, len(files[i]))
     cryptexd(session, "install", argv, [(i + 1, f) for i, f in enumerate(files)])
     log("jit: developer disk image installed")
+    return True
+
+
+# --- the personalized image (iOS 17 to 26.3) ----------------------------------------
+
+def images_mounted(session):
+    """What the image mounter has mounted (CopyDevices): the developer disk
+    image once it's on (SideInstaller's mountedDeveloperImageCount)."""
+    s = services.ServiceConn.open(session, IMAGE_MOUNTER)
+    try:
+        reply = s.request({"Command": "CopyDevices"})
+    finally:
+        s.close()
+    if "Error" in reply and "EntryList" not in reply:
+        raise JitError("the image mounter: %s" % reply["Error"])
+    listed = reply.get("EntryList")
+    return listed if isinstance(listed, list) else []
+
+
+# What a restore request rule's condition reads (idevice's tss.rs,
+# pymobiledevice3's apply_restore_request_rules).
+RULE_PARAMETERS = {"ApRawProductionMode": "ApProductionMode", "ApCurrentProductionMode": "ApProductionMode",
+                   "ApRawSecurityMode": "ApSecurityMode", "ApRequiresImage4": "ApSupportsImg4",
+                   "ApDemotionPolicyOverride": "DemotionPolicy", "ApInRomDFU": "ApInRomDFU"}
+
+
+def apply_rules(entry, parameters, rules):
+    """A manifest entry as its restore request rules have it: each rule whose
+    conditions all hold sets its actions (255 meaning leave it)."""
+    for rule in rules:
+        if not isinstance(rule, dict) or not isinstance(rule.get("Conditions"), dict):
+            continue
+        holds = True
+        for key, want in rule["Conditions"].items():
+            have = parameters.get(RULE_PARAMETERS.get(key, ""), None)
+            if have is None or type(have) is not type(want) or have != want:
+                holds = False
+                break
+        if not holds or not isinstance(rule.get("Actions"), dict):
+            continue
+        for key, value in rule["Actions"].items():
+            if isinstance(value, int) and not isinstance(value, bool) and value == 255:
+                continue
+            entry[key] = value
+    return entry
+
+
+def personalized_request(manifest, identifiers, ecid, nonce):
+    """The TSS request for the personalized image's ApImg4Ticket: the build
+    identity for this device's board and chip, its trusted entries with
+    their digests (idevice's get_manifest_from_tss)."""
+    board, chip = identifiers.get("BoardId"), identifiers.get("ChipID")
+    if not isinstance(board, int) or not isinstance(chip, int):
+        raise JitError("the image mounter sent no board or chip")
+    identity = None
+    for i in manifest.get("BuildIdentities") or []:
+        try:
+            if _number(i.get("ApBoardID"), "ApBoardID") == board and _number(i.get("ApChipID"), "ApChipID") == chip:
+                identity = i
+                break
+        except JitError:
+            continue
+    if identity is None:
+        raise JitError("the disk image has no build for this device (board %#x, chip %#x)" % (board, chip))
+    req = {"@HostPlatformInfo": "mac", "@VersionInfo": "libauthinstall-1033.0.2",
+           "@UUID": str(uuid.uuid4()).upper(), "@ApImg4Ticket": True, "@BBTicket": True,
+           "ApBoardID": board, "ApChipID": chip, "ApECID": ecid, "ApNonce": nonce, "ApProductionMode": True,
+           "ApSecurityDomain": 1, "ApSecurityMode": True, "SepNonce": bytes(20), "UID_MODE": False}
+    req.update({k: v for k, v in identifiers.items() if k.startswith("Ap,")})
+    parameters = {"ApProductionMode": True, "ApSecurityDomain": 1, "ApSecurityMode": True, "ApSupportsImg4": True}
+    entries = identity.get("Manifest") or {}
+    rules = _d(entries, "LoadableTrustCache", "Info", "RestoreRequestRules") or []
+    for key, item in entries.items():
+        if not isinstance(item, dict) or item.get("Info") is None or item.get("Trusted") is not True:
+            continue
+        entry = {k: v for k, v in item.items() if k != "Info"}
+        if rules:
+            apply_rules(entry, parameters, rules)
+        if "Digest" not in item:
+            entry["Digest"] = b""
+        req[key] = entry
+    return req
+
+
+def _ecid(session):
+    """The device's ECID (UniqueChipID), which the image is signed for."""
+    v = (getattr(session, "properties", None) or {}).get("UniqueChipID")
+    if not isinstance(v, int) or isinstance(v, bool) or v <= 0:
+        v = services.device_values(session).get("UniqueChipID")
+    if not isinstance(v, int) or isinstance(v, bool) or v <= 0:
+        raise JitError("the device didn't give its UniqueChipID")
+    return v
+
+
+def _mounter_error(reply):
+    return reply.get("DetailedError") or reply.get("Error") or reply.get("Status") or "no answer"
+
+
+def mount_personalized(session, client, progress):
+    """Mounts the personalized developer disk image (iOS 17 to 26.3): the
+    ticket the device keeps for it, else one from Apple's TSS, then the
+    image sent and mounted with its trust cache. True once it's on."""
+    progress("Downloading the developer disk image")
+    manifest = plistlib.loads(_fetch(client, "BuildManifest.plist", PERSONALIZED_DDI))
+    image = _fetch(client, "Image.dmg", PERSONALIZED_DDI)
+    trustcache = _fetch(client, "Image.dmg.trustcache", PERSONALIZED_DDI)
+    progress("Asking Apple to sign the disk image for this device")
+    s = services.ServiceConn.open(session, IMAGE_MOUNTER)
+    try:
+        try:
+            kept = s.request({"Command": "QueryPersonalizationManifest", "PersonalizedImageType": "DeveloperDiskImage",
+                              "ImageType": "DeveloperDiskImage", "ImageSignature": hashlib.sha384(image).digest()})
+        except Exception:
+            kept = {}
+        ticket = kept.get("ImageSignature")
+        if not isinstance(ticket, bytes) or not ticket:
+            # The mounter closes the connection when it has none (idevice).
+            s.close()
+            s = services.ServiceConn.open(session, IMAGE_MOUNTER)
+            ids = s.request({"Command": "QueryPersonalizationIdentifiers",
+                             "PersonalizedImageType": "DeveloperDiskImage"}).get("PersonalizationIdentifiers")
+            if not isinstance(ids, dict):
+                raise JitError("the image mounter sent no personalization identifiers")
+            nonce = s.request({"Command": "QueryNonce",
+                               "PersonalizedImageType": "DeveloperDiskImage"}).get("PersonalizationNonce")
+            if not isinstance(nonce, bytes):
+                raise JitError("the image mounter sent no nonce")
+            ticket = _tss(client, personalized_request(manifest, ids, _ecid(session), nonce)).get("ApImg4Ticket")
+            if not isinstance(ticket, bytes):
+                raise JitError("Apple's answer has no ApImg4Ticket")
+        progress("Sending the developer disk image")
+        reply = s.request({"Command": "ReceiveBytes", "ImageType": "Personalized", "ImageSize": len(image),
+                           "ImageSignature": ticket})
+        if reply.get("Status") != "ReceiveBytesAck":
+            raise JitError("the image mounter didn't take the disk image: %s" % _mounter_error(reply))
+        step, shown = 1 << 20, -1
+        for at in range(0, len(image), step):
+            s.conn.write_all(image[at:at + step])
+            pct = (at + step) * 100 // len(image)
+            if pct // 10 != shown:
+                shown = pct // 10
+                progress("Sending the developer disk image %d%%" % min(pct, 100))
+        reply = s.recv(300)
+        if reply.get("Status") != "Complete":
+            raise JitError("the image mounter didn't take the disk image: %s" % _mounter_error(reply))
+        progress("Mounting the developer disk image")
+        s.send({"Command": "MountImage", "ImageType": "Personalized", "ImageSignature": ticket,
+                "ImageTrustCache": trustcache})
+        reply = s.recv(300)
+        if "Developer mode is not enabled" in str(reply.get("DetailedError") or ""):
+            raise JitError("Developer Mode is off: turn it on in Settings › Privacy & Security, then try again.")
+        if reply.get("Status") != "Complete":
+            raise JitError("mounting the developer disk image failed: %s" % _mounter_error(reply))
+    finally:
+        s.close()
+    log("jit: developer disk image mounted (personalized)")
     return True
 
 
@@ -837,8 +1057,9 @@ def _serve_on(own, gdb, script, name, bundle_id, pid, follow, owns=True):
     multitask windows are attached to and served too; the tunnel is closed
     (`owns`) once they end as well."""
     beating = threading.Event()
-    if owns:
-        # One heartbeat per tunnel: a multitask window shares LiveContainer's.
+    # One heartbeat per tunnel: a multitask window shares LiveContainer's. On
+    # the lockdown route lockdownd's answers already, and a second would end it.
+    if owns and not getattr(own, "on_lockdown", False):
         threading.Thread(target=_heartbeat, args=(own, beating), daemon=True, name="heartbeat").start()
     release = awake.hold()
     apps = process = spare = None

@@ -6,12 +6,13 @@ shown in the page's Picture in Picture over Settings: a-Shell posts no
 notifications, and the Picture in Picture is also what keeps a-Shell running
 behind Settings. Up to three tries, each with a new code."""
 
+import os
 import threading
 import time
 
 from .. import ashell, state
 from ..log import line as log
-from . import announcer, identity, ways
+from . import announcer, identity, imported, ways
 
 DISPLAY_NAME = "siboot"
 TRIES = 3
@@ -24,16 +25,76 @@ LOCAL_NETWORK = "%s may not use the local network: turn it on in Settings › Pr
     ashell.app_name()
 
 
+# iOS 27 is the first to list a pairable host (Pair with siboot) in Settings;
+# below it a pairing file made on a computer is imported (imported.py).
+SELF_PAIRING_IOS = (27, 0)
+# From iOS 26.4 on lockdownd hangs up on the loopback (device/lockdown.py).
+LOCKDOWN_CLOSED_IOS = (26, 4)
+REMOTE, LOCKDOWN = "RemotePairing", "lockdown"
+
+
 def record_path():
     return state.path("pairing.plist")
 
 
 def load_record():
+    """The pairing siboot connects with: its own (pairing.plist, from pairing
+    this iPhone with itself), else a pairing file imported from Files
+    (imported.py). None without either."""
     try:
         with open(record_path(), "rb") as f:
-            return identity.PairingRecord.from_bytes(f.read())
+            own = identity.PairingRecord.from_bytes(f.read())
     except OSError:
-        return None
+        own = None
+    return own if own is not None else imported.load_record()
+
+
+def can_self_pair():
+    """Whether Settings lists Pair with siboot on this iPhone: iOS 27 and
+    later. When iOS can't be told, yes, as before there was an import."""
+    v = ashell.ios_version()
+    return v is None or v >= SELF_PAIRING_IOS
+
+
+def lockdown_works():
+    """Whether lockdownd still takes a connection through the loopback: below
+    iOS 26.4 (SideInstaller's lockdownWorksOverLoopback). No when iOS can't
+    be told."""
+    v = ashell.ios_version()
+    return v is not None and v < LOCKDOWN_CLOSED_IOS
+
+
+def routes(record):
+    """The ways `record` opens a tunnel, the likeliest first: RemotePairing
+    with its RemotePairing keys, lockdown with a lockdown record (an imported
+    file); with both, lockdown first below iOS 26.4, where lockdownd still
+    takes the loopback (SideInstaller's DeviceConnection.connect)."""
+    out = [REMOTE] if record.host is not None else []
+    if record.lockdown is not None:
+        out.insert(0 if lockdown_works() else len(out), LOCKDOWN)
+    return out
+
+
+def import_file(data, name):
+    """Makes a pairing file from Files the pairing siboot connects with, in
+    place of the one before (its own too); its imported.Kind. Raises
+    ValueError when it isn't a pairing file."""
+    k = imported.save(data, name)
+    try:
+        os.remove(record_path())
+    except OSError:
+        pass
+    return k
+
+
+def forget():
+    """No pairing left: siboot's own and an imported file."""
+    for f in (record_path(), state.path("device-port")):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    imported.clear()
 
 
 class Failed(Exception):
@@ -81,6 +142,8 @@ def run(on_event, cancelled=None):
                 raise Failed("Settings did not connect within 10 minutes")
         if ann.state == "paired" and ann.record:
             state.write_private(record_path(), ann.record.to_xml())
+            # Pairing with itself replaces a file imported before.
+            imported.clear()
             on_event("paired", ann.record.peer.name)
             return ann.record
         if seen["wrong"] >= TRIES:

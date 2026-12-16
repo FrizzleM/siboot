@@ -453,6 +453,8 @@ def action(app, r, web):
         if a == "write_pairing":
             only = r.get("bundle_id") if isinstance(r.get("bundle_id"), str) else None
             return task("pairing", "Writing the pairing", lambda x: x.write_pairing(only))
+        if a == "import_pairing":
+            return {"ok": True, "message": app.import_pairing(_s(r, "name"), _s(r, "data"))}
         if a == "export_pairing":
             return {"ok": True, "file": app.export_pairing()}
         if a == "pair_again":

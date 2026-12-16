@@ -78,7 +78,10 @@ from a terminal, and takes from it what the rootshell build does
 ([`../rootshell/THIRD_PARTY_NOTICES.md`](../rootshell/THIRD_PARTY_NOTICES.md),
 with SideInstaller's licence): its art (`siboot/assets/`), its design (the
 page), and how it installs, signs and sets up each app and what it hands each
-one (`catalog.py`, `install.py`, `handoff.py`, `app.py`). siboot downloads
+one (`catalog.py`, `install.py`, `handoff.py`, `app.py`), and its Import
+pairing file: the two kinds of record, the lockdown route through lockdownd's
+heartbeat and CoreDeviceProxy, and the personalized disk image below iOS 26.4
+(`pairing/imported.py`, `device/lockdown.py`, `device/jit.py`). siboot downloads
 SideInstaller's own releases from its GitHub releases when it installs them;
 it doesn't redistribute them.
 

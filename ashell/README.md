@@ -18,7 +18,8 @@ Minis ([`../minis`](../minis)) from the App Store; both are kept, discontinued.
 
 ## Running it
 
-Needs iOS 27 or later, Wi-Fi, and, from the App Store, a-Shell (or a-Shell
+Needs iOS 27 or later (iOS 17 to 26 with a pairing file made on a computer,
+[below](#below-ios-27-a-pairing-file-from-a-computer)), Wi-Fi, and, from the App Store, a-Shell (or a-Shell
 mini, much smaller) and [WireGuard](https://apps.apple.com/app/id1441195209)
 for siboot's [Loopback](#loopback-wireguard). Before the first run:
 
@@ -48,7 +49,9 @@ Picture in Picture appears: it keeps a-Shell running while you're in Settings,
 and shows the code. Open Settings › Privacy & Security › Developer Mode, scroll
 to the bottom, tap **Pair with siboot**, and enter your passcode, then the
 6-digit code. Go back to a-Shell once Settings says it's paired; siboot keeps
-the pairing and doesn't ask again. Then your Apple Account email, password and
+the pairing and doesn't ask again. Below iOS 27 there's no "Pair with siboot":
+import a pairing file instead ([below](#below-ios-27-a-pairing-file-from-a-computer)).
+Then your Apple Account email, password and
 verification code, and, if the account is on more than one developer team,
 which team signs. siboot keeps the sign-in Apple gives back, never the
 password, and asks again only once that runs out. After the first install,
@@ -126,6 +129,13 @@ UTM and older emulators), **Geode** or **maciOS**. **Auto** goes by
 StikDebug's lists of apps, then by the requests found in the app's own code
 (read once from the IPA siboot signed it from), then Universal. The pick is
 kept; `siboot openjit APP script` overrides it once.
+
+JIT needs the developer disk image. From iOS 26.4 that's the cryptex. On iOS
+17 to 26.3 it's Xcode's personalized image (17 MB, from
+doronz88/DeveloperDiskImage through jsDelivr), which the image mounter takes
+with a ticket Apple's TSS signs for this iPhone's nonce, as idevice and
+pymobiledevice3 mount it. On iOS 17 to 26, siboot reaches the iPhone with an
+imported pairing file ([below](#below-ios-27-a-pairing-file-from-a-computer)).
 
 **In LiveContainer** lists the apps inside LiveContainer (not its hidden or
 locked ones, nor those it shares with LiveContainer2 and 3) and opens one with
@@ -261,6 +271,38 @@ stopped, with the Picture in Picture's button. It also lists what to check when
 the entry doesn't show: Developer Mode's page opened again, Wi-Fi, a-Shell's
 Local Network access, and a restart.
 
+### Below iOS 27: a pairing file from a computer
+
+Below iOS 27, Settings has no "Pair with …", so siboot can't pair with the
+iPhone it runs on. It connects with a pairing file made on a computer instead,
+as SideInstaller's **Import pairing file** does
+([`siboot/pairing/imported.py`](siboot/pairing/imported.py)): the **Import a
+pairing file** card on the Install tab, or Tools › Pairing, picks it in Files.
+A file holds one record or both:
+
+- **RemotePairing** (`public_key`, `private_key`, `identifier`): idevice_pair's
+  "Remote pairing", or iLoader's file. It works through Loopback from iOS 17.4,
+  and it's the only kind that works there from iOS 26.4.
+- **Lockdown** (`HostCertificate`, `HostID`, `SystemBUID` and the rest):
+  idevice_pair's "Lockdown", jitterbugpair, pymobiledevice3, or the file
+  StikDebug and SideStore use. siboot opens a lockdown session at
+  10.7.0.1:62078 in TLS with the file's host certificate, and answers
+  lockdownd's heartbeat for as long as a tunnel is open. Tunnels share one
+  heartbeat, since iOS keeps a single one for each pairing. Then siboot starts
+  CoreDeviceProxy, which speaks the same CDTunnel as the RemotePairing route
+  ([`siboot/device/lockdown.py`](siboot/device/lockdown.py)). From iOS 26.4
+  lockdownd hangs up on Loopback at the first request.
+
+Below iOS 26.4 a file with both records tries lockdown first; from iOS 26.4 it
+tries RemotePairing first. If the first route fails, siboot tries the other.
+siboot gets this iPhone's iOS version from its Darwin kernel (`os.uname()`).
+Apps that take the pairing file get the imported one. SideStore gets each
+record as a file of its own, with the protocol this iOS takes. SideInstaller
+gets the file and its name. The iPhone refuses a file made for another iPhone,
+or one made before it was erased or its trusted computers were reset; siboot
+then says to make a new one. Pairing on iOS 27 replaces an imported file, and
+**Forget** removes it.
+
 ### Loopback: WireGuard
 
 siboot reaches the iPhone it runs on through a VPN that hands every connection
@@ -384,6 +426,21 @@ cd ashell && python3 -c "import sys; sys.path.insert(0, '.'); from siboot import
 
 ## What's been tested
 
+- **2.4.0** (December 2026), SideInstaller's Import pairing file: iOS 17 to
+  26, which can't pair with themselves, connect with a pairing file made on a
+  computer, RemotePairing or lockdown
+  ([how](#below-ios-27-a-pairing-file-from-a-computer)), and JIT mounts Xcode's
+  personalized disk image below iOS 26.4. Also on main since 2.3.0: JIT as
+  StikDebug serves it, with a script per app, and JIT in LiveContainer
+  ([JIT](#jit), from siboot X); the pairing service looked for as BariStore
+  1.3.3 does, Wi-Fi on any `en`, and SideInstaller handed the certificate it
+  was signed with (siboot X); ani2.iloader.app, and Xcode's certificates left
+  out of revoking (iLoader 2.4.4, isideload). Tested against a stand-in
+  lockdownd (TLS with the file's host certificate, the heartbeat, two tunnels
+  under one, a file it doesn't know, the hang-up of iOS 26.4) and a stand-in
+  image mounter, and the import clicked through in a browser as iOS 18.5. On a
+  Mac with Python 3.15 and `cryptography` 3.4.8: 215 tests pass, 11 skipped.
+  Not yet run on an iPhone.
 - **2.3.0** (December 2026), LocalDevVPN taken down from the App Store and
   sing-box MT going too: [Loopback](#loopback-wireguard) through WireGuard with siboot as
   its server; the check is a TCP connection back to siboot, and **Turn on
