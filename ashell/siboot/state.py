@@ -83,7 +83,7 @@ def read_text(name, default=""):
 # What settings.json may hold, with the defaults (BariStore's state.settings,
 # as siboot X keeps it): the JIT script picked for each app (Tools › JIT; an
 # app inside LiveContainer under "lc:" and its identifier).
-DEFAULTS = {"jit_scripts": {}}
+DEFAULTS = {"jit_scripts": {}, "pause_for_vpn": False}
 
 _settings_lock = threading.Lock()
 

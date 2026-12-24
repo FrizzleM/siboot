@@ -13,7 +13,7 @@ import threading
 import time
 import traceback
 
-from . import VERSION, ashell, catalog, handoff, held, install, lcapps, loopback, mobiledata, sources, state
+from . import VERSION, ashell, catalog, handoff, held, http, install, lcapps, loopback, mobiledata, sources, state
 from .apple import anisette, gsa, portal as portal_mod
 from .device import jit, services, session as session_mod, tcp, tls_psk, xpc
 from .log import line as log
@@ -45,6 +45,14 @@ IMPORT_GUIDE = {"title": "Import a pairing file", "action": ["Open Tools › Pai
 NEW_FILE_GUIDE = {"title": "Import a new pairing file", "action": ["Open Tools › Pairing", "#tools/pairing"], "steps": [
     "Make a new pairing file on the computer, and import it in Tools › Pairing.",
     "No computer around? Tap Pair again there: this iPhone pairs with itself, and siboot connects through Loopback."]}
+# iOS refused a fourth app (install.TooManyApps).
+TOO_MANY_APPS = {"title": "Three sideloaded apps already", "action": ["Show sideloaded apps", "#tools/apps"], "steps": [
+    "Expired apps count too. Delete one you no longer need from the Home Screen.",
+    "Not on the Home Screen? Tools › Sideloaded apps lists them all: delete it there, or in Settings › General › "
+    "iPhone Storage.",
+    "Then tap Install again."]}
+# An IPA picked in Files or got from a link, until it's known to be an app (App.set_custom).
+CUSTOM_PART = "Custom.part"
 BUSY = "siboot is busy. Try again when it’s done."
 PAIRING_NEEDS_WIFI = ("Pairing needs Wi-Fi: siboot shows itself to Settings over Wi-Fi. Join Wi-Fi and pair once; "
                       "after that, Mobile Data Mode (beta) works on mobile data.")
@@ -223,6 +231,18 @@ def steps_for(build):
     return [{"key": k, "title": titles[k], "state": PENDING} for k in STEPS]
 
 
+def needs_newer_ios(name, minimum, ios, major=False):
+    """Why an app made for iOS `minimum` and later can't be installed on
+    `ios`, or None: iOS itself says so only once the app is signed and sent.
+    `major`: only the first number of `ios` is sure."""
+    need, have = catalog.version_numbers(minimum), catalog.version_numbers(ios)
+    if major:
+        need, have = need[:1], have[:1]
+    if not need or not have or catalog.at_least(have, need):
+        return None
+    return "%s needs iOS %s or later. This iPhone runs iOS %s." % (name, minimum, ios)
+
+
 def sign_failure(e):
     """A signing failure, with SideInstaller's guide for it when there's one."""
     if isinstance(e, portal_mod.Lost):
@@ -297,6 +317,7 @@ class App:
         self.answers = {}           # question id -> [Event, answer]
         self.job = 0                # which install or task runs: a cancelled one ends without a word
         self.current = None         # its Cancel (an Event), which its thread also has in `local`
+        self.worker = None          # its thread's id: a Cancel ends the download it reads (http.hang_up)
         self.local = threading.local()
         self.hidden_at = 0.0        # when the page last went hidden (wall time): another app came in front
         self.on_updated = None      # set by main: siboot starts again into a new build
@@ -505,13 +526,20 @@ class App:
         self.check_cancel()
         self.show(text)
 
-    def progress(self, text, pct):
+    def progress(self, text, pct=None):
+        """The status line, with how far it is in percent (None: not known)."""
         self.check_cancel()
+        pct = None if pct is None else min(int(pct), 100)
         with self.lock:
             if self.i["run"]["running"]:
-                self.i["run"].update(status=text, progress=min(int(pct), 100))
+                self.i["run"].update(status=text, progress=pct)
             elif self.i["task"] is not None:
-                self.i["task"].update(status=text, progress=min(int(pct), 100))
+                self.i["task"].update(status=text, progress=pct)
+
+    def downloading(self, what=""):
+        """How far a download is (catalog.fetch), on the status line."""
+        return lambda done, total: self.progress("Downloading %s%s" % (what, catalog.amount(done, total)),
+                                                 done * 100 // total if total > 0 else None)
 
     def _start(self):
         """Takes the busy lock for a new install or task: (its number, its
@@ -520,8 +548,15 @@ class App:
             return None
         with self.lock:
             self.job += 1
-            self.current = threading.Event()
+            self.current, self.worker = threading.Event(), None
             return self.job, self.current
+
+    def _stop(self):
+        """Tells the install or task under way to stop, and ends the download
+        it's reading."""
+        if self.current is not None:
+            self.current.set()
+            http.hang_up(self.worker)
 
     def spawn_task(self, tool, title, job, quiet=False):
         """Runs `job(app)` as the one tool task; its message or error ends it.
@@ -538,7 +573,7 @@ class App:
 
         def run():
             started = time.time()
-            self.local.cancel = cancel
+            self.local.cancel, self.worker = cancel, threading.get_ident()
             mobile = self.mobile.begin(title, quiet)
             try:
                 log("task: %s" % title)
@@ -586,8 +621,7 @@ class App:
             if t and t["running"]:
                 log("task: cancelled: %s" % t["title"])
                 t.update(running=False, progress=None, error="Cancelled.")
-                if self.current is not None:
-                    self.current.set()
+                self._stop()
             if not self.i["run"]["running"]:
                 self.i["pairing"] = None
         if not self.i["run"]["running"]:
@@ -1147,12 +1181,24 @@ class App:
         threading.Thread(target=load, daemon=True, name="versions").start()
 
     def set_custom(self, path):
-        """Keeps an IPA the page sent (downloads/Custom.ipa) as Custom."""
-        peek = bundle.peek(path)
-        names = bundle.names(path)
+        """Keeps an IPA as Custom. One that just came in (downloads/Custom.part)
+        is read for what it is first, and takes the last import's place only
+        when it's an app: anything else leaves that one where it is."""
+        arrived = os.path.basename(path) == CUSTOM_PART
+        try:
+            peek = bundle.peek(path)
+            names = bundle.names(path)
+        except Exception:
+            if arrived:
+                os.remove(path)
+            raise
+        if arrived:
+            part, path = path, os.path.join(os.path.dirname(path), "Custom.ipa")
+            os.replace(part, path)
         sidestore_inside = any("/Frameworks/SideStoreApp.framework/" in n or "/Frameworks/SideStore.framework/" in n
                                for n in names)
         custom = {"path": path, "name": peek.name, "bundle_id": peek.id, "version": peek.version,
+                  "minimum_os": peek.minimum_os,
                   "size": os.path.getsize(path), "recognized": catalog.recognize(peek.id, sidestore_inside)}
         with self.lock:
             self.i["custom"] = custom
@@ -1160,23 +1206,20 @@ class App:
         return custom
 
     def _downloaded_custom(self, url, sha256=""):
-        """`url` downloaded as downloads/Custom.ipa, checked to be an IPA (and
-        against `sha256` when given), and kept as Custom."""
+        """`url` downloaded, checked to be an IPA (and against `sha256` when
+        given), and kept as Custom (`set_custom`)."""
         self.mobile.require_internet("download")
         d = catalog.downloads_dir()
         os.makedirs(d, exist_ok=True)
-        dest = os.path.join(d, "Custom.ipa")
-        part = os.path.join(d, "Custom.part")
-        _, sha = catalog.fetch(url, part, lambda done, total: self.progress(
-            "Downloading %d of %d MB" % (done // 1000000, total // 1000000), done * 100 // max(total, 1)))
+        part = os.path.join(d, CUSTOM_PART)
+        _, sha = catalog.fetch(url, part, self.downloading())
         if sha256 and sha256.lower() != sha:
             os.remove(part)
             raise Failure("The download doesn't match its source's checksum.")
         if not catalog.is_zip(part):
             os.remove(part)
             raise Failure("That link isn't an IPA.")
-        os.replace(part, dest)
-        return self.set_custom(dest)
+        return self.set_custom(part)
 
     def custom_from_link(self, url):
         if not url.startswith(("https://", "http://")):
@@ -1228,7 +1271,7 @@ class App:
             self.i["task"] = None
 
         def run():
-            self.local.cancel = cancel
+            self.local.cancel, self.worker = cancel, threading.get_ident()
             mobile = self.mobile.begin("Install", cancelled="Install cancelled.")
             try:
                 try:
@@ -1270,8 +1313,7 @@ class App:
                 for s in r["steps"]:
                     if s["state"] in (ACTIVE, WAITING):
                         s["state"] = PENDING
-                if self.current is not None:
-                    self.current.set()
+                self._stop()
             self.i["pairing"] = None
         self._close_questions()
         log("install: cancelled")
@@ -1295,15 +1337,41 @@ class App:
                     log("install: %s; installing the kept %s %s" % (e, catalog.NAMES[build], k.get("version")))
                     return kept, None
                 raise Failure("%s Where GitHub is blocked: %s" % (e, (
-                    # Its own connection takes no VPN: the user's stays on.
-                    "connect the VPN that reaches GitHub, and tap Install again." if self.snapshot_device()["direct"]
+                    # Its own connection takes no VPN, or the install waits for the user's: that one stays on.
+                    "connect the VPN that reaches GitHub, and tap Install again."
+                    if self.snapshot_device()["direct"] or self.pauses_for_vpn()
                     else "turn Loopback off, connect the VPN that reaches GitHub, and tap Install. siboot gets %s "
                          "first, then asks for Loopback." % catalog.SHORT[build])))
         dest = catalog.kept_path(build, c["channel"], c["version"].version if c["version"] else None)
         name = catalog.SHORT[build]
-        path = catalog.download(build, c["channel"], release, dest, lambda done, total: self.progress(
-            "Downloading %s · %d of %d MB" % (name, done // 1000000, total // 1000000), done * 100 // max(total, 1)))
+        path = catalog.download(build, c["channel"], release, dest, self.downloading("%s · " % name))
         return path, release
+
+    def pauses_for_vpn(self):
+        """Whether an install over Loopback waits for the user to switch VPNs
+        (Settings › iPhone › Pause to switch VPNs). Not on mobile data alone,
+        where Mobile Data Mode has its own steps."""
+        return state.settings()["pause_for_vpn"] and not self.mobile.on and not netinfo.links().mobile_only
+
+    def wait_for_own_vpn(self):
+        """For where Apple is only reached through another VPN: iOS runs one at
+        a time, so an install that has what it needs from the iPhone for now
+        waits here until the user turned theirs on in Loopback's place.
+        Loopback is asked for again once there's a signed app to install
+        (`_dial`). SideInstaller 2.7.0's (Engine.waitForOwnVPN)."""
+        log("install: Pause to switch VPNs: done with this iPhone for now; waiting for Continue")
+        self.set_step("signin", WAITING)
+        back = "Come back to %s and tap Continue." % ashell.app_name()
+        if not self.snapshot_device()["direct"]:
+            back += " siboot asks for Loopback again when it's time to install."
+        if self.ask("guide", "Switch to your VPN",
+                    "siboot has what it needs from this iPhone for now. Next it signs in to Apple, downloads the app "
+                    "and has Apple sign it.",
+                    steps=["Turn on the VPN you reach Apple with. iOS turns Loopback off by itself.", back],
+                    button="Continue") is not True:
+            raise Cancelled("Install cancelled.")
+        log("install: Pause to switch VPNs: going on with the sign-in, download and signing")
+        self.set_step("signin", ACTIVE)
 
     def connection_first(self, record):
         """An install's first step with a pairing file that needs no VPN: Wi-Fi
@@ -1320,7 +1388,8 @@ class App:
         where it's still installed), and Wi-Fi with it. Where GitHub is
         blocked it's reached only through another VPN, and iOS runs one VPN
         at a time: while Loopback isn't on, the IPA is got first (step 5,
-        early), then Loopback is asked for. That IPA, or None."""
+        early), then Loopback is asked for. That IPA, or None. Not where the
+        install pauses to switch VPNs, which has its own time for it."""
         asked, early = False, None
         while True:
             why = self.note_route(session_mod.route())
@@ -1329,7 +1398,7 @@ class App:
                 return early
             if why in (session_mod.NO_VPN, session_mod.WIREGUARD_TAKEN) and not asked:
                 asked = True
-                if build != catalog.CUSTOM:
+                if build != catalog.CUSTOM and not self.pauses_for_vpn():
                     self.set_step("download", ACTIVE)
                     with self.lock:
                         ios = self.i["device"]["ios"]
@@ -1350,6 +1419,14 @@ class App:
 
     def install_run(self, c, custom):
         build = c["build"]
+        if build == catalog.CUSTOM:
+            made_for = custom["name"] or "The app", custom.get("minimum_os") or ""
+        else:
+            made_for = catalog.NAMES[build], str(catalog.minimum_ios(build) or "")
+        # Until it's connected only the kernel tells this iPhone's iOS, sure in its first number alone.
+        why = needs_newer_ios(*made_for, ashell.ios_text(), major=True)
+        if why:
+            raise Failure(why)
         record = flow.load_record()
         if record is None and not flow.can_self_pair():
             # Before anything about a network: which one it takes depends on the file.
@@ -1427,14 +1504,20 @@ class App:
                 "Turn on Settings › Privacy & Security › Developer Mode.",
                 "The iPhone restarts. Unlock it and tap Turn On.",
                 "Type siboot in %s and install again." % ashell.app_name()]})
-        need = catalog.minimum_ios(build)
-        have = catalog.version_numbers(ios)
-        if need and have and have[0] < need:
-            raise Failure("%s needs iOS %d or later." % (catalog.NAMES[build], need))
+        why = needs_newer_ios(*made_for, ios)
+        if why:
+            raise Failure(why)
         self.set_step("connect", DONE)
 
         # 4 · Sign in to Apple ID.
         self.set_step("signin", ACTIVE)
+        switched = False
+        if self.pauses_for_vpn():
+            if session.direct:
+                log("install: Pause to switch VPNs: not needed, as this iPhone was reached with no VPN")
+            else:
+                self.wait_for_own_vpn()
+                switched = True
         self.mobile.require_internet("install")
         apple = self.apple()
         team = self.team(apple)
@@ -1477,18 +1560,28 @@ class App:
 
         # 7 · Install.
         self.set_step("install", ACTIVE)
-        self.check_cancel()
-        # The tunnel may have closed since step 3 (another Wi-Fi, a-Shell stopped):
-        # reused while it answers, else opened again, waiting for a connection if need be.
         try:
-            session = self.device()
-        except session_mod.OpenError as e:
-            raise Failure("The connection to this iPhone was lost before installing: %s" % e)
-        try:
-            install.install(session, prepared, lambda stage, pct: self.progress(
-                "%s %d%%" % ("Uploading" if stage == "Uploading" else "Installing", pct), pct))
-        except install.InstallError as e:
-            raise Failure(str(e))
+            self.check_cancel()
+            if switched:
+                log("install: Pause to switch VPNs: Apple's part is done; on to the install")
+                self.status("Opening the device link")
+                if not session_mod.vpn_up(tries=1, quiet=True):
+                    self.drop_session()     # it went with Loopback
+            # The tunnel may have closed since step 3 (another Wi-Fi, a-Shell stopped):
+            # reused while it answers, else opened again, waiting for a connection if need be.
+            try:
+                session = self.device()
+            except session_mod.OpenError as e:
+                raise Failure("The connection to this iPhone was lost before installing: %s" % e)
+            try:
+                install.install(session, prepared, lambda stage, pct: self.progress(
+                    "%s %d%%" % ("Uploading" if stage == "Uploading" else "Installing", pct), pct))
+            except install.TooManyApps as e:
+                raise Failure(str(e), TOO_MANY_APPS)
+            except install.InstallError as e:
+                raise Failure(str(e))
+        finally:
+            install.discard_signed()
         self.set_step("install", DONE)
 
         # 8 · Finish setup.
@@ -1549,7 +1642,7 @@ class App:
         self.status("Reading the iPhone's apps and profiles")
         apps = services.installed_apps(s)
         try:
-            profiles = [bundle.profile_plist(p) for p in services.profiles(s)]
+            profiles = install.profiles_on(s)
         except Exception as e:
             log("apps: no profiles (%s)" % e)
             profiles = []
@@ -1597,13 +1690,14 @@ class App:
             on_device = [_text(a, "CFBundleIdentifier") for a in services.installed_apps(session)]
         except Exception:
             on_device = []
+        gone = [e.bundle_id for e in entries if on_device and e.bundle_id not in on_device]
+        if gone:
+            log("refresh: gone from the iPhone, so forgotten: %s" % ", ".join(gone))
+            install.save([e for e in install.installed() if e.bundle_id not in gone])
+            entries = [e for e in entries if e.bundle_id not in gone]
         done, failed = [], []
         record = flow.load_record()
         for entry in entries:
-            if on_device and entry.bundle_id not in on_device:
-                log("refresh: %s is gone from the iPhone; forgetting it" % entry.bundle_id)
-                install.save([e for e in install.installed() if e.bundle_id != entry.bundle_id])
-                continue
             self.status("Refreshing %s" % entry.name)
             try:
                 try:
@@ -1612,8 +1706,12 @@ class App:
                     log("refresh: %s needs signing again: %s" % (entry.name, why))
                     if not os.path.isfile(entry.ipa):
                         raise Failure("%s: its IPA is gone; install it again from the Install tab" % entry.name)
-                    prepared = install.sign(ctx, sh, entry.ipa, catalog.from_key(entry.build), record)
-                    install.install(session, prepared, lambda stage, pct: self.progress("%s %d%%" % (stage, pct), pct))
+                    try:
+                        prepared = install.sign(ctx, sh, entry.ipa, catalog.from_key(entry.build), record)
+                        install.install(session, prepared, lambda stage, pct: self.progress(
+                            "%s %d%%" % (stage, pct), pct))
+                    finally:
+                        install.discard_signed()
                     entry.cert_serial = prepared.cert_serial
                     expires = prepared.expires
                 entry.expires = expires
@@ -1621,6 +1719,10 @@ class App:
                 install.remember(entry)
             except Cancelled:
                 raise
+            except portal_mod.Lost as e:
+                # The others need Apple too.
+                failed.append(e.words(" while refreshing %s" % entry.name))
+                break
             except Exception as e:
                 failed.append("%s: %s" % (entry.name, e))
         # Read again, so the list shows the new days.
@@ -1631,7 +1733,7 @@ class App:
                 self.i["apps"] = None
         if not failed:
             return "Refreshed %s." % (", ".join(done) if done else "nothing")
-        raise Failure("Refreshed %d of %d. %s" % (len(done), len(done) + len(failed), " ".join(failed)))
+        raise Failure("Refreshed %d of %d. %s" % (len(done), len(entries), " ".join(failed)))
 
     def delete_app(self, bundle_id):
         s = self.device_for_tool()
@@ -1910,22 +2012,24 @@ class App:
     def jit_device(self):
         """The iPhone's services for JIT: the developer disk image on it
         (downloaded once, asked first)."""
-        s = self.device_for_tool()
+        s, size = self.device_for_tool(), 0
         if not jit.ddi_installed(s):
             # iOS 26.4 and later take a cryptex; iOS 17 to 26.3 (an imported
             # pairing file) the personalized image (jit.uses_cryptex).
-            if not jit.ddi_kept(s):
-                try:
-                    size = jit.ddi_download_size(sources.client(), s)
-                except Exception:
-                    size = 0
-                mb = " (%d MB)" % (size // 1000000) if size > 0 else ""
+            kept = jit.ddi_kept(s)      # before the size is looked up, which keeps the manifest
+            try:
+                size = jit.ddi_download_size(sources.client(), s)
+            except Exception:
+                pass
+            # Part of it may be missing: a download that was cancelled.
+            if size > 0 or not kept:
+                mb = " (%d MB)" % max(size // 1000000, 1) if size > 0 else ""
                 if not self.confirm("Download the Developer Disk Image?", "JIT needs it on this iPhone. siboot "
                                     "downloads it once%s." % mb, "Download"):
                     raise Cancelled("JIT cancelled.")
             # Downloaded or not, Apple signs it for this iPhone.
             self.mobile.require_internet("disk image")
-        if jit.ensure_ddi(s, sources.client(), self.status):
+        if jit.ensure_ddi(s, sources.client(), self.progress, size):
             # debugserver appears with the image: RSD is asked again.
             s = self.services_again(s)
         return s

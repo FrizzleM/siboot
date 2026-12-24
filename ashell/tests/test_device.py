@@ -343,6 +343,16 @@ class FakeReply:
     def content_length(self):
         return len(self.body)
 
+    def chunk(self):
+        piece, self.left = self.left[:4], self.left[4:]
+        return piece
+
+    def stoppable(self):
+        self.left = self.body
+
+    def close(self):
+        pass
+
 
 class FakeMirrors:
     """raw.githubusercontent.com and jsDelivr, each answering as told."""

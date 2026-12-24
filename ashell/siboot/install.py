@@ -55,6 +55,14 @@ class InstallError(Exception):
     pass
 
 
+class TooManyApps(InstallError):
+    """iOS refused a fourth app signed with a free Apple ID."""
+
+    def __init__(self):
+        super().__init__("iOS allows three apps signed with a free Apple ID on an iPhone at a time, and it refused a "
+                         "fourth.")
+
+
 def refused(e, message):
     """What to raise for a PortalError `e`: `message`, which says what Apple
     refused, or a lost connection as it is, since then it refused nothing."""
@@ -349,10 +357,14 @@ def sign(ctx, sh, ipa_path, build, record):
     ctx.status("Signing")
     started = time.monotonic()
     out = signed_path()
-    packing = bundle.sign(ipa, plan, out,
-                          lambda n, t: ctx.progress("Signing %d of %d" % (n, t), n * 100 // max(t, 1)))
-    ctx.status("Packing the app")
-    size = ipa.write(packing)
+    try:
+        packing = bundle.sign(ipa, plan, out,
+                              lambda n, t: ctx.progress("Signing %d of %d" % (n, t), n * 100 // max(t, 1)))
+        ctx.status("Packing the app")
+        size = ipa.write(packing)
+    except BaseException:
+        discard_signed()
+        raise
     log("install: signed and packed in %.1f s (%.1f MB%s)" % (time.monotonic() - started, size / 1e6,
                                                              ", Increased Memory Limit" if increased_memory else ""))
     framework = next((b for b in bundles if b.kind == bundle.FRAMEWORK and b.id == "com.SideStore.SideStore"), None)
@@ -365,8 +377,17 @@ def sign(ctx, sh, ipa_path, build, record):
 
 def signed_path():
     """Where a task's signed IPA is written (one task at a time), removed once
-    it's installed."""
+    it's installed, or once it won't be (`discard_signed`)."""
     return state.path("signed.ipa")
+
+
+def discard_signed():
+    """Removes the signed copy of an install that stopped before iOS had it:
+    it's as big as the app."""
+    try:
+        os.remove(signed_path())
+    except OSError:
+        pass
 
 
 def install(session, prepared, status):
@@ -376,7 +397,7 @@ def install(session, prepared, status):
     except (services.ServiceError, OSError, Exception) as e:
         m = str(e).lower()
         if "maximum number of installed apps" in m or "maximum number of apps for free" in m:
-            raise InstallError("A free Apple Account can have 3 apps at once. Delete one, then try again.")
+            raise TooManyApps()
         if "applicationverificationfailed" in m:
             raise InstallError("iOS refused the app's signature (%s). Try again." % e)
         raise InstallError("iOS wouldn't install the app (%s)." % e)
@@ -442,6 +463,69 @@ def now():
     return int(time.time())
 
 
+def _app_id_of(profile):
+    """A profile's App ID without its team in front."""
+    v = (profile.get("Entitlements") or {}).get("application-identifier")
+    return v.split(".", 1)[1] if isinstance(v, str) and "." in v else ""
+
+
+def profiles_on(session):
+    """The profiles on the iPhone, read; one that can't be is left out."""
+    out = []
+    for p in services.profiles(session):
+        try:
+            out.append(bundle.profile_plist(p))
+        except bundle.BundleError as e:
+            log("install: a profile on the iPhone wasn't read (%s)" % e)
+    return out
+
+
+def current_profile(session, bundle_id):
+    """The profile an installed app runs under: its App ID's, the one that
+    lasts longest when the iPhone keeps several. None when there's none, or
+    the iPhone doesn't say."""
+    try:
+        kept = profiles_on(session)
+    except Exception as e:
+        log("refresh: the iPhone's profiles weren't read (%s)" % e)
+        return None
+    return max((p for p in kept if _app_id_of(p) == bundle_id), key=lambda p: _unix(p.get("ExpirationDate")),
+               default=None)
+
+
+def _grants(new, old):
+    """Whether an entitlement's value in a new profile covers the old one's:
+    the same, or a list with everything the old one had."""
+    if isinstance(old, list) and isinstance(new, list):
+        return all(v in new for v in old)
+    return new == old
+
+
+def replacement_problem(old, new, bundle_id, udid, at):
+    """Why the profile `new` Apple just issued can't stand in for `old`, the
+    one the app runs under (None: not known), or None when it can: the app
+    would be refused, or stop opening days later. SideInstaller 2.7.0's
+    checks (ProfileRefresh.replacementProblem); an app they turn away is
+    signed and installed again. Two are left out: siboot knows which
+    certificate the app is signed with, so another one gone from the team
+    changes nothing, and for a profile that lasts no longer, signing again
+    would only get the same one."""
+    if _app_id_of(new) != bundle_id:
+        return "the new profile is for another App ID"
+    if _unix(new.get("ExpirationDate")) <= at:
+        return "the new profile has run out already"
+    listed = [d.lower() for d in new.get("ProvisionedDevices") or [] if isinstance(d, str)]
+    if udid and new.get("ProvisionsAllDevices") is not True and udid.lower() not in listed:
+        return "the new profile doesn't list this iPhone"
+    if old is None:
+        return None
+    granted = new.get("Entitlements") or {}
+    for key, value in (old.get("Entitlements") or {}).items():
+        if key not in granted or not _grants(granted[key], value):
+            return "the new profile doesn't grant %s as the current one does" % key
+    return None
+
+
 def refresh_profile(ctx, session, sh, entry):
     """The quick refresh AltStore and SideStore do: an app signed with the
     certificate siboot still signs with only needs a new profile for its App
@@ -459,6 +543,9 @@ def refresh_profile(ctx, session, sh, entry):
     p = bundle.profile_plist(profile)
     if not any(c == sh.cert.der for c in p.get("DeveloperCertificates") or []):
         raise InstallError("the new profile doesn't list its certificate")
+    problem = replacement_problem(current_profile(session, entry.bundle_id), p, entry.bundle_id, ctx.udid, now())
+    if problem:
+        raise InstallError(problem)
     try:
         services.install_profile(session, profile)
     except services.ServiceError as e:

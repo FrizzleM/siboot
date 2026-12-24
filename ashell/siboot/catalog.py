@@ -464,8 +464,8 @@ def altstore_versions(ios):
 
 def download(build, channel, release, dest, progress):
     """`release` as `dest`, unless the file kept there is it already; checked
-    against its SHA-256 when one is known, and to be an IPA. `progress` gets
-    bytes done and the total."""
+    against its SHA-256 when one is known, and to be an IPA. `progress`: as
+    `fetch`'s."""
     k = kept(dest)
     if k and k.get("key") == release.key:
         log("catalog: %s is %s %s already: not downloaded again" % (dest, NAMES[build], k.get("version")))
@@ -512,8 +512,18 @@ def _remove(path):
         pass
 
 
+def amount(done, total):
+    """How far a download is, in MB: how much has arrived when the server
+    doesn't say how much there is (`total` 0)."""
+    mb = done // 1000000
+    return "%d of %d MB" % (mb, max(total // 1000000, mb)) if total > 0 else "%d MB" % mb
+
+
 def fetch(url, dest, progress):
-    """`url` into `dest`, written 4 MB at a time; its size and SHA-256."""
+    """`url` into `dest`, written 4 MB at a time; its size and SHA-256.
+    `progress` gets the bytes done and the total, 0 when the server doesn't
+    say it. What ends it early, a cancel raised by `progress` included,
+    leaves no part of a file behind."""
     try:
         r = client(20 * 60).get(url)
     except http.HttpError as e:
@@ -525,6 +535,9 @@ def fetch(url, dest, progress):
     digest = hashlib.sha256()
     received = 0
     try:
+        # In this order: a cancel from here on finds the download to end.
+        r.stoppable()
+        progress(0, total)
         with open(dest, "wb") as f:
             pending = []
             held = 0
@@ -539,14 +552,20 @@ def fetch(url, dest, progress):
                 if held >= 4 << 20:
                     f.write(b"".join(pending))
                     pending, held = [], 0
-                progress(received, max(total, received))
+                progress(received, total)
             f.write(b"".join(pending))
+        progress(received, total)       # a cancel looks like the end when the size isn't known
     except http.HttpError as e:
         _remove(dest)
         raise CatalogError("The download broke off: %s" % e)
     except OSError as e:
         _remove(dest)
         raise CatalogError("Couldn't write the download: %s" % (e.strerror or e))
+    except BaseException:
+        _remove(dest)
+        raise
+    finally:
+        r.close()
     if total and received != total:
         _remove(dest)
         raise CatalogError("The download stopped at %d of %d bytes." % (received, total))

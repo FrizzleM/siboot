@@ -179,6 +179,12 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .row .k { color: var(--secondary); flex: none; }
 .row .v { margin-left: auto; text-align: right; overflow-wrap: anywhere; min-width: 0; }
 .row input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--blue); flex: none; margin: 0; }
+.row input.switch { -webkit-appearance: none; appearance: none; position: relative; width: 50px; height: 30px;
+                    border-radius: 15px; background: var(--hairline2); transition: background .25s; }
+.row input.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 26px; height: 26px; border-radius: 50%;
+                           background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .35); transition: transform .25s var(--ease); }
+.row input.switch:checked { background: var(--blue); }
+.row input.switch:checked::after { transform: translateX(20px); }
 .row .text { display: flex; flex-direction: column; gap: 2px; }
 
 .badge { display: inline-block; margin-left: 8px; padding: 2px 7px; border-radius: 6px; font-size: 12px;
@@ -952,7 +958,7 @@ function track(old, next) {
   // A list read again (after an install, say) is read when its page next opens.
   if (old.apps && !next.apps) { delete ui.loaded.myapps; delete ui.loaded['tools/apps']; }
   if (next.run.running) ui.runPopup = false;
-  else if (old.run.running && (next.run.done || (next.run.error && !cancelled(next.run.error)))) ui.runPopup = true;
+  else if (old.run.running && (next.run.error ? !cancelled(next.run.error) : stepsLeft(next.run.done))) ui.runPopup = true;
   const t = old.task, n = next.task;
   if (t && t.running && n && !n.running && n.tool === t.tool && !toolShown(n.tool)) toast(n.error || n.result, !!n.error);
   if (ui.local && ui.local.loopback && ui.local.closeWhenOn && next.device.vpn === true) {
@@ -1263,17 +1269,24 @@ function stepMark(state) {
   return h('span', {class: 'mark'});
 }
 
+/** Whether a finished install leaves something to do or to know: with nothing left there's no popup, as the card says
+ *  the app is installed. */
+const stepsLeft = d => !!d && !!(d.trust || d.lc_certificate || d.notes.length);
+
 function progressCard(r) {
   const stopped = cancelled(r.error);
   const title = r.running ? 'Installing ' + r.name : r.done ? r.done.title : stopped ? 'Cancelled' : 'Stopped';
   return card(
     h('div', {class: 'progress-head'}, h('div', {class: 'strong'}, title),
       r.running ? secondary('Cancel', () => act('cancel'), {small: true})
-                : !ui.runPopup && !stopped &&
-                  h('button', {class: 'linkish', type: 'button', onclick: () => { ui.runPopup = true; render(); }}, 'Details')),
+                : !ui.runPopup && !stopped && (r.error || stepsLeft(r.done)) &&
+                  h('button', {class: 'linkish', type: 'button', onclick: () => { ui.runPopup = true; render(); }},
+                    r.error ? 'Details' : 'What’s left')),
     h('ol', {class: 'steps'}, r.steps.map(s => h('li', {class: 'step ' + s.state, 'data-k': s.key}, stepMark(s.state), h('span', null, s.title)))),
     r.running && h('div', {class: 'status'}, meta(r.status || 'Working'), bar(r.progress)),
-    !r.running && r.error && !stopped && h('p', {class: 'error'}, r.error));
+    !r.running && r.error && !stopped && h('p', {class: 'error'}, r.error),
+    r.done && r.done.open && h('div', {class: 'btns'},
+      secondary('Open ' + r.name, () => openLink(r.done.open), {icon: 'out'})));
 }
 
 function installButton() {
@@ -1765,7 +1778,7 @@ function drawSheet() {
     el.classList.add('show');
   }
   const wg = S.loopback.wireguard;
-  const sig = JSON.stringify([S.account, S.anisette, S.anisette_servers, S.device, S.downloads, ui.log,
+  const sig = JSON.stringify([S.account, S.anisette, S.anisette_servers, S.device, S.downloads, S.settings, ui.log,
                              taskFor('settings'), taskFor('about'), S.version, busy(), wg && wg.error]);
   if (el._body._sig !== sig) {
     const at = el._body._sig === undefined ? null : measure(el._body);
@@ -1773,6 +1786,10 @@ function drawSheet() {
     flip(at);
   }
 }
+
+const switchRow = (label, key) => h('label', {class: 'row', 'data-k': key}, h('span', {class: 'grow'}, label),
+  h('input', {type: 'checkbox', class: 'switch', role: 'switch', checked: !!(S.settings || {})[key],
+              onchange: e => saveSetting({[key]: e.target.checked})}));
 
 function settingsBody() {
   const a = S.account, d = S.device;
@@ -1814,6 +1831,10 @@ function settingsBody() {
         ? 'siboot connects to this iPhone by itself, over Wi-Fi or Personal Hotspot.' +
           (d.backup ? ' The backup connection is only for when that doesn’t work.' : '')
         : 'siboot connects to this iPhone over Wi-Fi, with Loopback on. With a lockdown pairing file made on a computer, it needs no VPN.'),
+      d.backup && h('div', {class: 'rows'}, switchRow('Pause to switch VPNs', 'pause_for_vpn')),
+      d.backup && meta('For where Apple is only reached through another VPN: iOS runs one VPN at a time. An install over ' +
+        (d.direct ? 'the backup connection' : 'Loopback') + ' then waits while you switch to your VPN for the Apple sign-in, the ' +
+        'download and the signing, and again while you switch back to Loopback to install.'),
       taskBox('settings'),
       h('div', {class: 'btns'},
         d.devmode !== true && secondary('Show Developer Mode in Settings', () => act('devmode_show'), {disabled: busy() || !d.paired}),
@@ -2172,7 +2193,8 @@ function runPopup() {
   const open = url => openLink(url);
   if (r.done) {
     const d = r.done;
-    return popup({art: appArt(r.build), title: d.trust ? 'Last step: trust ' + r.name : d.title,
+    return popup({art: appArt(r.build), title: d.trust ? (d.lc_certificate ? 'Last steps: ' : 'Last step: ') + 'trust ' + r.name
+                                             : d.lc_certificate ? 'Last step: LiveContainer’s certificate' : d.title,
       body: [d.trust && steps(['Open Settings › General › VPN & Device Management.',
                                'Tap your Apple ID under Developer App, then Trust.',
                                'Open ' + r.name + '.']),

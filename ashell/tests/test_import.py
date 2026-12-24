@@ -725,7 +725,7 @@ class PersonalizedImage(unittest.TestCase):
         self.assertFalse(jit.ddi_installed(dev))
         asked, said = [], []
         with mock.patch.object(jit, "_tss", lambda client, req: asked.append(req) or {"ApImg4Ticket": b"TICKET"}):
-            self.assertTrue(jit.ensure_ddi(dev, None, said.append))
+            self.assertTrue(jit.ensure_ddi(dev, None, lambda text, pct=None: said.append(text)))
         self.assertEqual(dev.seen.get("errors"), None)
         self.assertEqual(asked[0]["ApECID"], 0x1A2B3C4D5E)
         self.assertEqual(asked[0]["ApNonce"], b"\x05" * 20)

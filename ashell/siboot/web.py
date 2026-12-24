@@ -262,8 +262,9 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404)
 
     def _upload(self, app):
-        """An IPA picked from Files: written to downloads/Custom.ipa a few MB
-        at a time (never all in memory), then read for what it is."""
+        """An IPA picked from Files: written to downloads/Custom.part a few MB
+        at a time (never all in memory), then read for what it is, and kept
+        in place of the last import when it's an app (App.set_custom)."""
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -274,7 +275,7 @@ class Handler(BaseHTTPRequestHandler):
             return {"ok": False, "message": app_mod.BUSY}
         d = catalog.downloads_dir()
         os.makedirs(d, exist_ok=True)
-        part, dest = os.path.join(d, "Custom.part"), os.path.join(d, "Custom.ipa")
+        part = os.path.join(d, app_mod.CUSTOM_PART)
         self.connection.settimeout(BODY_WAIT)
         received, failure = 0, None
         with open(part, "wb") as f:
@@ -297,11 +298,9 @@ class Handler(BaseHTTPRequestHandler):
         if failure:
             os.remove(part)
             return {"ok": False, "message": failure}
-        os.replace(part, dest)
         try:
-            return {"ok": True, "custom": app.set_custom(dest)}
+            return {"ok": True, "custom": app.set_custom(part)}
         except Exception as e:
-            os.remove(dest)
             return {"ok": False, "message": str(e)}
 
 

@@ -776,6 +776,7 @@ class Session:
         # another (JIT's, over RSD) would end it (SideInstaller's
         # startDebugHeartbeat).
         self.on_lockdown = self.tunnel.route in ("direct", "lockdown")
+        self.direct = self.tunnel.route == "direct"     # with no VPN
         try:
             self.discover()
         except OpenError:
