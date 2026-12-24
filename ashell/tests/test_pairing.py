@@ -89,6 +89,43 @@ class Responder(threading.Thread):
         return out
 
 
+# Two exchanges of Apple's CoreUtils with a host whose secret b is known (SideInstaller 2.7.0's
+# responder.rs): the A it sent, a byte short of the group's width in the first, and both proofs.
+COREUTILS = [
+    dict(pin="757373", salt="dbdb29ee4e1a08f1c32f9d27d3ef2b2c",
+         b="3965f1e69719b588fe187a1d063f2cf75cc57a6ac3f8d35724323e9d8014d476",
+         a="60803418ae7de7b60b84b785b101b0e119da179622837fe7abe2c848ea9299191e13e80f538101af23da"
+           "9c23d5c1d97064afbe52bba4f82bccccfe2ba59f6d479068c472231885b4525d5783f6737b4de982149b"
+           "49da38f7a08d75ebf0ac6693896da043773549f35d3ac566306e9e06e7bcffb60c9dab8d774781c37a69"
+           "6c31c82a7e9e67470197dcc0defa2c81f448ad7660c77b9426992df6560996624cf229c4a849b85f7033"
+           "3a28079da151cbc1f67edd43870ae222eca428a9ce3776dd1ce7adfefe5d7b3769a39ffac3b96263789c"
+           "2c5d136679f2e00702878d9e3f550a99840e9605542e0c503dbc08140f916c258d0b663c3aa88ea75d86"
+           "b6707e0355bc004d215ea369f27d027f34ec9c081f33cf77d28dbc6b769808f2724b52130a729239bb0e"
+           "a7776b324297932f32b7a07503a0fb86bb3bc87eda4b9be11650add2b99408f116e8f9ffdcfa9bb4571c"
+           "83aa14aaf69281c28f28fe89dd0396be20fb1baf4bba220c1d3d08a05a661e3da051e87ef0d445931bed"
+           "4b9f7acb39",
+         proof="9e9465f33b885ccff91193dfb7ae14825b0858c549162a9a37a4873c47b49bf3d7fb1ca6e47b55ce7862"
+               "09c6fd5e76d45715029280a9cdbceaa45462c33f6d9e",
+         m2="3cef9d4f4e5d00d78b792f36d2ec1c775eb68baa1dc1f93459166d6ae4badcf893c884fa268de94f69ac"
+            "d2654b9ecc94421149446475c2b03ececcaa89839a9f"),
+    dict(pin="577376", salt="230027a119519c88d29618eb9317e675",
+         b="957f02cd4cd15802c5766260e4b75a8486cf70d58c0cb40f7224c2f8fb792960",
+         a="0751f6a0049294f6e42eee9369f6121a550fd73d8660c04f9c61aec576270da6aa874b180cd695913904"
+           "a1c7faf0e37601a0afe58e094bfa64a32073b2fb43a230b91ca3448786375daa42e3f7125c7f1cc2f976"
+           "8a2e7d2ad8b6a9f2334d4bf3e6fb07dd019f996d57024cbf34d9f1b447e967eb674a10d0627a4ba2f531"
+           "fcb55c69533212b2e4110ae30b4944317c79e28c4c905cd528db57427923b35ae9d6a8dbe3d05d0a2ead"
+           "dc1ebbd2a6ee4016ee680c76ba191c56f39869b5278fb4bed6f09614706aa193d75ae4edb1d925437637"
+           "4cebe47524f1130d56d87fcce3e5bb63f8091eda6dcb895c1f6195714f8110742178010e5e433ccae2b9"
+           "dc56018dc4c5a0b4aa019d633f97d01ba96709db7dcfde661e3d9f0a5052f3419fbb78c0df26a3e22062"
+           "144200cdfcd5d035649a15b9a4abc37e92ccc0df0ae825c36d49b1199ba2ce741219f0c548e5247e18e3"
+           "b2a0d191d7bc174beb72cf1c3109de902a0d69c724c8f3d518ced39c6f2990043361ff49b50ca2b6efe8"
+           "d1adf8301da0",
+         proof="f9e19931e4c5d117d6c2c7f2843723fd61036bf66e770aac5ea71fbf6ae2961fbc2826ecfc5c91eff067"
+               "0d401086e2ae224c13fd2d21cbb9cc66d3448858c6bf",
+         m2="b3ca8a5d6fbbd36bfa1b8269ff40036d72247858693bce4ae116b6f971bf7fc8182f8edf05c860450338"
+            "092edc1cf0ca2eb8d9175c35072a1061facff0dbe6da")]
+
+
 class Protocol(unittest.TestCase):
     def test_tlv8(self):
         long = bytes([7]) * 600
@@ -111,6 +148,24 @@ class Protocol(unittest.TestCase):
         server, client = srp.Server(srp.PAIR_SETUP, b"Pair-Setup", salt, x), srp.Client(srp.PAIR_SETUP)
         mine = client.process(b"Pair-Setup", salt, server.public(), x)
         self.assertEqual(mine.client_proof, server.process(client.public()).client_proof)
+
+    def test_srp_against_apples_coreutils(self):
+        """A shorter A (its top byte zero, about one time in 256) is hashed
+        as it was sent: one pairing in 128 failed in SideInstaller until
+        2.7.0 for padding it."""
+        for v in COREUTILS:
+            v = dict(v, **{k: bytes.fromhex(v[k]) for k in ("salt", "b", "a", "proof", "m2")})
+            for pin, right in ((v["pin"], True), ("000000", False)):
+                x = srp.x_with_user(srp.PAIR_SETUP, v["salt"], b"Pair-Setup", pin.encode())
+                server = srp.Server(srp.PAIR_SETUP, b"Pair-Setup", v["salt"], x)
+                server.b = int.from_bytes(v["b"], "big")
+                server.big_b = (server.group.k * server.v + pow(5, server.b, srp.N_3072)) % srp.N_3072
+                session = server.process(v["a"])
+                self.assertEqual(session.client_proof == v["proof"], right)
+                self.assertEqual(session.server_proof == v["m2"], right)
+        for a in (bytes(384), srp.N_3072.to_bytes(384, "big")):
+            with self.assertRaises(ValueError):
+                server.process(a)
 
     def test_chacha_and_ed25519_vectors(self):
         key, nonce = bytes(range(0x80, 0xA0)), bytes.fromhex("070000004041424344454647")

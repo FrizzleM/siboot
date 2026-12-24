@@ -1414,7 +1414,7 @@ class App:
                 continue
             if isinstance(last, session_mod.LockdownClosed):
                 raise Failure(str(last), IMPORT_GUIDE)
-            if isinstance(last, session_mod.NoRoute) or str(last) in (session_mod.NOT_FOUND, session_mod.MOVED):
+            if isinstance(last, (session_mod.NoRoute, session_mod.NoService)):
                 raise Failure(str(last))
             raise Failure("Couldn't reach this iPhone (%s). %s" % (
                 last, session_mod.OTHER_NETWORK if self.snapshot_device()["direct"] else
@@ -1732,8 +1732,9 @@ class App:
         """Tools › Pairing: the installed apps that read a pairing file."""
         s = self.device_for_tool()
         self.status("Scanning the apps")
-        listed = [{"target": t.name, "bundle_id": bid, "name": shown}
-                  for t, bid, shown in handoff.match_targets(services.installed_apps(s))]
+        found = handoff.match_targets(services.installed_apps(s))
+        listed = [{"target": t.name, "bundle_id": bid, "name": shown, "copies": handoff.copies(shown, found) > 1}
+                  for t, bid, shown in found]
         with self.lock:
             self.i["targets"] = listed
         return ""
@@ -1743,19 +1744,29 @@ class App:
         record = flow.load_record()
         if record is None:
             raise Failure(not_paired())
-        written = []
-        for target, bid, shown in handoff.match_targets(services.installed_apps(s)):
+        found = handoff.match_targets(services.installed_apps(s))
+        written, failed = [], []
+        for target, bid, shown in found:
             if only is not None and bid != only:
                 continue
-            self.status("Writing the pairing into %s" % shown)
+            # Installed more than once, each copy has its own container: its bundle ID tells it apart.
+            title = "%s (%s)" % (shown, bid) if handoff.copies(shown, found) > 1 else shown
+            self.status("Writing the pairing into %s" % title)
             try:
                 handoff.write_into(s, target, bid, record)
+                written.append(title)
+            except Cancelled:
+                raise
             except Exception as e:
-                raise Failure("%s: %s" % (shown, words(e)))
-            written.append(shown)
+                # The others get it all the same.
+                log("pairing: couldn't write into %s: %s" % (title, words(e)))
+                failed.append("%s: %s" % (title, words(e).rstrip(".")))
+        if failed:
+            raise Failure("Couldn't write into %s.%s" % (
+                "; ".join(failed), " The pairing file went into %s." % ", ".join(written) if written else ""))
         if not written:
             raise Failure("None of your apps uses a pairing file.")
-        return "Written to %s. Reopen it to use it." % ", ".join(written)
+        return "Written to %s. Reopen %s to use it." % (", ".join(written), "it" if len(written) == 1 else "them")
 
     def export_pairing(self):
         """The pairing file as apps get it: siboot's own RemotePairing record,

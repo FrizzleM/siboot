@@ -39,7 +39,7 @@ import uuid
 
 from .. import state
 from ..log import line as log
-from ..pairing import mdns, netinfo
+from ..pairing import flow, mdns, netinfo
 from . import lockdown, rppairing, tls_psk, wireguard, xpc
 from .tcp import Reassembler, Stack, TcpError
 
@@ -69,8 +69,15 @@ MOBILE_DATA_WIREGUARD = ("This iPhone is on mobile data, not Wi-Fi, and iOS does
 REFUSED_ON_MOBILE_DATA = ("This iPhone is on mobile data, and iOS keeps its pairing port closed then, so %s:%d "
                           "refused the connection. Turn on Airplane Mode, keep Loopback on, then try again.")
 NO_ANSWER = "The device stopped answering. Turn Loopback off and on, then try again."
-NOT_FOUND = "The device's pairing service doesn't answer. Restart the device, then try again."
-MOVED = "The device's pairing service moved. Try again."
+# No port answered as the pairing service: on an iPhone that pairs with itself,
+# and on one with an imported pairing file.
+NOT_FOUND = ("This iPhone's pairing service isn't answering, on any port. Close any other pairing or sideloading app, "
+             "pair this iPhone again under Tools › Pairing, then try again. If it still fails, restart the iPhone and "
+             "check that Loopback is the VPN that's on.")
+NOT_FOUND_IMPORTED = ("This iPhone's pairing service isn't answering, on any port. Check that Loopback is the VPN "
+                      "that's on and that Developer Mode is on (Settings › Privacy & Security › Developer Mode), then "
+                      "try again. If it still fails, restart the iPhone.")
+MOVED = "This iPhone's pairing service moved to another port. Try again."
 SEARCHING = "Looking for the device's pairing service (%d%%)."
 LOCKDOWN_CLOSED = ("This iPhone hung up on the connection as soon as it opened. From iOS 26.4 on it does that to "
                    "lockdown pairing files, like this one, when they come through Loopback. siboot connects with "
@@ -85,6 +92,11 @@ class OpenError(Exception):
 class NoRoute(OpenError):
     """The loopback doesn't answer, or the iPhone is on mobile data alone:
     the message says which."""
+
+
+class NoService(OpenError):
+    """The loopback answers, but no port as the pairing service, or not the
+    one that did a moment ago."""
 
 
 class RefusedOnMobileData(NoRoute):
@@ -432,7 +444,7 @@ def endpoint(progress=lambda pct: None):
     found = _sweep(ports, report)
     log("device: searched %d ports in %.0f s" % (len(ports), time.monotonic() - started))
     if found is None:
-        raise OpenError(NOT_FOUND)
+        raise NoService(NOT_FOUND if flow.can_self_pair() else NOT_FOUND_IMPORTED)
     log("device: the pairing service answers on %d" % found)
     _save_port(found)
     return LOOPBACK, found
@@ -629,7 +641,7 @@ class Tunnel:
                 raise RefusedOnMobileData(REFUSED_ON_MOBILE_DATA % (host, pairing_port))
             # It answered a moment ago (endpoint): the next time it is looked for again.
             _forget_port()
-            raise OpenError(MOVED)
+            raise NoService(MOVED)
         except rppairing.VerifyError as e:
             if rppairing.NO_ANSWER in str(e):
                 log("device: %s" % e)

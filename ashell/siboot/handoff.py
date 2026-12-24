@@ -436,6 +436,11 @@ def match_targets(apps):
     return out
 
 
+def copies(shown, found):
+    """How many of `match_targets`' apps go by the name `shown`."""
+    return sum(1 for _, _, name in found if name == shown)
+
+
 def write_into(session, target, bundle_id, record):
     """Writes the pairing into one app of the table (Tools › Pairing): the
     record where it reads it, and for SideStore and LiveContainer their newer

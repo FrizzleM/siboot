@@ -1543,7 +1543,8 @@ function pairingBody() {
       : t.length === 0 ? [meta('None of your apps uses a pairing file.'),
                           h('div', {class: 'btns'}, secondary('Scan again', () => act('targets'), {disabled: busy()}))]
       : [h('div', {class: 'rows'}, t.map(x => h('div', {class: 'row', 'data-k': x.bundle_id},
-            h('div', {class: 'grow text'}, h('div', {class: 'strong'}, x.name), x.target !== x.name && h('div', {class: 'meta'}, x.target)),
+            h('div', {class: 'grow text'}, h('div', {class: 'strong'}, x.name), x.target !== x.name && h('div', {class: 'meta'}, x.target),
+              x.copies && h('div', {class: 'meta'}, x.bundle_id)),
             secondary('Write', () => act('write_pairing', {bundle_id: x.bundle_id}), {small: true, disabled: busy()})))),
          h('div', {class: 'btns'}, primary('Write to all', () => act('write_pairing'), {disabled: busy()}),
            secondary('Scan again', () => act('targets'), {disabled: busy()}))]),
