@@ -55,6 +55,12 @@ class InstallError(Exception):
     pass
 
 
+def refused(e, message):
+    """What to raise for a PortalError `e`: `message`, which says what Apple
+    refused, or a lost connection as it is, since then it refused nothing."""
+    return e if isinstance(e, portal_mod.Lost) else InstallError(message)
+
+
 def special_of(main, bundles):
     if main.id == "com.rileytestut.AltStore":
         return ALTSTORE
@@ -97,7 +103,7 @@ def certificate(ctx):
         return ctx.portal.certificate(team)
     except portal_mod.PortalError as e:
         if e.code != portal_mod.CERTS_FULL:
-            raise InstallError(str(e))
+            raise refused(e, str(e))
     certs = ctx.portal.certificate_list(team)
     labels = ["Revoke %s%s (…%s)" % (c.name, ", until %s" % date(c.expires) if c.expires else "", c.serial[-6:])
               for c in certs]
@@ -129,7 +135,7 @@ def shared(ctx):
         try:
             device.result()
         except portal_mod.PortalError as e:
-            raise InstallError("Apple wouldn't register this iPhone (%s)." % e)
+            raise refused(e, "Apple wouldn't register this iPhone (%s)." % e)
         return Shared(cert.result(), app_ids.result())
 
 
@@ -258,7 +264,7 @@ def sign(ctx, sh, ipa_path, build, record):
             if e.code in (9120, 9401) or "maximum" in e.message.lower():
                 raise InstallError("Apple has no App ID left for %s this week (%s). Wait for one to expire."
                                    % (main.name, e))
-            raise InstallError("Apple refused the App ID %s (%s)." % (main_new, e))
+            raise refused(e, "Apple refused the App ID %s (%s)." % (main_new, e))
         log("install: new App ID %s" % app_id.identifier)
         sh.app_ids.append(app_id)
 
@@ -269,8 +275,8 @@ def sign(ctx, sh, ipa_path, build, record):
             ctx.portal.add_capability(team, app_id, INCREASED_MEMORY)
             log("install: Increased Memory Limit on %s" % app_id.identifier)
         except portal_mod.PortalError as e:
-            if memory == REQUIRED:
-                raise InstallError("Apple refused Increased Memory Limit, which %s needs (%s)." % (main.name, e))
+            if memory == REQUIRED or isinstance(e, portal_mod.Lost):
+                raise refused(e, "Apple refused Increased Memory Limit, which %s needs (%s)." % (main.name, e))
             log("install: Increased Memory Limit left out: %s" % e)
     group = None if madeira else (
         "group.com.SideStore.SideStore.%s" % team if special == SIDESTORE_LC else "group.%s" % main_new)
@@ -283,13 +289,15 @@ def sign(ctx, sh, ipa_path, build, record):
                 grouped = ctx.portal.assign_group(team, app_id, group_id)
             else:
                 log("install: the team refuses app groups")
+        except portal_mod.Lost:
+            raise           # not without its group, for a connection that dropped
         except portal_mod.PortalError as e:
             log("install: app group %s: %s" % (group, e))
     ctx.status("Getting the profile for %s" % main.name)
     try:
         profile = ctx.portal.profile(team, app_id)
     except portal_mod.PortalError as e:
-        raise InstallError("Apple wouldn't issue a provisioning profile for %s (%s)." % (main.name, e))
+        raise refused(e, "Apple wouldn't issue a provisioning profile for %s (%s)." % (main.name, e))
     p = bundle.profile_plist(profile)
     expires = _unix(p.get("ExpirationDate"))
     entitlements = p.get("Entitlements")
@@ -447,7 +455,7 @@ def refresh_profile(ctx, session, sh, entry):
     try:
         profile = ctx.portal.profile(ctx.team.id, app_id)
     except portal_mod.PortalError as e:
-        raise InstallError(str(e))
+        raise refused(e, str(e))
     p = bundle.profile_plist(profile)
     if not any(c == sh.cert.der for c in p.get("DeveloperCertificates") or []):
         raise InstallError("the new profile doesn't list its certificate")

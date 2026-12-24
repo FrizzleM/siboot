@@ -225,6 +225,8 @@ def steps_for(build):
 
 def sign_failure(e):
     """A signing failure, with SideInstaller's guide for it when there's one."""
+    if isinstance(e, portal_mod.Lost):
+        return Failure(e.words(" while signing the app"))
     m = str(e).lower()
     if "app id" in m and ("all 10" in m or "no app id left" in m):
         guide = {"title": "Out of App IDs", "action": None, "steps": [
@@ -1016,6 +1018,8 @@ class App:
                 try:
                     self.apple_pair = gsa.resume()
                     return self.apple_pair
+                except (gsa.Offline, gsa.Unreachable):
+                    raise           # a password wouldn't get there either
                 except Exception as e:
                     log("apple: the saved sign-in didn't work (%s); asking for the password" % e)
             answer = self.ask("signin", "Sign in with your Apple ID", "Your password goes only to Apple and is "
@@ -1080,7 +1084,7 @@ class App:
             identifier, adi_pb, server = a.keychain_id, a.adi_pb, a.server
         if not adi_pb:
             return None
-        servers = [server] + [s for s in anisette.SERVERS if s != server and "win." not in s]
+        servers = anisette.same_kind(server)
         try:
             data = p12.pkcs12(cert.der, cert.key, cert.machine_id, "siboot")
         except Exception as e:
