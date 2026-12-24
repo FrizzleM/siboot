@@ -7,7 +7,7 @@
 **SideInstaller from a terminal. Sideload straight from your iPhone. No PC, no certificate.**
 
 [![Install](https://img.shields.io/badge/Install-siboot-2ea44f?style=for-the-badge)](#how-to-use-it)
-[![Version](https://img.shields.io/badge/version-2.4.0-2669ed?style=for-the-badge)](ashell#whats-been-tested)
+[![Version](https://img.shields.io/badge/version-2.5.0-2669ed?style=for-the-badge)](ashell#whats-been-tested)
 [![Platform](https://img.shields.io/badge/platform-iOS%2027%2B-lightgrey?style=for-the-badge&logo=apple)](#requirements)
 [![Runs in](https://img.shields.io/badge/runs%20in-a--Shell-orange?style=for-the-badge)](https://apps.apple.com/app/id1473805438)
 
@@ -52,7 +52,8 @@ SideInstaller draws itself, with SideInstaller's tools:
 - **My apps** shows what siboot installed and how many days each has left, and refreshes them;
   `siboot refresh` does it from a Shortcut ([how](ashell#refreshing-from-shortcuts)).
 - **Tools:** the pairing file (export it, or hand it to SideStore, LiveContainer, StikDebug and the
-  rest), JIT, certificates, entitlements, every sideloaded app on the iPhone, and app sources.
+  rest), JIT, certificates ([one for two devices](ashell#one-certificate-on-two-devices), too),
+  entitlements, every sideloaded app on the iPhone, and app sources, with the versions your iOS runs.
 
 And because it's open source, you don't have to take my word for any of it: everything it does is in
 this repository.
@@ -110,8 +111,9 @@ The full walkthrough, every tab, and how it works inside a-Shell are in
 
 The install line falls back to jsDelivr when `raw.githubusercontent.com` doesn't answer. iOS runs one
 VPN at a time, so siboot downloads the app first, over whatever VPN you have on, and only then asks
-you to turn on Loopback (with a pairing file that needs no VPN, yours stays on). It keeps each
-download, so later installs work even when GitHub can't be reached.
+you to turn on Loopback (with a pairing file that needs no VPN, yours stays on). Where Apple is only
+reached through your VPN too, **Pause to switch VPNs** in Settings waits for you to switch. siboot
+keeps each download, so later installs work even when GitHub can't be reached.
 [Details](ashell#where-github-is-blocked).
 
 ## What it installs
