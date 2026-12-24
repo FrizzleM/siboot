@@ -29,6 +29,9 @@ from siboot.pairing import announcer, flow, identity, mdns, netinfo, opack, siph
 ORACLE = os.environ.get("ORACLE")
 LOOP = {"wifi": {"iface": "lo", "addr": "127.0.0.1", "mask": "255.0.0.0", "broadcast": "127.255.255.255",
                  "ifindex": 1}, "vpn": None, "v6": None, "inets": [], "inet6s": []}
+# A Wi-Fi that runs IPv6 alone, on lo0: ::1 stands in for the address it hands out.
+LOOP6 = {"wifi": None, "wifi6": {"iface": "lo0", "addrs": ["::1"], "ifindex": 0}, "vpn": None, "v6": None,
+         "inets": [], "inet6s": [("lo0", "::1")]}
 
 
 def oracle(*args):
@@ -57,13 +60,13 @@ except OSError:
 
 
 class Responder(threading.Thread):
-    """Gets what is sent to 127.0.0.1:5353, as mDNSResponder does."""
+    """Gets what is sent to 127.0.0.1:5353 (or [::1]:5353), as mDNSResponder does."""
 
-    def __init__(self):
+    def __init__(self, family=socket.AF_INET):
         super().__init__(daemon=True)
-        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock = socket.socket(family, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self.sock.bind(("", mdns.PORT))
+        self.sock.bind(("127.0.0.1" if family == socket.AF_INET else "::1", mdns.PORT))
         self.sock.settimeout(0.2)
         self.heard = []
         self.stop = False
@@ -206,6 +209,38 @@ class Pairing(unittest.TestCase):
         a = announcer.Announcer(self.dir, net_info={"wifi": None})
         self.assertFalse(a.start())
         self.assertEqual(a.state, "failed")
+        self.assertIn("join Wi-Fi", flow._why(a.error))
+
+    def test_a_wifi_that_runs_ipv6_alone(self):
+        """Announced at its IPv6 address, which Settings dials; nothing of the
+        address in the log."""
+        heard, logged = Responder(socket.AF_INET6), []
+        heard.start()
+        a = announcer.Announcer(self.dir, "siboot", net_info=LOOP6, on_log=logged.append)
+        try:
+            self.assertTrue(a.start(), a.error)
+            self.assertEqual([w.id for w in a.ways], ["uni6-global"], "lo0 gives no link-local one here")
+            wait(lambda: 120 in heard.ttls("siboot"), "the announcement")
+            kinds = [r[2] for r in mdns.parse(heard.heard[0])[2]]
+            self.assertEqual((kinds.count(mdns.A), kinds.count(mdns.AAAA)), (0, 1))
+            result = mock_device.pair("::1", a.ann.port, lambda: wait(lambda: a.code, "the code") or a.code)
+            self.assertEqual(result["identifier"], a.identity.identifier)
+            wait(lambda: a.state == "paired", "paired")
+            a.wait(5)
+            wait(lambda: 0 in heard.ttls("siboot"), "the goodbye")
+            # One left announced by a run that ended at once is withdrawn too.
+            a._remember()
+            heard.heard.clear()
+            announcer.Announcer(self.dir, "Other", net_info=LOOP6).sweep()
+            wait(lambda: 0 in heard.ttls("siboot"), "the goodbye at the next start")
+        finally:
+            a.stop()
+            heard.stop = True
+            heard.sock.close()
+        text = "\n".join(logged)
+        self.assertIn("AAAA (this Wi-Fi runs IPv6 alone)", text)
+        self.assertIn("connected from an IPv6 address", text)
+        self.assertNotIn("::1", text)
 
     def made_again(self, port, listener, first_ways):
         """New sockets, the same name on the same port, and the device still pairs."""
@@ -331,7 +366,7 @@ class Flow(unittest.TestCase):
             code = next(v for k, v in events if k == "code")[0]
             self.assertIn("error", d.finish("000000" if code != "000000" else "111111"))
             d.close()
-            wait(lambda: ("wrong", 2) in events, "wrong")
+            wait(lambda: ("wrong", 4) in events, "wrong")
             mock_device.pair("127.0.0.1", port, lambda: wait(
                 lambda: [v for k, v in events if k == "code"][-1][1] == 2, "the second code")
                 or [v for k, v in events if k == "code"][-1][0])
@@ -339,6 +374,23 @@ class Flow(unittest.TestCase):
         events, out = self.run_flow(device)
         self.assertNotIn("error", out)
         self.assertEqual([k for k, _ in events], ["waiting", "code", "wrong", "code", "paired"])
+
+    def test_five_wrong_codes_end_it(self):
+        def device(port, events):
+            for n in range(1, flow.TRIES + 1):
+                d = mock_device.Device("127.0.0.1", port)
+                d.start()
+                wait(lambda: [v for k, v in events if k == "code"][-1:] and
+                     [v for k, v in events if k == "code"][-1][1] == n, "code %d" % n)
+                code = [v for k, v in events if k == "code"][-1][0]
+                self.assertIn("error", d.finish("000000" if code != "000000" else "111111"))
+                d.close()
+                wait(lambda: ("wrong", flow.TRIES - n) in events, "wrong %d" % n)
+
+        events, out = self.run_flow(device)
+        self.assertNotIn("record", out)
+        self.assertIn("5 times in a row. It isn't your iPhone's passcode", out["error"])
+        self.assertEqual([v for k, v in events if k == "wrong"], [4, 3, 2, 1, 0])
 
     def test_a_suspension_is_told(self):
         clock = Clock()
@@ -467,6 +519,22 @@ class Ways(unittest.TestCase):
         self.assertEqual(d["bc-subnet"], [("192.168.1.255", port)])
         self.assertEqual(d["uni6"], [("fe80::1", port, 0, 16)])
         self.assertEqual(d["uni6-global"], [("2a02::99b", port, 0, 0)])
+        self.assertEqual(net.ways(ways.DEFAULT), list(ways.DEFAULT), "IPv6 beside IPv4 changes nothing")
+
+    def test_a_wifi_that_runs_ipv6_alone(self):
+        info = {"wifi": None, "wifi6": {"iface": "en0", "addrs": ["2a02::99b"], "ifindex": 16}, "v6": "fe80::1",
+                "inet6s": [("en0", "fe80::1%en0"), ("en0", "2a02::99b")]}
+        net = ways.Net(info)
+        self.assertEqual((net.ip, net.joined, net.ways(ways.DEFAULT)), (None, True, ["uni6", "uni6-global"]))
+        self.assertEqual([ways.Way(net, w).destinations() for w in ways.IPV6_ONLY],
+                         [[("fe80::1", mdns.PORT, 0, 16)], [("2a02::99b", mdns.PORT, 0, 0)]])
+        self.assertNotIn("2a02", net.described())
+        self.assertFalse(ways.Net({"wifi": None}).joined)
+
+    def test_no_public_address_in_the_log(self):
+        self.assertEqual([ways.for_log((a, 5)) for a in ("192.168.1.42", "::ffff:192.168.1.42",
+                                                         "fe80::1c2:3ff:fe4a:5b6c%en0", "2607:fb90:1234:5678::9")],
+                         ["192.168.1.42", "192.168.1.42", "fe80::1c2:3ff:fe4a:5b6c", "an IPv6 address"])
 
 
 class PointerTarget(unittest.TestCase):

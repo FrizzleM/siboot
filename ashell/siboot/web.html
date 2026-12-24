@@ -191,7 +191,7 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .error { color: var(--negative); font-size: 15px; overflow-wrap: anywhere; }
 .footer { text-align: center; color: var(--muted); font-size: 12px; padding-top: 8px; }
 .req { display: flex; gap: 12px; align-items: flex-start; }
-.req .icon { width: 26px; height: 26px; margin-top: 1px; }
+.req > .icon { width: 26px; height: 26px; margin-top: 1px; }
 .req .text { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 
 .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
@@ -689,8 +689,17 @@ const ui = {
   route: 'install', settings: false, picker: false, advanced: false,
   link: '', sourceUrl: '', anisetteUrl: '',
   caps: new Set(RECOMMENDED), appId: null, versionsAsked: null,
-  log: null, local: null, localId: 0, upload: null, runPopup: false, loaded: {}, importing: false,
+  log: null, local: null, localId: 0, upload: null, runPopup: false, loaded: {}, importing: false, backupFor: 0,
 };
+
+// How siboot gets to this iPhone, in the words every place uses (SideInstaller's ConnectionHelp): with a pairing file
+// that needs no VPN (`device.direct`), over Wi-Fi or Personal Hotspot, and over the backup connection only when that
+// didn't work; with any other, over Wi-Fi with Loopback on.
+const TRY_OTHER = 'Try the other network first: Personal Hotspot if you’re on Wi-Fi, or Wi-Fi if you’re on Personal Hotspot.';
+const WHY_LOOPBACK = 'iOS only lets siboot connect to this iPhone through a loopback VPN. You set it up once.';
+const reachText = d => ({direct: 'Ready', backup: d.direct ? 'Backup connection on' : 'Ready',
+                         network: d.direct ? 'No Wi-Fi or hotspot' : 'Wi-Fi off', loopback: 'Loopback is off',
+                         failed: 'Couldn’t connect'})[d.reach] || 'Not checked';
 
 const busy = () => !!(S && (S.run.running || (S.task && S.task.running)));
 /** The app siboot runs in, as the iPhone names it (Files, Settings): a-Shell or a-Shell mini. */
@@ -766,7 +775,8 @@ setInterval(ping, 45000);
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return;
   ping(); pollSoon(); repaint();
-  if (ui.local && ui.local.closeWhenOn) act('check', null, true);
+  // Back from Settings or WireGuard: what's on may have changed.
+  if (S && !busy()) act('check', {backup: !!(ui.local && ui.local.closeWhenOn)}, true);
 });
 // Hidden: another app came in front (siboot knows then that the app it opened did).
 const hidden = () => { try { navigator.sendBeacon('api/hidden'); } catch (e) { /* no beacon */ } };
@@ -815,11 +825,12 @@ const PIP_GOOD = '#4cc38a', PIP_BAD = '#ff8a8e', PIP_SOFT = 'rgba(243,246,251,.7
 /** What the Picture in Picture shows: lines [text, px, colour, weight]. */
 function pipFace() {
   const L = (text, px, colour = '#f3f6fb', weight = 700) => [text, px, colour, weight];
-  const status = S ? (S.run.running ? S.run.status : (S.task && S.task.status) || '') : '';
   if (pipWanted === 'pair') {
     const code = S && S.pairing && S.pairing.code;
     if (code) return [L('Pairing code', 28, PIP_SOFT, 600), L(code.slice(0, 3) + ' ' + code.slice(3), 112)];
-    if (status.startsWith('Wrong code')) return [L('Wrong code', 60, PIP_BAD), L('Tap Pair with siboot again.', 26, '#f3f6fb', 500)];
+    if (S && S.pairing && S.pairing.left) {
+      return [L('That code didn’t match', 44, PIP_BAD), L('Tap Pair with siboot again for a new one.', 26, '#f3f6fb', 500)];
+    }
     if (S && !S.pairing) {
       return S.device.paired ? [L('✓ Paired', 76, PIP_GOOD), L('Go back to ' + APP() + '.', 26, PIP_SOFT, 500)]
                              : [L('Not paired', 56, PIP_BAD), L('See siboot for why.', 26, PIP_SOFT, 500)];
@@ -1032,16 +1043,16 @@ function render() {
     else if (r === 'tools') skeleton(['top', 'title', 'grid'], dir);
     else if (r === 'about') skeleton(['top', 'header', 'body', 'footer'], dir);
     else skeleton(['top', 'header', 'body'], dir);
-    autoload(r);
   }
+  if (entering || ui.reach !== S.device.reach) autoload(r);
   const J = JSON.stringify;
   const jobs = [];
   const fill = (name, sig, build) => jobs.push([slots[name], sig, build]);
   if (r === 'install') {
     fill('top', 'top', topBar);
-    fill('header', J([S.device, S.run.running]), installHeader);
+    fill('header', J([S.device, S.self_pair]), installHeader);
     fill('app', J([S.choice, S.builds, S.custom, S.run.running, taskFor('install'), ui.picker, ui.upload, busy()]), appCard);
-    fill('req', J([S.device.vpn, S.device.paired, S.self_pair, S.lockdown_works, S.run.running, busy()]), requirement);
+    fill('req', J([S.device, S.self_pair, S.run.running, busy(), ui.importing]), requirement);
     fill('surface', J([S.run, S.choice, S.custom, busy(), !!ui.upload, S.builds, ui.runPopup]), surface);
     fill('advanced', J([ui.advanced, S.choice, S.versions, S.builds, S.run.running]), advanced);
     fill('footer', 'footer', () => h('p', {class: 'footer'}, 'an app by Frizzle'));
@@ -1082,15 +1093,17 @@ function render() {
 const dataOf = id => ({apps: 'apps', certs: 'certs', pairing: 'targets', jit: 'jit_apps', entitlements: 'app_ids',
                        sources: 'catalog'})[id];
 
-/** A tool's list is read when its page opens, once, when that needs no question. */
+/** A tool's list is read when its page opens, once, when that needs no question: this iPhone's while it's in reach
+ *  (SideInstaller's readsDeviceQuietly), else as soon as it is. */
 function autoload(r) {
+  ui.reach = S.device.reach;
   if (ui.loaded[r] || busy()) return;
-  const d = S.device, a = S.account;
+  const a = S.account, near = S.device.paired && !['network', 'loopback', 'failed'].includes(S.device.reach);
   // `auto`: not a tap, so on mobile data alone it doesn't ask for Mobile Data Mode (and isn't run).
   const load = (action, when) => { if (when) { ui.loaded[r] = true; act(action, {auto: true}, true); } };
-  if (r === 'myapps' || r === 'tools/apps') load('apps', S.apps == null && d.paired);
-  if (r === 'tools/jit') load('jit_apps', S.jit_apps == null && d.paired);
-  if (r === 'tools/pairing') load('targets', S.targets == null && d.paired);
+  if (r === 'myapps' || r === 'tools/apps') load('apps', S.apps == null && near);
+  if (r === 'tools/jit') load('jit_apps', S.jit_apps == null && near);
+  if (r === 'tools/pairing') load('targets', S.targets == null && near);
   if (r === 'tools/certs') load('certs', S.certs == null && a.email);
   if (r === 'tools/entitlements') load('app_ids', S.app_ids == null && a.email);
 }
@@ -1123,10 +1136,12 @@ function drawTabbar() {
 
 function installHeader() {
   const d = S.device;
+  const known = d.paired && d.name ? d.name + (d.ios ? ' · iOS ' + d.ios : '') : '';
   let dot;
-  if (d.vpn === true && d.mobile) dot = dotLine('On mobile data', 'warning');
-  else if (d.vpn === true) dot = dotLine(d.paired && d.name ? d.name + (d.ios ? ' · iOS ' + d.ios : '') : 'Loopback on', 'positive');
-  else if (d.vpn === false) dot = dotLine('Loopback off', 'negative');
+  if (!d.paired && !S.self_pair) dot = dotLine('No pairing file yet', 'muted');
+  else if (d.reach === 'backup' && d.mobile) dot = dotLine('On mobile data', 'warning');
+  else if (d.reach === 'direct' || d.reach === 'backup') dot = dotLine(known || reachText(d), 'positive');
+  else if (d.reach) dot = dotLine(reachText(d), d.reach === 'network' ? 'warning' : 'negative');
   else dot = dotLine(d.paired ? 'Paired with ' + (d.name || 'this iPhone') : 'Not paired yet', 'muted');
   return brand('SibootLogo', 'siboot', dot);
 }
@@ -1204,19 +1219,33 @@ function upload(file) {
   x.send(file);
 }
 
+/** What to put right before an install: the pairing file below iOS 27 (which connection it takes depends on it), then
+ *  what this iPhone can't be reached without, as SideInstaller's ConnectionNote says it. Nothing while it's reached. */
 function requirement() {
   if (S.run.running) return null;
-  // Below iOS 27 a pairing file must be imported first (SideInstaller's pairing card).
-  const pairing = !S.self_pair && !S.device.paired && card(h('div', {class: 'req'}, icon('warn', 'negative'), h('div', {class: 'text'},
-    h('div', {class: 'strong'}, 'Import a pairing file'),
-    meta('iOS ' + S.this_ios + ' can’t pair with itself, so siboot connects with a pairing file made on a computer. ' + pairingFileHelp()),
-    h('div', {class: 'btns'}, importPairingButton({small: true})))));
-  const loopback = S.device.vpn === false && card(h('div', {class: 'req'}, icon('warn', 'negative'), h('div', {class: 'text'},
-    h('div', {class: 'strong'}, 'Turn on Loopback'),
-    meta('siboot reaches this iPhone through Loopback, a VPN in WireGuard.'),
-    h('div', {class: 'btns'}, secondary('Set up Loopback', loopbackLocal, {small: true, icon: 'link'}),
-      secondary('Check again', () => act('check', null, true), {small: true, icon: 'refresh'})))));
-  return [pairing, loopback].filter(Boolean);
+  const d = S.device;
+  const note = (ic, tone, title, text, ...buttons) => card(h('div', {class: 'req'}, icon(ic, tone), h('div', {class: 'text'},
+    h('div', {class: 'strong'}, title), meta(text), h('div', {class: 'btns'}, buttons))));
+  const again = secondary('Check again', () => act('check', {backup: true}, true), {small: true, icon: 'refresh'});
+  if (!S.self_pair && !d.paired) {
+    return note('warn', 'negative', 'Import a pairing file',
+      'iOS ' + S.this_ios + ' can’t pair with itself, so siboot connects with a pairing file made on a computer. ' + PAIRING_FILE,
+      importPairingButton({small: true}));
+  }
+  if (d.reach === 'network') {
+    return note('wifi', 'warning', 'Join Wi-Fi', d.direct
+      ? 'siboot connects to this iPhone over Wi-Fi. No Wi-Fi around? Turn on Personal Hotspot instead: nobody has to join it.'
+      : 'siboot connects to this iPhone over Wi-Fi. Join a network, then try again.', again);
+  }
+  if (d.reach === 'loopback') {
+    return note('link', 'warning', 'Turn on Loopback', WHY_LOOPBACK,
+      secondary('Set up Loopback', loopbackLocal, {small: true, icon: 'link'}), again);
+  }
+  if (d.reach === 'failed') {
+    return note('warn', 'negative', 'Couldn’t connect to this iPhone', TRY_OTHER,
+      d.backup && secondary('Use the backup connection', loopbackLocal, {small: true, icon: 'link'}), again);
+  }
+  return null;
 }
 
 function surface() {
@@ -1485,12 +1514,10 @@ function importPairing(file) {
   reader.readAsDataURL(file);
 }
 
-/** Where a pairing file comes from, for this iPhone's iOS. */
-function pairingFileHelp() {
-  return S.lockdown_works
-    ? 'Make it with idevice_pair (“Remote pairing” or “Lockdown”) or jitterbugpair; the one StikDebug or SideStore uses works too. Put it in Files, then import it here.'
-    : 'In idevice_pair on a computer, choose “Remote pairing”, click “Create”, then “Save to file…”. Put it in Files, then import it here.';
-}
+/** Where a pairing file comes from. One with a lockdown record needs no VPN; iLoader's has both records, so Loopback
+ *  works with it as the backup. */
+const PAIRING_FILE = 'On a computer, open iLoader, choose Manage Pairing File, then Export (idevice_pair’s “Lockdown” file and ' +
+                     'jitterbugpair’s work too). Put the file in Files, then import it here.';
 
 function pairingBody() {
   const d = S.device, t = S.targets, own = S.self_pair;
@@ -1507,7 +1534,9 @@ function pairingBody() {
           const j = await act('export_pairing');
           if (j.ok && j.file) offerFile(j.file);
         }, {icon: 'share'})),
-      !own && meta(pairingFileHelp())),
+      own ? !d.direct && meta('With a pairing file made on a computer (iLoader’s, or idevice_pair’s “Lockdown”), siboot connects ' +
+                              'with no VPN, over Wi-Fi or Personal Hotspot.')
+          : meta(PAIRING_FILE)),
     card(sectionTitle('share', 'Apps'),
       meta('Apps like SideStore and StikDebug need the pairing file.'),
       t == null ? h('div', {class: 'btns'}, secondary('Find apps', () => act('targets'), {disabled: busy() || !d.paired}))
@@ -1694,6 +1723,7 @@ function aboutBody() {
     card(sectionTitle('heart', 'Thanks to'), h('div', {class: 'rows'},
       credit('BariStore', 'The a-Shell engine (MIT)', 'https://github.com/barismd/BariStore'),
       credit('idevice', 'Device protocols (MIT)', 'https://github.com/jkcoxson/idevice'),
+      credit('ldprobe', 'The way to connect with no VPN', 'https://github.com/zhosix/ldprobe'),
       credit('StikDebug', 'JIT', 'https://github.com/StephenDev0/StikDebug'),
       credit('SideStore, LiveContainer, AltStore, Madeira', 'The apps siboot installs', null),
       credit('a-Shell', 'The terminal siboot runs in', 'https://github.com/holzschu/a-shell'))),
@@ -1773,17 +1803,23 @@ function settingsBody() {
     card(sectionTitle('phone', 'iPhone'),
       h('div', {class: 'rows'},
         kv('Paired', d.paired ? d.name || d.imported || 'Yes' : 'No'),
-        kv('Loopback', d.vpn == null ? 'Not checked' : d.vpn ? (d.via ? 'On · ' + d.via : 'On') : 'Off'),
+        (d.paired || S.self_pair) && kv('Connection', reachText(d)),
+        d.backup && kv(d.direct ? 'Backup connection' : 'Loopback',
+                       d.vpn == null ? 'Not checked' : d.vpn ? (d.via ? 'On · ' + d.via : 'On') : 'Off'),
         S.loopback.wireguard && S.loopback.wireguard.error && kv('WireGuard', 'Another app answers it'),
         (d.mobile || S.mobile.on) && kv('Mobile Data Mode', S.mobile.on ? 'On (beta)' : 'Offered when you start something'),
         kv('Developer Mode', d.devmode == null ? 'Not checked' : d.devmode ? 'On' : 'Off')),
+      (d.paired || S.self_pair) && meta(d.direct
+        ? 'siboot connects to this iPhone by itself, over Wi-Fi or Personal Hotspot.' +
+          (d.backup ? ' The backup connection is only for when that doesn’t work.' : '')
+        : 'siboot connects to this iPhone over Wi-Fi, with Loopback on. With a lockdown pairing file made on a computer, it needs no VPN.'),
       taskBox('settings'),
       h('div', {class: 'btns'},
         d.devmode !== true && secondary('Show Developer Mode in Settings', () => act('devmode_show'), {disabled: busy() || !d.paired}),
         d.devmode === false && secondary('Turn on Developer Mode', () => localPopup({title: 'Turn on Developer Mode?', ok: 'Turn on',
           message: 'Only works without a passcode. The iPhone restarts.', onok: () => act('devmode_on')}), {disabled: busy()}),
-        secondary('Check Loopback', () => act('check'), {disabled: busy()}),
-        secondary('Set up Loopback', loopbackLocal),
+        secondary('Check connection', () => act('check', {backup: true}), {disabled: busy()}),
+        d.backup && secondary(d.direct ? 'Backup connection' : 'Set up Loopback', loopbackLocal),
         d.paired && secondary('Forget pairing', () => localPopup({title: 'Forget the pairing?', ok: 'Forget', danger: true,
           message: S.self_pair ? 'siboot pairs again next time.' : 'siboot needs a pairing file imported again.',
           onok: () => act('forget_pairing')}), {danger: true, disabled: busy()}))),
@@ -1882,7 +1918,7 @@ function drawOverlay() {
     sig = shape = 'none';
     build = () => null;
   } else if (S.question) {
-    sig = JSON.stringify(S.question);
+    sig = JSON.stringify([S.question, ui.backupFor]);
     shape = 'q' + S.question.id;
     build = () => questionPopup(S.question);
   } else if (S.pairing) {
@@ -1967,6 +2003,7 @@ function questionPopup(q) {
                             secondary('Cancel', cancel)]});
   }
   if (q.kind === 'mobile') return mobilePopup(q);
+  if (q.kind === 'connection') return connectionPopup(q);
   if (q.kind === 'loopback') {
     return popup({icon: 'link', title: q.title, body: loopbackBody(q.waiting || 'Waiting for Loopback…'),
                   actions: secondary('Cancel', cancel)});
@@ -1989,11 +2026,15 @@ function pairingPopup() {
   const show = (offerPip() || (!pipWanted && !inPip())) &&
                secondary('Show Picture in Picture', () => startPip('pair'), {icon: 'out'});
   const away = stopped < 90 ? stopped + ' s' : Math.round(stopped / 60) + ' min';
-  return popup({art: 'PairingLogo', title: code ? 'Enter this code in Settings' : 'Waiting for Settings',
+  // Tries left after a wrong code, until Settings asks for the new one.
+  const left = S.pairing.left;
+  return popup({art: 'PairingLogo', title: code ? 'Enter this code in Settings' : left ? 'That code didn’t match' : 'Waiting for Settings',
     body: code ? [h('div', {class: 'bigcode', 'aria-label': 'Code ' + code.split('').join(' ')}, code.slice(0, 3) + ' ' + code.slice(3)),
                   h('p', {class: 'msg'}, 'It’s in the Picture in Picture too.')]
-               : [steps(['Open Settings › Privacy & Security › Developer Mode.', 'Tap Pair with siboot at the bottom.',
-                         'Enter your passcode, then the code shown here.']),
+               : [steps(left ? ['In Settings, tap Pair with siboot again.',
+                                'Type the new 6-digit code siboot shows you. It isn’t your iPhone’s passcode, and the old code no longer works.']
+                             : ['Open Settings › Privacy & Security › Developer Mode.', 'Tap Pair with siboot at the bottom.',
+                                'Enter your passcode, then the code shown here.']),
                   h('div', {class: 'dotline'}, spinner(), status || 'Waiting'),
                   // iOS stops a-Shell once its Picture in Picture is closed: Settings then has nothing to show.
                   stopped ? h('p', {class: 'error'}, 'iOS stopped ' + APP() + ' for ' + away + ' while you were away, so ' +
@@ -2020,7 +2061,7 @@ function mobilePopup(q) {
       body: [para(q.message, 'lead'), q.notes.map(n => para(n)),
              h('div', {class: 'tip'}, icon('wifi', 'positive'), h('span', null, q.tip))],
       actions: [primary(q.button, () => answer(q.id, true), {icon: 'airplane'}),
-                secondary('Use Wi-Fi Instead', () => answer(q.id, false), {icon: 'wifi'})]});
+                secondary(q.other, () => answer(q.id, false), {icon: 'wifi'})]});
   }
   const wait = q.waiting && h('div', {class: 'wait' + (q.waiting.startsWith('Airplane Mode is on') ? ' warning' : '')},
                               spinner(), h('span', null, q.waiting));
@@ -2029,38 +2070,70 @@ function mobilePopup(q) {
     actions: secondary('Cancel', cancel)});
 }
 
-// siboot reaches this iPhone through a VPN that hands its connections to
-// 10.7.0.1 back to it (session.py). LocalDevVPN did that, and it's gone from
-// the App Store: WireGuard does it now, with siboot answering it itself
-// (loopback.py).
+// ----------------------------------------------------------- the connection
+// With a pairing file that holds a lockdown record siboot reaches this iPhone with no VPN (session.py). Any other goes
+// through one that hands its connections to 10.7.0.1 back to it: LocalDevVPN did that, and it's gone from the App Store;
+// WireGuard does it now, with siboot answering it itself (loopback.py).
 
-/** The Turn on Loopback popup's body; `waiting`: what siboot waits for, when it's siboot's question. */
-function loopbackBody(waiting) {
-  const L = S.loopback;
+const waitLine = text => text && h('div', {class: 'wait' + (text.startsWith('Waiting') ? '' : ' warning')}, spinner(), h('span', null, text));
+
+/** What siboot waits for with a pairing file that needs no VPN (App.wait_for_way): a network to join or, once it didn't
+ *  connect there, the other one to try, then the backup connection, whose steps open in place. siboot closes it by
+ *  itself once one of them is there. */
+function connectionPopup(q) {
+  const cancel = secondary('Cancel', () => answer(q.id, null));
+  if (q.stage === 'network') {
+    return popup({icon: 'wifi', tone: 'warning', title: 'Join Wi-Fi', body: [
+      steps(['siboot connects to this iPhone over Wi-Fi. In the Settings app, open Wi-Fi and join a network.',
+             'No Wi-Fi around? In the Settings app, open Personal Hotspot and turn on “Allow Others to Join”. Nobody has to join it.',
+             'Come back to ' + APP() + '. siboot carries on by itself.']),
+      waitLine(q.waiting)], actions: cancel});
+  }
+  const open = q.backup && ui.backupFor === q.id;
+  const other = S.self_pair
+    ? 'If neither connects, pair this iPhone with itself in Tools › Pairing: siboot then connects through Loopback, a VPN.'
+    : 'If neither connects, import a pairing file exported from iLoader: siboot can use Loopback, a VPN, with that one.';
+  return popup({icon: 'warn', tone: 'negative', title: 'Couldn’t connect to this iPhone',
+    body: [h('p', {class: 'lead'}, TRY_OTHER), !q.backup && h('p', {class: 'msg'}, other), open && loopbackBody(null, true),
+           waitLine(q.waiting)],
+    actions: [q.backup && !open && secondary('Use the backup connection', () => { ui.backupFor = q.id; render(); }, {icon: 'link'}),
+              secondary('Try again', () => answer(q.id, 'again'), {icon: 'refresh'}), cancel]});
+}
+
+/** Loopback's steps (SideInstaller's LoopbackSetup). `waiting`: what siboot waits for, when it's siboot's question;
+ *  `after`: shown once this iPhone wasn't reached with no VPN. */
+function loopbackBody(waiting, after) {
+  const L = S.loopback, direct = S.device.direct;
   const save = async () => { const j = await act('save_wireguard'); if (j.ok) toast(j.message); };
   return [
-    h('p', {class: 'msg'}, 'siboot reaches this iPhone through a VPN that hands its connections back to it. ' +
-                           'LocalDevVPN did that, and it’s gone from the App Store: use WireGuard.'),
+    after ? h('p', {class: 'strong'}, 'Still not connecting? Use the backup connection:')
+          : h('p', {class: 'lead'}, direct ? 'You only need this when siboot can’t connect to this iPhone by itself.' : WHY_LOOPBACK),
+    h('p', {class: 'msg'}, (direct ? 'It goes through Loopback, a VPN you turn on in the free WireGuard app.'
+                                   : 'Loopback is a VPN you turn on in the free WireGuard app.') +
+                           ' It stays on this iPhone and carries only siboot’s connection, not your internet traffic.'),
     steps(['Get WireGuard from the App Store.',
            'Tap Save ' + L.conf + '. In WireGuard, tap +, then Create from file or archive, and pick it in On My iPhone › ' +
            APP() + ' › siboot.',
            'Turn on Loopback in WireGuard, then come back here.']),
     h('div', {class: 'btns'}, secondary('App Store', () => openLink(L.wireguard_store), {icon: 'out', small: true}),
       secondary('Save ' + L.conf, save, {icon: 'file', small: true})),
-    notes(['WireGuard works only while siboot runs, and stops in Airplane Mode, so Mobile Data Mode can’t use it.',
-           'Still have LocalDevVPN? Connecting it works too.']),
-    waiting && h('div', {class: 'wait' + (waiting.startsWith('Waiting') ? '' : ' warning')}, spinner(), h('span', null, waiting)),
+    notes(['Loopback works only on Wi-Fi, and only while siboot is open.',
+           'iOS runs one VPN at a time, so turning on Loopback turns off any other.',
+           'Still have LocalDevVPN? Connecting it works too.',
+           !direct && 'Have a computer? With a pairing file made there (iLoader’s, or idevice_pair’s “Lockdown”), siboot needs no VPN: ' +
+                      'import it in Tools › Pairing.'].filter(Boolean)),
+    waitLine(waiting),
   ];
 }
 
-/** Turn on Loopback from a tap (the Install tab, Settings). Opened while Loopback is off, it closes by itself once it's on. */
+/** Loopback's steps from a tap (the Install tab, Settings). Opened while it's off, they close by themselves once it's on. */
 function loopbackLocal() {
   const check = async () => {
     const j = await act('check', {now: true});
     if (j.ok && !j.on) toast(j.message, true);
   };
   localPopup({loopback: true, closeWhenOn: S.device.vpn !== true,
-    build: () => popup({icon: 'link', title: 'Turn on Loopback', body: loopbackBody(null),
+    build: () => popup({icon: 'link', title: S.device.direct ? 'Backup connection' : 'Turn on Loopback', body: loopbackBody(null),
       actions: [primary('Check again', check, {icon: 'refresh'}), secondary('Close', closeLocal)]})});
 }
 
@@ -2131,8 +2204,8 @@ poll();
 ping();
 act('check', null, true);
 setInterval(() => { if (S && !document.hidden && ui.route === 'install' && !busy()) act('check', null, true); }, 30000);
-// While Turn on Loopback is open, it's checked often: it closes once Loopback answers.
-setInterval(() => { if (S && !document.hidden && ui.local && ui.local.closeWhenOn && !busy()) act('check', null, true); }, 3000);
+// While Loopback's steps are open, it's checked often: they close once it answers.
+setInterval(() => { if (S && !document.hidden && ui.local && ui.local.closeWhenOn && !busy()) act('check', {backup: true}, true); }, 3000);
 })();
 </script>
 </body>

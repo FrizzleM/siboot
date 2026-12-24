@@ -32,17 +32,35 @@ NEEDS_PAIRING_FILE = ("iOS %s can't pair with itself: that needs iOS 27. Import 
                       "in Tools › Pairing.")
 IMPORTED_REFUSED = ("This iPhone doesn't take the pairing file you imported (%s): it's for another iPhone, or this "
                     "one was erased or its computers' trust reset since. Make a new one on a computer and import it.")
+# A file with a lockdown record needs no VPN; iLoader's has both records, so
+# Loopback works with it as the backup on every iOS.
 IMPORT_GUIDE = {"title": "Import a pairing file", "action": ["Open Tools › Pairing", "#tools/pairing"], "steps": [
-    "On a computer, open idevice_pair with this iPhone plugged in and unlocked.",
-    "Choose “Remote pairing” (iOS 26.4 and later need it; “Lockdown” works below), click “Create”, then "
-    "“Save to file…”. A jitterbugpair or StikDebug pairing file works below iOS 26.4 too.",
+    "On a computer, open iLoader with this iPhone plugged in and unlocked.",
+    "Choose Manage Pairing File, then Export. (No iLoader? idevice_pair's “Lockdown” file and jitterbugpair's work "
+    "too.)",
     "Put the file in Files on this iPhone (AirDrop, iCloud Drive).",
     "In siboot, open Tools › Pairing and tap Import pairing file."]}
+# From iOS 27 on a refused file isn't replaced behind the user's back: one
+# with a lockdown record needs no VPN, and pairing this iPhone with itself does.
+NEW_FILE_GUIDE = {"title": "Import a new pairing file", "action": ["Open Tools › Pairing", "#tools/pairing"], "steps": [
+    "Make a new pairing file on the computer, and import it in Tools › Pairing.",
+    "No computer around? Tap Pair again there: this iPhone pairs with itself, and siboot connects through Loopback."]}
 BUSY = "siboot is busy. Try again when it’s done."
 PAIRING_NEEDS_WIFI = ("Pairing needs Wi-Fi: siboot shows itself to Settings over Wi-Fi. Join Wi-Fi and pair once; "
                       "after that, Mobile Data Mode (beta) works on mobile data.")
 # Under the Turn on Loopback popup while nothing answers.
 WAITING_LOOPBACK = "Waiting for Loopback…"
+# Under the popup of a pairing file that needs no VPN (App.wait_for_way).
+WAITING_NETWORK = "Waiting for Wi-Fi or Personal Hotspot…"
+WAITING_OTHER = "Waiting for another network…"
+WAITING_BACKUP = "Waiting for another network, or for Loopback…"
+# A popup's Try again (App.hold).
+AGAIN = "again"
+# At most this long for a tunnel with no VPN at one address: its own limit
+# (lockdown.DIRECT_LIMIT) ends it well before.
+DIRECT_BOUND = 20
+# How this iPhone is reached (reach_of).
+DIRECT, BACKUP, NETWORK, LOOPBACK, FAILED_HERE = "direct", "backup", "network", "loopback", "failed"
 
 
 def route_guide(why):
@@ -72,9 +90,36 @@ class Cancelled(Failure):
 
 def unpaired_device():
     """What the page knows of the iPhone before a pairing. `imported`: the
-    pairing file's name when siboot connects with one imported."""
-    return {"paired": False, "name": "", "udid": "", "model": "", "ios": "", "devmode": None, "vpn": None,
-            "via": None, "mobile": None, "imported": ""}
+    pairing file's name when siboot connects with one imported. `reach`: how
+    it's reached now (reach_of), None before the first look."""
+    return dict({"paired": False, "name": "", "udid": "", "model": "", "ios": "", "devmode": None, "vpn": None,
+                 "via": None, "mobile": None, "imported": "", "reach": None}, **ways_of(None))
+
+
+def ways_of(record):
+    """How a pairing file (or none yet) connects, for the page: `direct`, with
+    no VPN (flow.opens_directly); `backup`, through the loopback on this iOS
+    (flow.backup_opens)."""
+    return {"direct": flow.opens_directly(record), "backup": record is None or flow.backup_opens(record)}
+
+
+def reach_of(direct, failed, backup, wifi, opens_directly):
+    """How things stand between siboot and this iPhone (SideInstaller's
+    Engine.reach). `direct`: it has an address of its own to dial with no
+    VPN, and `failed` when no tunnel opened there the last time; `backup`:
+    the loopback is on and opens a tunnel with this pairing file. DIRECT or
+    BACKUP: it connects that way. NETWORK: there's no Wi-Fi (nor, where the
+    file needs no VPN, a hotspot). LOOPBACK: the file connects only through
+    it, and it's off. FAILED_HERE: it didn't open on this network and the
+    backup isn't on; a Wi-Fi that gives no IPv4 address leaves only the
+    backup too."""
+    if direct and not failed:
+        return DIRECT
+    if backup:
+        return BACKUP
+    if not opens_directly:
+        return LOOPBACK if wifi else NETWORK
+    return FAILED_HERE if direct or wifi else NETWORK
 
 
 def not_paired():
@@ -171,7 +216,7 @@ def display_name(d):
 
 def steps_for(build):
     name = catalog.SHORT[build]
-    titles = {"network": "Connect the VPN", "pair": "Get pairing file", "connect": "Open the device link",
+    titles = {"network": "Check the connection", "pair": "Get pairing file", "connect": "Open the device link",
               "signin": "Sign in to Apple ID", "download": "Use your imported IPA" if build == catalog.CUSTOM
               else "Download %s" % name, "sign": "Sign the app",
               "install": "Install it" if build == catalog.CUSTOM else "Install %s" % name, "finish": "Finish setup"}
@@ -269,7 +314,7 @@ class App:
         record = flow.load_record()
         if record is not None:
             self.i["device"].update(paired=True, udid=record.peer.udid, name=record.peer.name,
-                                    model=record.peer.model, imported=record.imported or "")
+                                    model=record.peer.model, imported=record.imported or "", **ways_of(record))
         account = gsa.Account.load()
         if account is not None:
             self.i["account"]["email"] = account.email
@@ -316,8 +361,7 @@ class App:
                 "installed": [e.json() for e in entries], "downloads": downloads,
                 "anisette": anisette.chosen() or "", "anisette_servers": anisette.SERVERS,
                 "mobile": dict(i["mobile"]), "loopback": loopback.info(),
-                "self_pair": flow.can_self_pair(), "lockdown_works": flow.lockdown_works(),
-                "this_ios": ashell.ios_text(),
+                "self_pair": flow.can_self_pair(), "this_ios": ashell.ios_text(),
             }
 
     # ------------------------------------------------------------ popups
@@ -343,11 +387,13 @@ class App:
         return answer
 
     def hold(self, fields, poll, cancelled, every=0.4):
-        """Shows Mobile Data Mode's popup `fields` (a question of kind
-        "mobile") until `poll()` says True: it closes by itself, as the user
-        does what it says. A string `poll()` says is what it still waits
-        for, shown under it. Its Cancel (or the run's or the task's) raises
-        Cancelled(`cancelled`)."""
+        """Shows a popup `fields` (a question of kind "mobile" unless they
+        say) until `poll()` says True: it closes by itself, as the user does
+        what it says. A string `poll()` says is what it still waits for,
+        shown under it; a dict, fields that change. AGAIN when its Try again
+        was tapped. Its Cancel (or the run's or the task's) raises
+        Cancelled(`cancelled`). Meanwhile an install's step under way shows
+        as waiting for the user."""
         event = threading.Event()
         with self.lock:
             if self.stopped():
@@ -358,22 +404,38 @@ class App:
             self.i["question"] = dict({"id": qid, "kind": "mobile", "title": "", "message": "", "options": [],
                                        "steps": [], "notes": [], "button": "", "email": "", "waiting": None},
                                       **fields)
+        self._step_waits(True)
         try:
             while True:
                 now = poll()
                 if now is True:
-                    return
+                    return True
                 with self.lock:
                     q = self.i["question"]
                     if q and q["id"] == qid:
-                        q["waiting"] = now
+                        q.update(now if isinstance(now, dict) else {"waiting": now})
                 if event.wait(every) or self.stopped():
+                    with self.lock:
+                        said = self.answers.get(qid, [None, None])[1]
+                    if said == AGAIN and not self.stopped():
+                        return AGAIN
                     raise Cancelled(cancelled)
         finally:
             with self.lock:
                 self.answers.pop(qid, None)
                 if self.i["question"] and self.i["question"]["id"] == qid:
                     self.i["question"] = None
+            self._step_waits(False)
+
+    def _step_waits(self, waits):
+        """The install's step under way, shown as waiting for the user while a
+        popup asks for something, and under way again after it."""
+        was, now = (ACTIVE, WAITING) if waits else (WAITING, ACTIVE)
+        with self.lock:
+            if self.i["run"]["running"]:
+                for s in self.i["run"]["steps"]:
+                    if s["state"] == was:
+                        s["state"] = now
 
     def answer(self, qid, value):
         with self.lock:
@@ -539,13 +601,32 @@ class App:
 
     # ------------------------------------------------------------ the device
 
-    def check_network(self):
-        """The header's tunnel dot: Wi-Fi and Loopback checked in the
-        background, unless an install or a task is using them."""
+    def check_network(self, backup=False):
+        """The header's dot: how this iPhone is reached (`reach_of`), looked at
+        in the background, unless an install or a task is using it. While
+        it's reached with no VPN the loopback isn't asked about, unless
+        `backup` (its own steps are open): each miss takes a second or more
+        and is logged."""
         if self.busy():
             return
 
-        threading.Thread(target=lambda: self.note_route(session_mod.route()), daemon=True, name="route").start()
+        def look():
+            if backup or not self.direct_ready():
+                self.note_route(session_mod.route())
+
+        threading.Thread(target=look, daemon=True, name="route").start()
+
+    def direct_ready(self):
+        """Whether this iPhone is reached with no VPN as things are, kept for
+        the page when it is."""
+        with self.lock:
+            opens = self.i["device"]["direct"]
+        ways = session_mod.direct_endpoints() if opens else []
+        if not ways or session_mod.direct_failed(ways):
+            return False
+        with self.lock:
+            self.i["device"].update(reach=DIRECT, mobile=False)
+        return True
 
     def note_route(self, why):
         """What a route check found, for the header and Tools: whether the
@@ -556,7 +637,31 @@ class App:
         via = session_mod.loopback_kind() if up and not session_mod.override_endpoint() else None
         with self.lock:
             self.i["device"].update(vpn=up, via=via, mobile=why == session_mod.MOBILE_DATA)
+        self.note_reach(why in (None, session_mod.MOBILE_DATA))
         return why
+
+    def note_reach(self, carries):
+        """Keeps how this iPhone is reached now, for the page (`reach_of`).
+        `carries`: whether the loopback is on and carries a tunnel here."""
+        with self.lock:
+            opens, backup = self.i["device"]["direct"], self.i["device"]["backup"]
+        ways = session_mod.direct_endpoints() if opens else []
+        links = netinfo.links()
+        reach = reach_of(bool(ways), session_mod.direct_failed(ways), carries and backup,
+                         links.wifi or not links.known, opens)
+        with self.lock:
+            self.i["device"]["reach"] = reach
+        return reach
+
+    def backup_on(self, tries=1):
+        """Whether the loopback is on and carries a tunnel here: not through
+        WireGuard on mobile data alone, where iOS refuses the dial and
+        Mobile Data Mode can't help (SideInstaller's backupWorksHere)."""
+        if session_mod.override_endpoint():
+            return True
+        if not session_mod.vpn_up(tries=tries, quiet=True):
+            return False
+        return not (netinfo.links().mobile_only and session_mod.loopback_kind() == session_mod.WIREGUARD)
 
     def check_route(self):
         why = self.note_route(session_mod.route())
@@ -591,6 +696,51 @@ class App:
             return WAITING_LOOPBACK if why == session_mod.NO_VPN else why
 
         self.hold(dict(kind="loopback", title="Turn on Loopback"), poll, cancelled)
+
+    def wait_for_way(self, record, tried):
+        """With a pairing file that needs no VPN, once no tunnel opened from
+        `tried` (or there was nowhere to dial) and the backup connection isn't
+        on: a popup says what to turn on, another network first, and closes
+        by itself as soon as there's something new to try: an address siboot
+        didn't just dial, or the backup. Its Try again dials the same ones.
+        The addresses to dial then, [] when it's the backup that came on.
+        Where nothing can be asked (a page's own load, `siboot refresh`
+        without the page), NoRoute says it."""
+        backup = flow.backup_opens(record)
+        reach = self.note_reach(False)
+        if not self.mobile.can_ask():
+            raise session_mod.NoRoute(session_mod.NO_NETWORK if reach == NETWORK else
+                                      session_mod.NOT_REACHED_BACKUP if backup else session_mod.NOT_REACHED)
+        log("device: %s; waiting for %s%s" % (
+            "nothing to connect over (%s)" % netinfo.links().summary() if reach == NETWORK
+            else "no connection opened with no VPN here",
+            "Wi-Fi or Personal Hotspot" if reach == NETWORK else "another network",
+            ", or for the backup connection" if backup else ""))
+        started, found, bare = time.monotonic(), [], [None]
+
+        def poll():
+            now, waited = session_mod.direct_endpoints(), time.monotonic() - started
+            new = [w for w in now if w not in tried]
+            if new:
+                log("device: on %s after %.0f s" % (netinfo.network_name(new[0].iface), waited))
+                found.extend(new + [w for w in now if w in tried])
+                return True
+            if backup and self.backup_on():
+                log("device: the backup connection is on after %.0f s" % waited)
+                return True
+            stage = FAILED_HERE if tried else NETWORK
+            if not tried and not now and netinfo.links().wifi:
+                # Joined, with no IPv4 address yet: a moment for one, then only the backup is left.
+                bare[0] = bare[0] or time.monotonic()
+                stage = FAILED_HERE if time.monotonic() - bare[0] > 8 or reach == FAILED_HERE else NETWORK
+            said = WAITING_NETWORK if not now else WAITING_BACKUP if backup else WAITING_OTHER
+            if backup and session_mod.not_up_why() == session_mod.WIREGUARD_TAKEN:
+                said = session_mod.WIREGUARD_TAKEN
+            return {"stage": stage, "waiting": said}
+
+        again = self.hold(dict(kind="connection", stage=NETWORK if reach == NETWORK else FAILED_HERE, backup=backup),
+                          poll, self.mobile.action().cancelled)
+        return session_mod.direct_endpoints() if again == AGAIN else found
 
     def ensure_loopback(self):
         """Before a new tunnel, in what the user started: the Turn on
@@ -644,19 +794,83 @@ class App:
                 d.update(devmode=dm, paired=True, udid=field("UniqueDeviceID", "UniqueDeviceID") or s.udid,
                          name=field("DeviceName", "DeviceName") or record.peer.name,
                          model=field("ProductType", "ProductType") or record.peer.model,
-                         ios=field("ProductVersion", "OSVersion"), imported=record.imported or "")
+                         ios=field("ProductVersion", "OSVersion"), imported=record.imported or "",
+                         **ways_of(record))
             # What JIT's choice needs (TXM or not): the model and iOS, as RSD says them.
             self.facts = {k: s.properties.get(k) for k in ("ProductType", "OSVersion")}
             self.session = s
             return s
 
     def _dial(self, record, kept=False):
-        """A new tunnel, with the loopback on (`ensure_loopback`) and through
-        Mobile Data Mode on mobile data alone: it asks for Airplane Mode
-        first (`mobile.prepare`), and once more when mobile data came back
-        between the route check and the dial. `kept`: the tunnel kept from
-        Airplane Mode has closed. A JIT session's own tunnel is dialled the
-        same way (jit.enable)."""
+        """A new tunnel. With a pairing file that holds a lockdown record it
+        opens with no VPN, on Wi-Fi or Personal Hotspot (`_open_direct`), and
+        the loopback is only the backup, where it takes the file: used when
+        that doesn't open, and first where it didn't the last time. While
+        neither is there, a popup asks for one (`wait_for_way`). Any other
+        file opens it through the loopback alone (`_dial_loopback`). The
+        order SideInstaller goes by (DeviceConnection.connect). A JIT
+        session's own tunnel is dialled the same way (jit.enable). `kept`:
+        the tunnel siboot kept has closed."""
+        if not flow.opens_directly(record) or session_mod.override_endpoint():
+            return self._dial_loopback(record, kept)
+        backup, ways, said = flow.backup_opens(record), session_mod.direct_endpoints(), None
+        if backup and session_mod.direct_failed(ways) and self.backup_on():
+            log("device: no connection opened with no VPN on this network before, and the backup connection is on: "
+                "using that first")
+            try:
+                return self._dial_loopback(record, kept)
+            except session_mod.OpenError as e:
+                log("device: the backup connection didn't open (%s); trying with no VPN" % e)
+                said = e
+        while True:
+            try:
+                s = self._open_direct(record, ways)
+            except session_mod.NotPaired:
+                if record.host is None:
+                    raise
+                log("device: lockdownd doesn't know this file's lockdown record; trying its RemotePairing one, "
+                    "through Loopback")
+                return self._dial_loopback(record, kept)
+            if s is not None:
+                return s
+            if said is not None:
+                raise said
+            if backup and self.backup_on(tries=2):
+                log("device: using the backup connection")
+                return self._dial_loopback(record, kept)
+            ways = self.wait_for_way(record, ways)
+
+    def _open_direct(self, record, ways):
+        """A tunnel with no VPN: this iPhone's own lockdownd at each of its
+        addresses `ways` in turn. None when it opens at none of them (kept,
+        for what's dialled first the next time and what the page says).
+        Raises NotPaired when lockdownd doesn't know the file's record:
+        another network wouldn't change that."""
+        for way in ways:
+            self.check_cancel()
+            network = netinfo.network_name(way.iface)
+            try:
+                s = _bounded(lambda way=way: session_mod.Session(record, way), DIRECT_BOUND, "no answer")
+            except session_mod.NotPaired:
+                raise
+            except session_mod.OpenError as e:
+                log("device: no connection over %s (%s) with no VPN: %s" % (network, way.iface, e))
+                continue
+            session_mod.direct_ended(True)
+            self.mobile.leave("Connected over %s with no VPN" % network)
+            with self.lock:
+                self.i["device"].update(reach=DIRECT, mobile=False)
+            return s
+        if ways:
+            session_mod.direct_ended(False, ways)
+        return None
+
+    def _dial_loopback(self, record, kept=False):
+        """A new tunnel through the loopback, turned on first
+        (`ensure_loopback`), and through Mobile Data Mode on mobile data
+        alone: it asks for Airplane Mode first (`mobile.prepare`), and once
+        more when mobile data came back between the route check and the dial.
+        `kept`: the tunnel kept from Airplane Mode has closed."""
         for attempt in (1, 2):
             self.ensure_loopback()
             self.mobile.prepare(again=kept and attempt == 1 and self.mobile.on)
@@ -678,7 +892,7 @@ class App:
         return s
 
     def _open_session(self, record):
-        """A new tunnel to the iPhone. Looking for its pairing service can take
+        """A new tunnel through the loopback. Looking for the pairing service can take
         a minute or more (session.endpoint: the saved port, 49152, mDNS, then
         every dynamic port): the install or task shows how far, and can be
         cancelled, so that isn't bounded; the tunnel then has 45 s. A bound
@@ -715,7 +929,9 @@ class App:
         try:
             return self.device()
         except session_mod.NotPaired:
-            raise Failure(not_paired())
+            record = flow.load_record()
+            raise Failure(IMPORTED_REFUSED % record.imported if record is not None and record.imported else
+                          not_paired())
 
     def pairing_network(self):
         """Pairing needs Wi-Fi, mobile data or not: siboot announces itself to
@@ -761,8 +977,8 @@ class App:
                 self.show("Enter the new code in Settings" if attempt > 1 else "Enter the code in Settings")
             elif kind == "wrong":
                 with self.lock:
-                    self.i["pairing"] = {"code": None}
-                self.show("Wrong code. Tap Pair with siboot again for a new one (%d tries left)." % value)
+                    self.i["pairing"] = {"code": None, "left": value}
+                self.show("That code didn't match")
             elif kind == "suspended":
                 # The Picture in Picture was closed (or never played): the page says why Settings showed nothing.
                 with self.lock:
@@ -781,7 +997,7 @@ class App:
         self.drop_session()
         with self.lock:
             self.i["device"].update(paired=True, udid=record.peer.udid, name=record.peer.name,
-                                    model=record.peer.model, imported="")
+                                    model=record.peer.model, imported="", **ways_of(record))
             self.i["targets"] = None
         return record
 
@@ -1074,31 +1290,39 @@ class App:
                 if k:
                     log("install: %s; installing the kept %s %s" % (e, catalog.NAMES[build], k.get("version")))
                     return kept, None
-                raise Failure("%s Where GitHub is blocked: turn Loopback off, connect the VPN that reaches "
-                              "GitHub, and tap Install. siboot gets %s first, then asks for Loopback."
-                              % (e, catalog.SHORT[build]))
+                raise Failure("%s Where GitHub is blocked: %s" % (e, (
+                    # Its own connection takes no VPN: the user's stays on.
+                    "connect the VPN that reaches GitHub, and tap Install again." if self.snapshot_device()["direct"]
+                    else "turn Loopback off, connect the VPN that reaches GitHub, and tap Install. siboot gets %s "
+                         "first, then asks for Loopback." % catalog.SHORT[build])))
         dest = catalog.kept_path(build, c["channel"], c["version"].version if c["version"] else None)
         name = catalog.SHORT[build]
         path = catalog.download(build, c["channel"], release, dest, lambda done, total: self.progress(
             "Downloading %s · %d of %d MB" % (name, done // 1000000, total // 1000000), done * 100 // max(total, 1)))
         return path, release
 
-    def install_run(self, c, custom):
-        build = c["build"]
+    def connection_first(self, record):
+        """An install's first step with a pairing file that needs no VPN: Wi-Fi
+        or Personal Hotspot on, or else the backup connection; its popup
+        waits for one of them. Whether it opens is step 3's (`_dial`)."""
+        if session_mod.override_endpoint() or self.direct_ready() or session_mod.direct_endpoints():
+            return
+        if not (flow.backup_opens(record) and self.backup_on(tries=2)):
+            self.wait_for_way(record, [])
 
-        # 1 · Turn on Loopback (WireGuard, or LocalDevVPN where it's
-        # still installed). Where GitHub is blocked it's reached only
-        # through another VPN, and iOS runs one VPN at a time: while
-        # Loopback isn't on, the IPA is got first (step 5, early), then
-        # Loopback is asked for.
-        self.set_step("network", ACTIVE)
-        self.status("Checking Wi-Fi and Loopback")
+    def loopback_first(self, build, c):
+        """An install's first step with any other pairing file, or before this
+        iPhone paired with itself: Loopback on (WireGuard, or LocalDevVPN
+        where it's still installed), and Wi-Fi with it. Where GitHub is
+        blocked it's reached only through another VPN, and iOS runs one VPN
+        at a time: while Loopback isn't on, the IPA is got first (step 5,
+        early), then Loopback is asked for. That IPA, or None."""
         asked, early = False, None
         while True:
             why = self.note_route(session_mod.route())
             # On mobile data alone, step 3 asks whether to use Mobile Data Mode.
             if why is None or why == session_mod.MOBILE_DATA:
-                break
+                return early
             if why in (session_mod.NO_VPN, session_mod.WIREGUARD_TAKEN) and not asked:
                 asked = True
                 if build != catalog.CUSTOM:
@@ -1119,6 +1343,23 @@ class App:
                 self.set_step("network", ACTIVE)
                 continue
             raise Failure(why, route_guide(why))
+
+    def install_run(self, c, custom):
+        build = c["build"]
+        record = flow.load_record()
+        if record is None and not flow.can_self_pair():
+            # Before anything about a network: which one it takes depends on the file.
+            self.set_step("pair", ACTIVE)
+            raise Failure(NEEDS_PAIRING_FILE % ashell.ios_text(), IMPORT_GUIDE)
+
+        # 1 · Check the connection.
+        self.set_step("network", ACTIVE)
+        self.status("Checking the connection")
+        early = None
+        if flow.opens_directly(record):
+            self.connection_first(record)
+        else:
+            early = self.loopback_first(build, c)
         self.set_step("network", DONE)
 
         # 2 · Get pairing file, 3 · Open the device link.
@@ -1151,9 +1392,12 @@ class App:
             if isinstance(last, session_mod.NotPaired) and not paired_now:
                 record = flow.load_record()
                 if record is not None and record.imported:
-                    # Only an iPhone that pairs with itself gets past a refused file.
+                    # Only an iPhone that pairs with itself gets past a refused file. One that
+                    # needed no VPN isn't swapped for a pairing that does without a word.
                     if not flow.can_self_pair():
                         raise Failure(IMPORTED_REFUSED % record.imported, IMPORT_GUIDE)
+                    if flow.opens_directly(record):
+                        raise Failure(IMPORTED_REFUSED % record.imported, NEW_FILE_GUIDE)
                     log("install: the iPhone doesn't take the imported pairing file; pairing it with itself")
                     imported.clear()
                 else:
@@ -1168,7 +1412,9 @@ class App:
                 raise Failure(str(last), IMPORT_GUIDE)
             if isinstance(last, session_mod.NoRoute) or str(last) in (session_mod.NOT_FOUND, session_mod.MOVED):
                 raise Failure(str(last))
-            raise Failure("Couldn't reach this iPhone (%s). Check Loopback and try again." % last)
+            raise Failure("Couldn't reach this iPhone (%s). %s" % (
+                last, session_mod.OTHER_NETWORK if self.snapshot_device()["direct"] else
+                "Check Loopback and try again."))
         with self.lock:
             devmode, ios = self.i["device"]["devmode"], self.i["device"]["ios"]
         if devmode is False:
@@ -1228,6 +1474,12 @@ class App:
         # 7 · Install.
         self.set_step("install", ACTIVE)
         self.check_cancel()
+        # The tunnel may have closed since step 3 (another Wi-Fi, a-Shell stopped):
+        # reused while it answers, else opened again, waiting for a connection if need be.
+        try:
+            session = self.device()
+        except session_mod.OpenError as e:
+            raise Failure("The connection to this iPhone was lost before installing: %s" % e)
         try:
             install.install(session, prepared, lambda stage, pct: self.progress(
                 "%s %d%%" % ("Uploading" if stage == "Uploading" else "Installing", pct), pct))
@@ -1335,6 +1587,8 @@ class App:
         team = self.team(apple)
         ctx = self.context(apple, team)
         sh = install.shared(ctx)
+        # As before an install's last steps: the tunnel may have closed meanwhile.
+        session = self.device_for_tool()
         try:
             on_device = [_text(a, "CFBundleIdentifier") for a in services.installed_apps(session)]
         except Exception:
@@ -1533,21 +1787,24 @@ class App:
             raise Failure(str(e))
         record = flow.load_record()
         self.drop_session()
+        session_mod.direct_ended(True)      # what didn't open with another file may with this one
         with self.lock:
             # What the network says (Loopback on or off) stays: only the pairing changed.
             was = self.i["device"]
             self.i["device"] = dict(unpaired_device(), paired=True, udid=k.udid, imported=record.imported,
-                                    **{n: was.get(n) for n in ("vpn", "via", "mobile")})
+                                    **dict(ways_of(record), **{n: was.get(n) for n in ("vpn", "via", "mobile")}))
             self.i["targets"] = self.i["apps"] = self.i["jit_apps"] = self.i["lc_apps"] = None
         log("pairing: imported %s (%d bytes, %s record%s%s)" % (
             record.imported, len(raw), k.records(), "s" if k.remote and k.lockdown else "",
             ", UDID %s" % k.udid if k.udid else ""))
-        said = "Imported %s. siboot connects with it from now on." % record.imported
-        if not k.remote and ashell.ios_version() is not None and not flow.lockdown_works():
-            # Nothing stops the import: the connection says it again, with the way out.
-            said += (" It holds only a lockdown record, which iOS %s refuses through Loopback: make a remote "
-                     "pairing file instead (idevice_pair › Remote pairing)." % ashell.ios_text())
-        return said
+        # An imported file skips the pairing that has iOS ask for the local network,
+        # which it blocks a connection to this iPhone's own address without.
+        threading.Thread(target=netinfo.ask_local_network, daemon=True, name="local-network").start()
+        self.check_network()
+        return "Imported %s. %s" % (record.imported, (
+            "siboot connects with it from now on, with no VPN: over Wi-Fi or Personal Hotspot." if k.lockdown else
+            "siboot connects with it from now on, through Loopback: it has no lockdown record, which is what needs "
+            "no VPN."))
 
     def pair_again(self):
         if not flow.can_self_pair():
@@ -1803,6 +2060,7 @@ class App:
     def forget_pairing(self):
         self.drop_session()
         flow.forget()
+        session_mod.direct_ended(True)
         try:
             os.remove(state.path(lcapps.SAVED))
         except OSError:
@@ -1810,6 +2068,7 @@ class App:
         with self.lock:
             self.i["device"] = unpaired_device()
             self.i["targets"] = self.i["apps"] = self.i["jit_apps"] = self.i["lc_apps"] = None
+        self.check_network()
 
     def developer_mode(self, turn_on):
         s = self.device_for_tool()

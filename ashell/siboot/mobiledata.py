@@ -1,5 +1,7 @@
 """Mobile Data Mode (beta): SideInstaller 2.3.0's (its MobileDataMode.swift),
-in siboot.
+in siboot. Only for a tunnel through the loopback: with a pairing file that
+needs no VPN, siboot connects by itself with Wi-Fi or Personal Hotspot on
+(App._dial), which the offer says is simpler.
 
 While this iPhone is on mobile data and not on Wi-Fi, iOS keeps its remote
 pairing listener closed, so every new tunnel the loopback would carry to it
@@ -156,7 +158,7 @@ class Mode:
             return
         links = netinfo.links()
         if links.wifi:
-            self.leave_for_wifi()
+            self.leave("Wi-Fi is on")
             return
         a = self.action()
         if not links.mobile_only:
@@ -250,13 +252,13 @@ class Mode:
             time.sleep(0.5)
         self._log("still no answer from %s; going on anyway." % INTERNET[0])
 
-    def leave_for_wifi(self):
-        """Back to the usual way: Wi-Fi is on."""
+    def leave(self, why):
+        """Back to the usual way: Wi-Fi is on, or a tunnel opened with no VPN."""
         if not self.on:
             return
         self.on = False
         self._set(on=False)
-        self._log("Wi-Fi is on, so tunnels open the usual way again.")
+        self._log("%s, so tunnels open the usual way again." % why)
 
     # ------------------------------------------------------------ asking
 
@@ -267,6 +269,8 @@ class Mode:
             raise self.cancelled(a.cancelled)
         self._log("offered for %s (%s)." % (a.name, links.summary()))
         self._set(note=False)
+        # Not the hotspot where it's on and didn't do, or where the pairing file can't connect over it.
+        hotspot = self.app.snapshot_device()["direct"] and not links.hotspot
         answer = self.app.ask(
             "mobile", "Try Mobile Data Mode?",
             "This iPhone is on mobile data, not Wi-Fi, and iOS doesn't accept new connections through the loopback "
@@ -274,10 +278,13 @@ class Mode:
             notes=["Mobile Data Mode works around that with Airplane Mode: you turn it on while siboot connects, and "
                    "off again when siboot needs the internet. siboot tells you when."],
             button="Try Mobile Data Mode", stage="offer",
-            tip="Wi-Fi is the stable way, and the safer one. To use it, turn on Wi-Fi and try again.")
+            tip="Wi-Fi or Personal Hotspot is simpler: with either on, siboot connects by itself. Turn one on and "
+                "try again." if hotspot else
+                "Wi-Fi is the stable way, and the safer one. To use it, turn on Wi-Fi and try again.",
+            other="Use Wi-Fi or Hotspot Instead" if hotspot else "Use Wi-Fi Instead")
         a.accepted = answer is True
         if answer is not True:
-            # "Use Wi-Fi Instead" ends it like Cancel: the offer already said how.
+            # "Use Wi-Fi (or Hotspot) Instead" ends it like Cancel: the offer already said how.
             self._log("declined for %s." % a.name if answer is False else "stopped from its popup.")
             raise self.cancelled(a.cancelled)
         self._log("accepted for %s." % a.name)

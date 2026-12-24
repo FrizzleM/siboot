@@ -21,17 +21,21 @@ Minis ([`../minis`](../minis)) from the App Store; both are kept, discontinued.
 Needs iOS 27 or later (iOS 17 to 26 with a pairing file made on a computer,
 [below](#below-ios-27-a-pairing-file-from-a-computer)), Wi-Fi, and, from the App Store, a-Shell (or a-Shell
 mini, much smaller) and [WireGuard](https://apps.apple.com/app/id1441195209)
-for siboot's [Loopback](#loopback-wireguard). Before the first run:
+for siboot's [Loopback](#loopback-wireguard). With a pairing file that holds a
+lockdown record, which a computer makes, siboot connects
+[with no VPN](#with-no-vpn-a-pairing-file-with-a-lockdown-record), over Wi-Fi or
+Personal Hotspot, and WireGuard isn't needed. Before the first run:
 
 1. **Developer Mode: On** (Settings › Privacy & Security › Developer Mode, then
    Restart). Not listed? It shows once siboot is waiting to pair, so turn it on
    then; the iPhone restarts, and the next run keeps the pairing.
 2. **Loopback:** on Wi-Fi, turn it on in WireGuard. siboot shows how when
    it's off (Settings › iPhone › **Set up Loopback** too). LocalDevVPN, taken
-   down from the App Store, still works where it's installed.
+   down from the App Store, still works where it's installed. Not needed with a
+   lockdown pairing file.
 3. **Local Network:** tap **Allow** when a-Shell asks. siboot asks before the
-   first pairing; turned down, it's under Settings › Privacy & Security › Local
-   Network › a-Shell.
+   first pairing, or the first connection with an imported file; turned down,
+   it's under Settings › Privacy & Security › Local Network › a-Shell.
 
 Then paste this line into a-Shell and press Return:
 
@@ -97,6 +101,9 @@ app:
 3. **Execute Command** (a-Shell): `siboot refresh`; under Show More, **Open the
    app to execute the commands?**: **Yes** (in the background, a-Shell's
    commands get no network).
+
+With a pairing file that [needs no VPN](#with-no-vpn-a-pairing-file-with-a-lockdown-record),
+leave out the first two.
 
 a-Shell comes to the front and siboot answers in one line, "Refreshed
 SideStore, LiveContainer.", or why not: keep a-Shell in front until then. A
@@ -261,7 +268,8 @@ Developer Mode page has, so siboot sends them every second while it waits,
 with a new host identity for each pairing, and withdraws them afterwards. The
 code is made when Settings asks for it and shown on the page and in the
 Picture in Picture (a-Shell can't post a notification); a mistyped code means
-a new one at the next try, three tries in all.
+a new one at the next try, five tries in all. On a Wi-Fi that runs IPv6 alone,
+siboot announces the IPv6 address it was given, and listens there too.
 
 Closing the Picture in Picture lets iOS stop a-Shell, and Settings then has
 nothing to show: "Pair with siboot" doesn't appear, or a tap on it goes
@@ -280,22 +288,20 @@ as SideInstaller's **Import pairing file** does
 pairing file** card on the Install tab, or Tools › Pairing, picks it in Files.
 A file holds one record or both:
 
-- **RemotePairing** (`public_key`, `private_key`, `identifier`): idevice_pair's
-  "Remote pairing", or iLoader's file. It works through Loopback from iOS 17.4,
-  and it's the only kind that works there from iOS 26.4.
 - **Lockdown** (`HostCertificate`, `HostID`, `SystemBUID` and the rest):
-  idevice_pair's "Lockdown", jitterbugpair, pymobiledevice3, or the file
-  StikDebug and SideStore use. siboot opens a lockdown session at
-  10.7.0.1:62078 in TLS with the file's host certificate, and answers
-  lockdownd's heartbeat for as long as a tunnel is open. Tunnels share one
-  heartbeat, since iOS keeps a single one for each pairing. Then siboot starts
-  CoreDeviceProxy, which speaks the same CDTunnel as the RemotePairing route
-  ([`siboot/device/lockdown.py`](siboot/device/lockdown.py)). From iOS 26.4
-  lockdownd hangs up on Loopback at the first request.
+  iLoader's file (**Manage Pairing File › Export**), idevice_pair's
+  "Lockdown", jitterbugpair, pymobiledevice3, or the file StikDebug and
+  SideStore use. It's the only kind that needs
+  [no VPN](#with-no-vpn-a-pairing-file-with-a-lockdown-record).
+- **RemotePairing** (`public_key`, `private_key`, `identifier`): idevice_pair's
+  "Remote pairing", or iLoader's file, which holds both. It works through
+  Loopback from iOS 17.4, and it's the only kind that works there from iOS
+  26.4: lockdownd hangs up on Loopback at the first request.
 
-Below iOS 26.4 a file with both records tries lockdown first; from iOS 26.4 it
-tries RemotePairing first. If the first route fails, siboot tries the other.
-siboot gets this iPhone's iOS version from its Darwin kernel (`os.uname()`).
+Through Loopback, a file with both records tries lockdown first below iOS
+26.4, and RemotePairing first from then on; if the first fails, siboot tries
+the other. siboot gets this iPhone's iOS version from its Darwin kernel
+(`os.uname()`).
 Apps that take the pairing file get the imported one. SideStore gets each
 record as a file of its own, with the protocol this iOS takes. SideInstaller
 gets the file and its name. The iPhone refuses a file made for another iPhone,
@@ -303,9 +309,47 @@ or one made before it was erased or its trusted computers were reset; siboot
 then says to make a new one. Pairing on iOS 27 replaces an imported file, and
 **Forget** removes it.
 
+### With no VPN: a pairing file with a lockdown record
+
+SideInstaller 2.7.0's direct route. How siboot connects depends on the pairing:
+
+| Pairing | siboot connects |
+|---|---|
+| The iPhone paired with itself (iOS 27), or a file with a RemotePairing record alone | through [Loopback](#loopback-wireguard), on Wi-Fi |
+| A file with a lockdown record, on any iOS siboot runs on | by itself, over Wi-Fi or Personal Hotspot; Loopback is the backup, where it takes the file |
+
+With a lockdown record siboot connects to lockdownd (port 62078) at this
+iPhone's own address on Wi-Fi, or on Personal Hotspot (`bridge100`,
+172.20.10.1: there as soon as the hotspot is on, with nobody joined). iOS
+refuses an app a plain connection there. An IPv6 socket that carries IPv4,
+bound to `lo0`, gets through, and lockdownd sees an address on one of the
+iPhone's own networks, which is what it asks for since iOS 26.4. Then come a
+lockdown session in TLS with the file's host certificate, lockdownd's heartbeat
+(answered as long as a tunnel is open; tunnels share one, since iOS keeps a
+single one for each pairing), and CoreDeviceProxy, which speaks the same
+CDTunnel as the RemotePairing route
+([`siboot/device/lockdown.py`](siboot/device/lockdown.py)). That these socket
+calls work is [zhosix/ldprobe](https://github.com/zhosix/ldprobe)'s finding;
+siboot writes them itself, with none of its code.
+
+It opens at once or not at all, so siboot gives it 10 seconds. When it doesn't
+open on one network, siboot tries the other if it's on, then Loopback if that's
+on, else **Couldn't connect to this iPhone** asks for one of them and carries
+on by itself once it's there. Where it failed before, Loopback goes first the
+next time while it's on. On mobile data alone, **Join Wi-Fi** says to turn on
+Wi-Fi or Personal Hotspot. a-Shell needs its Local Network access for this, as
+for pairing: iOS counts the iPhone's own address on Wi-Fi as the local network,
+and blocks it without a word.
+
+SideInstaller measured it on an iPhone 16 with iOS 27.3.1 over Wi-Fi: the
+tunnel up in 0.11 seconds and alive 37 seconds later. Over Personal Hotspot
+and below iOS 27 nobody has tried it (ldprobe's issue 1 reports the hotspot
+refused on iOS 27.2), and siboot's hasn't run in a-Shell on an iPhone yet.
+
 ### Loopback: WireGuard
 
-siboot reaches the iPhone it runs on through a VPN that hands every connection
+For an iPhone that paired with itself, and the backup for the rest: siboot
+reaches the iPhone it runs on through a VPN that hands every connection
 for 10.7.0.1 back to the iPhone, source and destination swapped: its pairing
 service, its device tunnel and lockdownd take them as they take a computer's.
 LocalDevVPN did that until it was taken down from the App Store (December
@@ -328,6 +372,10 @@ Install and what you start show **Turn on Loopback**, and carry on by
 themselves once it answers.
 
 ### Mobile Data Mode (beta)
+
+Only for a tunnel through Loopback: with a pairing file that
+[needs no VPN](#with-no-vpn-a-pairing-file-with-a-lockdown-record), turn on
+Personal Hotspot instead.
 
 SideInstaller 2.3.0's Mobile Data Mode, the same way. On mobile data without
 Wi-Fi, iOS refuses every new connection the loopback carries to the iPhone's
@@ -365,9 +413,10 @@ whether `pdp_ip`'s IPv6 addresses linger in Airplane Mode, are unknowns.
 
 ### Where GitHub is blocked
 
-iOS runs one VPN at a time, and from the first step on it has to be
-Loopback. Where GitHub is blocked (mainland China, Iran), it's reached only
-through another VPN. So while Loopback isn't on yet, Install gets the app
+Where GitHub is blocked (mainland China, Iran), it's reached only through
+another VPN, and iOS runs one VPN at a time. With a pairing file that needs no
+VPN there's nothing to switch: yours stays on. Any other needs Loopback from
+the first step on. So while Loopback isn't on yet, Install gets the app
 first, over whatever VPN is on, then asks to turn on Loopback. siboot keeps
 each download: when GitHub can't be reached, it installs the copy it kept. A
 custom IPA from Files needs no download at all, and the install line itself
@@ -417,7 +466,10 @@ for f in srp.rs siphash.rs pairing/opack.rs; do cp ../rootshell/src/$f tests/pee
 
 `SIBOOT_HOME` moves Documents/.siboot, and `SIBOOT_DEVICE=host:port` points
 siboot at a stand-in iPhone (it passes the Wi-Fi and Loopback check, and
-siboot starts no WireGuard server).
+siboot starts no WireGuard server). `SIBOOT_DIRECT=address:port` is where a
+lockdownd is dialled with no VPN instead of this machine's own addresses
+(empty: nowhere, which the tests set, so none knocks on a Mac's own port
+62078), and `SIBOOT_IOS=26.4` the iOS siboot takes itself to run on.
 siboot runs from its source too, its page at the address it prints:
 
 ```sh

@@ -515,7 +515,7 @@ def action(app, r, web):
                 why = app.check_loopback()
                 on = app.snapshot_device()["vpn"] is True
                 return {"ok": True, "on": on, "message": "" if on else why}
-            app.check_network()
+            app.check_network(r.get("backup") is True)
             return ok
         if a == "mobile_note":
             app.mobile.close_note()

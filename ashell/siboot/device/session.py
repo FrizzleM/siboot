@@ -1,5 +1,15 @@
 """One live connection to this device: control channel + TLS-PSK CDTunnel +
-our TCP stack + RSD service map. The loopback hands every connection for
+our TCP stack + RSD service map.
+
+With a pairing file that holds a lockdown record it needs no VPN: the tunnel
+opens straight to this iPhone's own lockdownd, on Wi-Fi or Personal Hotspot
+(`DirectAt`, `direct_endpoints`; lockdown.py says how). The loopback is the
+backup then, for where that doesn't open (App._dial). It's the only way for
+any other file, an iPhone's that paired with itself (iOS 27) included: the
+RemotePairing service resets every connection from the iPhone's own
+addresses (SideInstaller's NOTES.md, "A VPN-free route to lockdownd").
+
+The loopback hands every connection for
 10.7.0.1 back to the device with source and destination swapped, so it
 reaches the device's own RemotePairing service (port 49152, or another
 dynamic port) from outside, as a computer's would. WireGuard does that
@@ -41,6 +51,14 @@ WIREGUARD, LOCALDEVVPN = "WireGuard", "LocalDevVPN"
 
 NO_VPN = "Loopback isn't on. Turn it on in WireGuard, then try again."
 NO_ROUTE = "No connection to the device. Join Wi-Fi and turn on Loopback in WireGuard."
+# With a pairing file that needs no VPN (`direct_endpoints`).
+NO_NETWORK = ("siboot connects to this iPhone over Wi-Fi. Join a network, or turn on Personal Hotspot, then try "
+              "again.")
+OTHER_NETWORK = ("Try the other network: Personal Hotspot if you're on Wi-Fi, or Wi-Fi if you're on Personal "
+                 "Hotspot.")
+NOT_REACHED = "siboot couldn't connect to this iPhone. " + OTHER_NETWORK
+NOT_REACHED_BACKUP = (NOT_REACHED + " If that doesn't work either, set up the backup connection: it's in siboot's "
+                      "Settings, under Backup connection.")
 WIREGUARD_TAKEN = ("WireGuard is on, but another app answers it (SideStore or SideInstaller), so siboot can't. Close "
                    "that app: swipe it away in the App Switcher. Then try again.")
 MOBILE_DATA = ("This iPhone is on mobile data, not Wi-Fi, and iOS doesn't accept new connections through the "
@@ -55,10 +73,8 @@ NOT_FOUND = "The device's pairing service doesn't answer. Restart the device, th
 MOVED = "The device's pairing service moved. Try again."
 SEARCHING = "Looking for the device's pairing service (%d%%)."
 LOCKDOWN_CLOSED = ("This iPhone hung up on the connection as soon as it opened. From iOS 26.4 on it does that to "
-                   "lockdown pairing files, like this one, when they come through Loopback, so a new one of the same "
-                   "kind won't help. A remote pairing file works: on a computer, open idevice_pair, choose "
-                   "“Remote pairing”, click “Create”, then “Save to file…”, and import "
-                   "that file in siboot.")
+                   "lockdown pairing files, like this one, when they come through Loopback. siboot connects with "
+                   "this file over Wi-Fi or Personal Hotspot instead, with no VPN: turn one on, then try again.")
 LOCKDOWN_REFUSED = "lockdownd refused the connection: %s"
 
 
@@ -83,7 +99,7 @@ class NotPaired(OpenError):
 
 class LockdownClosed(OpenError):
     """lockdownd hung up at once, as iOS 26.4 and later do through the
-    loopback: a RemotePairing file is what it takes."""
+    loopback: with no VPN, or with a RemotePairing file, it doesn't."""
 
 
 def host_uuid():
@@ -120,6 +136,43 @@ def lockdown_endpoint():
     if host and port.isdigit():
         return LockdownAt(host, int(port))
     return LockdownAt(LOOPBACK, lockdown.PORT)
+
+
+# lockdownd with no VPN, at this iPhone's own address on `iface`.
+DirectAt = collections.namedtuple("DirectAt", "iface host port")
+
+
+def direct_endpoints():
+    """Where lockdownd is reached with no VPN: this iPhone's own addresses on
+    Wi-Fi and Personal Hotspot, the likeliest first. [] with neither on. Only
+    a pairing file with a lockdown record opens anything there
+    (flow.opens_directly). SIBOOT_DIRECT=address:port points at a mock in
+    tests; empty, there are none, as with a stand-in iPhone."""
+    v = os.environ.get("SIBOOT_DIRECT")
+    if v is not None:
+        host, _, port = v.rpartition(":")
+        return [DirectAt("lo0", host, int(port))] if host and port.isdigit() else []
+    if override_endpoint():
+        return []
+    return [DirectAt(iface, address, lockdown.PORT) for iface, address in netinfo.direct_addresses()]
+
+
+_failed_from = []       # the endpoints no tunnel opened from the last time
+
+
+def direct_ended(opened, tried=()):
+    """Keeps whether a tunnel with no VPN opened from `tried`."""
+    global _failed_from
+    _failed_from = [] if opened else list(tried)
+
+
+def direct_failed(now):
+    """Whether none did the last time from any address this iPhone has now
+    (`now`): another Wi-Fi, or the hotspot coming on, starts afresh. The
+    backup goes first then while it's on, and the page offers it: dialling
+    the same address in vain can take ten seconds each time
+    (SideInstaller's DirectLockdownTransport.failedHere)."""
+    return bool(now) and set(now) <= set(_failed_from)
 
 
 def tcp_echo(host, wait):
@@ -474,15 +527,34 @@ def _connects(ports, window, rate, wait, silent, answered, done):
 
 
 class Tunnel:
-    """The CDTunnel to the device and our TCP stack on it, by one of two
-    routes. `where` the RemotePairing service's (host, port), as `endpoint`
-    found it: pair-verify, createListener, then TLS-PSK. `where` a
-    LockdownAt (`lockdown_endpoint`): a lockdown session with the record's
-    lockdown keys, then CoreDeviceProxy in TLS, under lockdownd's heartbeat
-    (lockdown.py)."""
+    """The CDTunnel to the device and our TCP stack on it, by one of three
+    routes. `where` a DirectAt (`direct_endpoints`) or a LockdownAt
+    (`lockdown_endpoint`): a lockdown session with the record's lockdown
+    keys, with no VPN or through the loopback, then CoreDeviceProxy in TLS,
+    under lockdownd's heartbeat (lockdown.py). `where` the RemotePairing
+    service's (host, port), as `endpoint` found it: pair-verify,
+    createListener, then TLS-PSK.
+
+    With no VPN the setup has a time limit (lockdown.Limit), RSD's first
+    answer included: `settled` ends it."""
 
     def __init__(self, record, where):
-        self.heartbeat = None
+        self.heartbeat = self.limit = None
+        if isinstance(where, DirectAt):
+            self.route = "direct"
+            self.limit = lockdown.Limit()
+            try:
+                self._start(*self._open_direct(record, where))
+            except OpenError as e:
+                self.settled()
+                if self.limit.over and not isinstance(e, NotPaired):
+                    raise OpenError("no tunnel within %d s (%s)" % (self.limit.seconds, e)) from e
+                raise
+            except BaseException:
+                self.settled()
+                raise
+            log("device: tunnel up over %s, with no VPN (%s)" % (netinfo.network_name(where.iface), where.iface))
+            return
         if isinstance(where, LockdownAt):
             self.route = "lockdown"
             reader, writer = self._open_lockdown(record, where)
@@ -491,11 +563,32 @@ class Tunnel:
             reader, writer = self._open_rppairing(record, where)
         self._start(reader, writer)
 
+    def settled(self):
+        """The tunnel answers, or won't be used: no time limit from here on."""
+        if self.limit is not None:
+            self.limit.end()
+
+    def _open_direct(self, record, where):
+        """lockdownd at this iPhone's own address, with no VPN."""
+        if record.lockdown is None:
+            raise OpenError("this pairing has no lockdown record")
+        try:
+            stream, self.heartbeat = lockdown.core_device_proxy(lockdown.DirectDial(where.host, self.limit),
+                                                                where.port, record.lockdown)
+        except lockdown.NotPaired as e:
+            log("device: %s" % e)
+            raise NotPaired()
+        except (lockdown.LockdownError, OSError) as e:
+            raise OpenError(str(e) or type(e).__name__)
+        self.sock = stream.sock
+        return stream, stream
+
     def _open_lockdown(self, record, where):
         if record.lockdown is None:
             raise OpenError("this pairing has no lockdown record")
         try:
-            stream, self.heartbeat = lockdown.core_device_proxy(where.host, where.port, record.lockdown)
+            stream, self.heartbeat = lockdown.core_device_proxy(lockdown.Dial(where.host), where.port,
+                                                                record.lockdown)
         except lockdown.NotPaired as e:
             log("device: %s" % e)
             raise NotPaired()
@@ -644,6 +737,14 @@ class Tunnel:
 
     def close(self):
         self.closed = True
+        self.settled()
+        if getattr(self, "sock", None) is not None:
+            # First: on Darwin close() alone leaves `_read` blocked in recv,
+            # and the connection open, until the iPhone ends it.
+            try:
+                self.sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
         for c in (getattr(self, "sock", None), getattr(self, "control", None)):
             if c is not None:
                 try:
@@ -659,15 +760,16 @@ class Tunnel:
 class Session:
     def __init__(self, record, where):
         self.tunnel = Tunnel(record, where)
-        # On the lockdown route lockdownd's heartbeat is answered already, and
+        # On the lockdown routes lockdownd's heartbeat is answered already, and
         # another (JIT's, over RSD) would end it (SideInstaller's
         # startDebugHeartbeat).
-        self.on_lockdown = self.tunnel.route == "lockdown"
+        self.on_lockdown = self.tunnel.route in ("direct", "lockdown")
         try:
             self.discover()
         except OpenError:
             self.close()
             raise
+        self.tunnel.settled()
         udid = self.properties.get("UniqueDeviceID")
         self.udid = udid if isinstance(udid, str) and udid else record.peer.udid
 

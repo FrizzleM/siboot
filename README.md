@@ -62,8 +62,11 @@ this repository.
 - An iPhone or iPad on **iOS 27 or later**, or on iOS 17 to 26 with a pairing file made on a computer
   ([how](ashell#below-ios-27-a-pairing-file-from-a-computer))
 - Wi-Fi
-- [a-Shell](https://apps.apple.com/app/id1473805438) or [a-Shell mini](https://apps.apple.com/app/id1543537943), and
-  [WireGuard](https://apps.apple.com/app/id1441195209), all free on the App Store. LocalDevVPN was taken down
+- [a-Shell](https://apps.apple.com/app/id1473805438) or [a-Shell mini](https://apps.apple.com/app/id1543537943), free
+  on the App Store
+- [WireGuard](https://apps.apple.com/app/id1441195209), free too, for siboot's connection to the iPhone. Only a
+  pairing file with a lockdown record, which a computer makes, connects
+  [without it](ashell#with-no-vpn-a-pairing-file-with-a-lockdown-record). LocalDevVPN was taken down
   from the App Store; where it's still installed, it works too (and so does
   [Mobile Data Mode, beta](ashell#mobile-data-mode-beta), which WireGuard can't do)
 - Your Apple Account (a free one works; it's never stored)
@@ -76,7 +79,9 @@ this repository.
    puts the tunnel in Files, and WireGuard imports it (+, Create from file or archive). Or get
    Loopback.conf from [sideinstaller.net/loopback](https://sideinstaller.net/loopback). siboot answers
    WireGuard itself, so the tunnel carries only while siboot runs.
-   [How it works](ashell#loopback-wireguard).
+   [How it works](ashell#loopback-wireguard). Have a pairing file from a computer (iLoader: **Manage Pairing
+   File › Export**)? Skip this and step 4: import it in siboot under Tools › Pairing, and siboot connects
+   [with no VPN](ashell#with-no-vpn-a-pairing-file-with-a-lockdown-record), over Wi-Fi or Personal Hotspot.
 3. **Run siboot.** Paste this into a-Shell (or a-Shell mini) and press Return:
 
    ```sh
@@ -105,8 +110,9 @@ The full walkthrough, every tab, and how it works inside a-Shell are in
 
 The install line falls back to jsDelivr when `raw.githubusercontent.com` doesn't answer. iOS runs one
 VPN at a time, so siboot downloads the app first, over whatever VPN you have on, and only then asks
-you to turn on Loopback. It keeps each download, so later installs work even when GitHub can't be
-reached. [Details](ashell#where-github-is-blocked).
+you to turn on Loopback (with a pairing file that needs no VPN, yours stays on). It keeps each
+download, so later installs work even when GitHub can't be reached.
+[Details](ashell#where-github-is-blocked).
 
 ## What it installs
 
@@ -126,7 +132,7 @@ reached. [Details](ashell#where-github-is-blocked).
 | iOS 27+ in a-Shell or a-Shell mini | ✅ Yes |
 | iOS 27+ in rootshell | ❌ No longer: rootshell 1.0.17 took WebAssembly out, which siboot 1.0 ran on ([`rootshell/`](rootshell#readme), discontinued) |
 | iOS 27+ in Open Minis | ⚠️ Discontinued: still works where Open Minis 1.16+ is installed, SideInstaller only ([`minis/`](minis#readme)) |
-| iOS 17–26 in a-Shell or a-Shell mini | ⚠️ With a pairing file made on a computer (idevice_pair, jitterbugpair, or StikDebug's or SideStore's), imported in siboot ([how](ashell#below-ios-27-a-pairing-file-from-a-computer)); not yet run on an iPhone |
+| iOS 17–26 in a-Shell or a-Shell mini | ⚠️ With a pairing file made on a computer (iLoader, idevice_pair, jitterbugpair, or StikDebug's or SideStore's), imported in siboot ([how](ashell#below-ios-27-a-pairing-file-from-a-computer)); not yet run on an iPhone |
 | iOS 16 and older | ❌ No: use [SideInstaller's other ways](https://github.com/FrizzleM/SideInstaller#compatibility) |
 
 ## Is siboot safe?
@@ -169,6 +175,7 @@ Pushing `main` publishes siboot: the install line and `siboot update` read `ashe
 - [BariStore](https://github.com/barismd/BariStore): the a-Shell engine siboot runs on, and the
   rootshell one before it (MIT, [notices](ashell/THIRD_PARTY_NOTICES.md))
 - [idevice](https://github.com/jkcoxson/idevice): device protocols (MIT)
+- [ldprobe](https://github.com/zhosix/ldprobe): the finding behind the connection with no VPN (no code of it is used)
 - [StikDebug](https://github.com/StephenDev0/StikDebug): JIT
 - SideStore, LiveContainer, AltStore and Madeira: the apps siboot installs
 - [a-Shell](https://github.com/holzschu/a-shell): the terminal siboot runs in

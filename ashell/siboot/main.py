@@ -75,9 +75,18 @@ def lines(text, how=None):
 
 
 # What to set once, before the first start: lines of 34 columns at most. The
-# README says the same in more words.
+# README says the same in more words. An iPhone on iOS 27 pairs with itself
+# and is reached through Loopback; below it a computer makes the pairing file,
+# and siboot asks for a network once it knows which one that takes.
 def checklist(app=None):
+    from .pairing import flow
     app = app or ashell.app_name()
+    connection = ["2. Loopback: On, on Wi-Fi",
+                  "   (in WireGuard:",
+                  "   siboot shows how)"] if flow.can_self_pair() else \
+                 ["2. Wi-Fi, and a pairing file",
+                  "   made on a computer",
+                  "   (siboot says which)"]
     keep = textwrap.wrap("Keep %s open while siboot works. While you pair, a Picture in Picture keeps "
                          "it running and shows the code." % app, COLUMNS - 3)
     return ["Before you start:",
@@ -85,10 +94,7 @@ def checklist(app=None):
             "1. Developer Mode: On",
             "   Settings › Privacy & Security",
             "   (not there? it shows once",
-            "   siboot starts pairing)",
-            "2. Loopback: On, on Wi-Fi",
-            "   (in WireGuard:",
-            "   siboot shows how)",
+            "   siboot starts pairing)"] + connection + [
             "3. Local Network: Allow",
             "   (when %s asks)" % app] + ["4. " + keep[0]] + ["   " + l for l in keep[1:]]
 
@@ -120,44 +126,31 @@ def first_start():
 
 
 def local_network_first():
-    """Before the first pairing: pairing announces siboot on the local
-    network, which iOS lets a-Shell do only once the user allowed it, and
-    asks that only while a-Shell is in front. So, unpaired and on Wi-Fi, one
-    mDNS question to this iPhone's own Wi-Fi address makes iOS ask now;
-    refused, the window says where to allow it and waits for Return
-    (BariStore's way)."""
+    """Before the page opens, while a-Shell is in front: iOS lets it use the
+    local network only once the user allowed it, and asks that at the first
+    try. Pairing announces siboot there, and a pairing file that needs no VPN
+    connects to this iPhone's own address on it, which iOS blocks without a
+    word. So one mDNS question to that address makes iOS ask now; refused,
+    the window says where to allow it and waits for Return (BariStore's
+    way). Not for a pairing that goes through the loopback: it's done, and
+    needs nothing else there."""
     from .pairing import flow, netinfo
-    if flow.load_record() is not None:
+    record = flow.load_record()
+    if record is not None and not flow.opens_directly(record):
         return
-    wifi = (netinfo.discover().get("wifi") or {}).get("addr")
-    if not wifi:
-        return
-    if _ask_local_network(wifi):
+    if netinfo.ask_local_network() is not False:
         return
     say(style(BOLD + ";" + CYAN, "Local Network"))
-    lines("Pairing needs it: tap Allow, or turn it on in Settings › Privacy & Security › Local Network.")
+    lines("%s needs it: tap Allow, or turn it on in Settings › Privacy & Security › Local Network."
+          % ("Pairing" if record is None else "Connecting to this iPhone"))
     say()
     say(style(BOLD, "Then press Return."))
     read_line()
-    if _ask_local_network(wifi):
-        log("pair: Local Network allowed")
+    if netinfo.ask_local_network() is not False:
+        log("network: Local Network allowed")
     else:
-        say(style(RED, "! Still off: pairing can't work."))
+        say(style(RED, "! Still off: %s can't work." % ("pairing" if record is None else "connecting")))
     say()
-
-
-def _ask_local_network(addr):
-    from .pairing import mdns
-    question = mdns.header(0, flags=0, questions=1) + mdns.name("_remotepairing._tcp.local") + b"\x00\x0c\x00\x01"
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        s.sendto(question, (addr, mdns.PORT))
-        return True
-    except OSError as e:
-        log("pair: no Local Network access yet (%s)" % e)
-        return False
-    finally:
-        s.close()
 
 
 class Running:
@@ -404,7 +397,7 @@ def run_here(tool, title, job, failing, wait=lambda: None):
 
 def refresh_here(only):
     """`siboot refresh` with no siboot running: refreshed in this window."""
-    log("siboot %s refreshing %s, without the page" % (VERSION, only or "every app"))
+    log("siboot %s refreshing %s, without the page, on %s" % (VERSION, only or "every app", ashell.about_device()))
     return run_here("apps", "Refreshing", lambda x: x.refresh(only), FAILING)
 
 
@@ -432,7 +425,7 @@ def open_jit(name, script, there):
     if there:
         return run_there(there, {"action": "jit", "bundle_id": bundle_id, "name": shown, "script": script or ""},
                          failing)
-    log("siboot %s opening %s with JIT, without the page" % (VERSION, bundle_id))
+    log("siboot %s opening %s with JIT, without the page, on %s" % (VERSION, bundle_id, ashell.about_device()))
     return run_here("jit", "JIT for %s" % shown, lambda x: x.enable_jit(bundle_id, shown, script), failing,
                     _serving_ends)
 
@@ -452,7 +445,8 @@ def open_jit_lc(bundle_id, script, there):
     if there:
         return run_there(there, {"action": "jit", "lc": True, "bundle_id": bundle_id, "name": shown,
                                  "script": script or ""}, failing)
-    log("siboot %s opening %s in LiveContainer with JIT, without the page" % (VERSION, bundle_id))
+    log("siboot %s opening %s in LiveContainer with JIT, without the page, on %s" % (VERSION, bundle_id,
+                                                                                     ashell.about_device()))
     return run_here("jit", "JIT for %s" % shown, lambda x: x.enable_jit_lc(bundle_id, script), failing,
                     _serving_ends)
 
@@ -508,7 +502,8 @@ def serve(saved, restarted, kept):
         return 1
     running.save()
     threading.Thread(target=server.watch, daemon=True, name="watch").start()
-    log("siboot %s %s on port %d" % (VERSION, "started again" if restarted else "starting", port))
+    log("siboot %s %s on port %d, on %s" % (VERSION, "started again" if restarted else "starting", port,
+                                            ashell.about_device()))
     if not restarted:
         show_page(running.url())
         say(style(GREEN, "▶") + " " + style(BOLD, "siboot runs in this window."))
