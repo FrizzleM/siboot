@@ -6,10 +6,11 @@ ask Apple for a new certificate or to revoke one. The key bag uses PBES2
 (PBKDF2-HMAC-SHA256, AES-256-CBC), the MAC HMAC-SHA256, as current OpenSSL
 and Apple's Security framework write them (LiveContainer's OpenSSL 3 opens
 it; the `cryptography` a-Shell ships would write 3DES/RC2, which it does
-not). `open_p12` reads such a file back (Options › Apple ID › Certificates ›
-Import), and the older shape OpenSSL 1.x and LibreSSL write by default too
-(3DES key bag, RC2-40 certificate bag, SHA-1 MAC): what an AltSign build of
-SideStore kept, and what SideStore still sends for it.
+not). `open_p12` reads such a file back (Tools › Certificates › Import
+certificate), and the older shapes too: SideInstaller's exports (3DES, SHA-1
+MAC), and what OpenSSL 1.x and LibreSSL write by default (3DES key bag, RC2-40
+certificate bag, SHA-1 MAC), which an AltSign build of SideStore kept and
+SideStore still sends for it.
 
 That archive's password isn't always the one SideStore sends with it:
 AltSign's `ALTCertificate.p12Data()` writes it with the empty password, while
@@ -29,8 +30,8 @@ ENCRYPTED_DATA = "1.2.840.113549.1.7.6"
 KEY_BAG = "1.2.840.113549.1.12.10.1.1"
 SHROUDED_KEY_BAG = "1.2.840.113549.1.12.10.1.2"
 CERT_BAG = "1.2.840.113549.1.12.10.1.3"
-OLD_ENCRYPTION = ("This .p12 uses an older encryption siboot cannot open. Export the certificate from siboot "
-                  "(Options › Apple ID › Certificates › Export) and import that file.")
+OLD_ENCRYPTION = ("This .p12 uses an encryption siboot can't open. Export the certificate again from siboot or "
+                  "SideInstaller (Tools › Certificates › Export), and import that file.")
 NOT_P12 = "not a .p12 file siboot can read"
 
 

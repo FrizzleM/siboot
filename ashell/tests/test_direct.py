@@ -471,10 +471,12 @@ class Way(unittest.TestCase):
         self.assertEqual((self.ended()["error"], self.dials), ("", [REMOTE_AT]))
 
     def test_nothing_to_answer_on_says_it(self):
-        """A page's own load, and `siboot refresh` without the page."""
+        """`siboot refresh` without the page; a page's own load, in the log
+        alone."""
         self.net = MOBILE
         app = self.start(quiet=True)
-        self.assertEqual(self.ended()["error"], session.NO_NETWORK)
+        self.assertIsNone(self.ended())
+        self.assertTrue(any(session.NO_NETWORK in line for line in self.lines), self.lines)
         app.headless = True
         self.net, self.fails = WIFI, {AT_WIFI: session.OpenError("hung up")}
         self.start(app=app)

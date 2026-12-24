@@ -130,6 +130,14 @@ h1{font-size:22px}a{color:#2669ed}</style></head><body><h1>siboot has SideStore'
 <p><a href="/%s/#certs">Open siboot here</a></p></body></html>"""
 
 
+def page():
+    """web.html, with the colors picked in Settings on its <html>: the first
+    thing it draws is in them already."""
+    s = state.settings()
+    return pkgutil.get_data(__package__, "web.html").replace(
+        b'<html lang="en">', ('<html lang="en" data-colors="%s,%s">' % (s["main_color"], s["secondary_color"])).encode(), 1)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"       # every answer closes its connection
     timeout = HEAD_WAIT
@@ -201,7 +209,7 @@ class Handler(BaseHTTPRequestHandler):
         web = self.server.web
         app = web.app
         if route == "/":
-            return self._send(200, pkgutil.get_data(__package__, "web.html"), "text/html; charset=utf-8")
+            return self._send(200, page(), "text/html; charset=utf-8")
         if route.startswith("/assets/"):
             name = route[len("/assets/"):].removesuffix(".png")
             if name not in ART:
@@ -443,6 +451,10 @@ def action(app, r, web):
             return task("certs", "Revoking", lambda x: x.revoke(serial))
         if a == "export_cert":
             return {"ok": True, "file": app.export_certificate(_s(r, "password"))}
+        if a == "import_cert":
+            # A wrong password is answered here, with its popup still open.
+            key = app.open_certificate(_s(r, "data"), _s(r, "password"))
+            return task("certs", "Import certificate", lambda x: x.import_certificate(key))
         if a == "sidestore_certificate":
             if not app.open_app(sidestore_certificate_link(web)):
                 return {"ok": False, "message": "SideStore didn't open. Is it installed?"}
@@ -475,7 +487,7 @@ def action(app, r, web):
                 return task("jit", "JIT for %s" % name, lambda x: x.enable_jit_lc(bid, script))
             return task("jit", "JIT for %s" % name, lambda x: x.enable_jit(bid, name, script))
         if a == "settings":
-            # Tools › JIT's script per app (state.settings).
+            # Tools › JIT's script per app, Settings' switch and colors (state.settings).
             state.save_settings(r.get("settings") if isinstance(r.get("settings"), dict) else {})
             return ok
         if a == "sources_refresh":
@@ -487,9 +499,11 @@ def action(app, r, web):
         if a == "remove_source":
             app.remove_source(_s(r, "url"))
             return ok
+        if a == "source_history":
+            return {"ok": True, "versions": app.source_history(_s(r, "key"))}
         if a == "source_get":
-            key, index = _s(r, "key"), _index(r, "index") or 0
-            return task("install", "Downloading from the source", lambda x: x.source_download(key, index))
+            key, url = _s(r, "key"), _s(r, "url")
+            return task("install", "Downloading from the source", lambda x: x.source_download(key, url))
         if a == "sign_out":
             app.sign_out()
             return ok

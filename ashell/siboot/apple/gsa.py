@@ -887,11 +887,11 @@ def host_of(server):
     return server.split("://", 1)[-1].rstrip("/")
 
 
-def resume():
+def resume(keep=None):
     """Reuses the saved session: refreshes the Xcode token without a
     password, through the server and claim that signed in (the token belongs
     to that anisette identity). Offline or Unreachable when no password would
-    help either."""
+    help either. `keep(account)` saves what was renewed (Account.save)."""
     account = Account.load()
     if account is None:
         raise RuntimeError("not signed in")
@@ -909,7 +909,7 @@ def resume():
         except LoginError as e:
             raise RuntimeError(str(e)) from e
         try:
-            account.save()
+            (keep or Account.save)(account)
         except OSError:
             pass
     return gs, account

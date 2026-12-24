@@ -967,7 +967,7 @@ class Run(unittest.TestCase):
         siboot.start_install()
         self.wait(siboot, lambda s: not s["run"]["running"], "the run's end")
         run = siboot.snapshot()["run"]
-        self.assertEqual(run["error"], "A needs iOS 27.0 or later. This iPhone runs iOS 26.3.")
+        self.assertEqual(run["error"], "A needs iOS 27.0 or later. This iPhone runs iOS 26.")
         self.assertEqual(({s["state"] for s in run["steps"]}, asked), ({"pending"}, []))
         # The kernel is sure of the first number only: the iPhone itself says the rest once it's connected.
         siboot = self.custom(MinimumOSVersion="26.4")
@@ -978,17 +978,17 @@ class Run(unittest.TestCase):
         self.assertEqual(run["error"], "A needs iOS 26.4 or later. This iPhone runs iOS 26.3.1.")
         self.assertEqual(({s["key"]: s["state"] for s in run["steps"]}["connect"], asked), ("failed", ["device"]))
         # Madeira needs iOS 26; what an app doesn't say stops nothing.
-        self.assertIsNone(app_mod.needs_newer_ios("Madeira", "26", "26.3"))
-        self.assertIsNone(app_mod.needs_newer_ios("A", "", "17.4"))
-        self.assertIsNone(app_mod.needs_newer_ios("A", "18.0", ""))
-        self.assertIsNone(app_mod.needs_newer_ios("A", "18.7", "18.6", major=True))
+        self.assertIsNone(catalog.ios_problem("Madeira", "26.3", "26"))
+        self.assertIsNone(catalog.ios_problem("A", "17.4"))
+        self.assertIsNone(catalog.ios_problem("A", "", "18.0"))
+        self.assertIsNone(catalog.ios_problem("A", "18.6", "18.7", major=True))
         os.environ["SIBOOT_IOS"] = "18.6"
         siboot = app_mod.App()
         siboot.choose_build(catalog.MADEIRA, catalog.NIGHTLY)
         siboot.start_install()
         self.wait(siboot, lambda s: not s["run"]["running"], "the run's end")
         self.assertEqual(siboot.snapshot()["run"]["error"],
-                         "Madeira needs iOS 26 or later. This iPhone runs iOS 18.6.")
+                         "Madeira needs iOS 26 or later. This iPhone runs iOS 18.")
 
     def test_a_fourth_app_and_the_signed_copy(self):
         """iOS refuses a fourth app: what to do about it. However the install
@@ -1684,13 +1684,15 @@ class MobileDataMode(unittest.TestCase):
         """Loopback off: a tool started by a tap shows Turn on Loopback, and
         goes on once it's on; a page's own load doesn't ask."""
         self.net.update(now="wifi", up=False)
-        siboot = app_mod.App()
+        siboot, lines = app_mod.App(), []
+        self.patch(app_mod, "log", lines.append)
         self.assertTrue(siboot.spawn_task("apps", "Reading the iPhone", lambda a: a.device(), quiet=True))
         for _ in range(200):
             if not siboot.busy():
                 break
             time.sleep(0.05)
-        self.assertEqual(siboot.snapshot()["task"]["error"], app_mod.session_mod.NO_VPN)
+        self.assertIsNone(siboot.snapshot()["task"])
+        self.assertTrue(any(app_mod.session_mod.NO_VPN in line for line in lines), lines)
         self.assertTrue(siboot.spawn_task("apps", "Reading the iPhone", lambda a: a.device()))
         for _ in range(200):
             q = siboot.snapshot()["question"]

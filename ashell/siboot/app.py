@@ -231,18 +231,6 @@ def steps_for(build):
     return [{"key": k, "title": titles[k], "state": PENDING} for k in STEPS]
 
 
-def needs_newer_ios(name, minimum, ios, major=False):
-    """Why an app made for iOS `minimum` and later can't be installed on
-    `ios`, or None: iOS itself says so only once the app is signed and sent.
-    `major`: only the first number of `ios` is sure."""
-    need, have = catalog.version_numbers(minimum), catalog.version_numbers(ios)
-    if major:
-        need, have = need[:1], have[:1]
-    if not need or not have or catalog.at_least(have, need):
-        return None
-    return "%s needs iOS %s or later. This iPhone runs iOS %s." % (name, minimum, ios)
-
-
 def sign_failure(e):
     """A signing failure, with SideInstaller's guide for it when there's one."""
     if isinstance(e, portal_mod.Lost):
@@ -279,17 +267,18 @@ def saved_team():
 
 
 def sources_updates(listed, entries):
-    """Updates the sources offer for apps siboot installed."""
+    """Updates the sources offer for apps siboot installed, on this iPhone's
+    iOS. `listed`: sources.shown's."""
     out = []
     for e in entries:
         app = next((a for a in listed if a["bundle_id"] == e.original_id), None)
-        newest = next((v for v in app["versions"] if not v["channel"]), None) if app else None
+        newest = next((v for v in app["versions"] if not v["channel"] and not v["why"]), None) if app else None
         if newest is None:
             continue
         have, offered = catalog.version_numbers(e.version), catalog.version_numbers(newest["version"])
         if offered and offered > have:
             out.append({"bundle_id": e.bundle_id, "key": app["key"], "name": app["name"],
-                        "version": newest["version"]})
+                        "version": newest["version"], "url": newest["url"]})
     return out
 
 
@@ -323,6 +312,7 @@ class App:
         self.on_updated = None      # set by main: siboot starts again into a new build
         self.headless = False       # `siboot refresh` / `openjit` with no page to answer on (main)
         self.facts = None           # the iPhone's model and iOS (RSD's ProductType, OSVersion), once connected
+        self.listed = None          # `listing`'s last answer, and what it was made from
         self.mobile = mobiledata.Mode(self, Cancelled)
         self.i = {
             "device": unpaired_device(),
@@ -356,6 +346,22 @@ class App:
 
     # ------------------------------------------------------------ the page
 
+    def this_ios(self):
+        """(this iPhone's iOS, whether only its first number is sure): whole
+        once siboot has connected to it, else as the kernel tells it."""
+        with self.lock:
+            ios = self.i["device"]["ios"]
+        return (ios, False) if ios else (ashell.ios_text(), True)
+
+    def listing(self):
+        """(the sources' apps as the page lists them, a number for them): made
+        again once they were fetched again or this iPhone's iOS is known."""
+        with self.lock:
+            apps, ios = self.i["catalog"], self.this_ios()
+            if self.listed is None or self.listed[0] is not apps or self.listed[1] != ios:
+                self.listed = apps, ios, sources.shown(apps, *ios), self.listed[3] + 1 if self.listed else 1
+            return self.listed[2], self.listed[3]
+
     def snapshot(self):
         entries = install.installed()
         downloads = [{"file": os.path.basename(p), "name": k.get("name") or catalog.NAMES[k["build"]],
@@ -371,6 +377,7 @@ class App:
                 key, listed = i["versions"]
                 versions = {"key": key, "list": [r.json() for r in listed]} if isinstance(listed, list) else \
                     {"key": key, "error": listed}
+            apps, apps_at = self.listing()
             return {
                 "version": VERSION, "app_name": ashell.app_name(), "boot": boot_id(), "device": dict(i["device"]),
                 "account": dict(i["account"]),
@@ -379,8 +386,8 @@ class App:
                 "question": i["question"], "pairing": i["pairing"], "versions": versions, "apps": i["apps"],
                 "certs": i["certs"], "targets": i["targets"], "app_ids": i["app_ids"], "jit_apps": i["jit_apps"],
                 "jit_txm": i["jit_txm"], "lc_apps": i["lc_apps"], "settings": state.settings(),
-                "sources": i["sources"], "suggested": sources.suggested(i["sources"]), "catalog": i["catalog"],
-                "refreshing": i["refreshing"], "updates": sources_updates(i["catalog"], entries),
+                "sources": i["sources"], "suggested": sources.suggested(i["sources"]), "catalog": apps,
+                "catalog_at": apps_at, "refreshing": i["refreshing"], "updates": sources_updates(apps, entries),
                 "installed": [e.json() for e in entries], "downloads": downloads,
                 "anisette": anisette.chosen() or "", "anisette_servers": anisette.SERVERS,
                 "mobile": dict(i["mobile"]), "loopback": loopback.info(),
@@ -390,8 +397,12 @@ class App:
     # ------------------------------------------------------------ popups
 
     def ask(self, kind, title, message="", options=(), steps=(), notes=(), button="", email="", **extra):
-        """Shows a popup and waits for its answer (None: closed or cancelled).
-        `extra`: more for the page to draw it with."""
+        """Shows a popup and waits for its answer (None: closed or cancelled,
+        and in a page's own load, which asks for nothing). `extra`: more for
+        the page to draw it with."""
+        if getattr(self.local, "quiet", False):
+            log("page: not asked in its own load: %s" % title)
+            return None
         event = threading.Event()
         with self.lock:
             if self.stopped():
@@ -495,6 +506,14 @@ class App:
             return False
         return True
 
+    def working(self):
+        """Whether an install or a task is under way. A cancelled one isn't,
+        though its thread may still wait for an answer; what that brings is
+        dropped (`_keep`)."""
+        with self.lock:
+            t = self.i["task"]
+            return self.i["run"]["running"] or bool(t and t["running"])
+
     def note_failure(self, tool, title, error):
         """A tool's failure that came without a task to show it in (SideStore's
         answer while siboot was busy): shown unless a task is running."""
@@ -512,6 +531,13 @@ class App:
     def check_cancel(self):
         if self.stopped():
             raise Cancelled("Cancelled.")
+
+    def _keep(self, **read):
+        """Shows what a task read, unless it was cancelled: its Apple ID may
+        be signed out by now, or the pairing forgotten."""
+        with self.lock:
+            self.check_cancel()
+            self.i.update(read)
 
     def show(self, text):
         """The run's or task's status line, whatever happened to it."""
@@ -561,8 +587,9 @@ class App:
     def spawn_task(self, tool, title, job, quiet=False):
         """Runs `job(app)` as the one tool task; its message or error ends it.
         False when siboot is busy. `quiet`: the page's own load as a tool's
-        page opens, which never asks for Mobile Data Mode, and on mobile data
-        alone ends without a word."""
+        page opens. Nobody asked for it, so it asks for nothing (a password,
+        Mobile Data Mode), and when it fails only the log says so: the page
+        keeps its button to load the list (SideInstaller 2.7.0)."""
         started_job = self._start()
         if started_job is None:
             return False
@@ -574,6 +601,7 @@ class App:
         def run():
             started = time.time()
             self.local.cancel, self.worker = cancel, threading.get_ident()
+            self.local.quiet = quiet
             mobile = self.mobile.begin(title, quiet)
             try:
                 log("task: %s" % title)
@@ -586,10 +614,10 @@ class App:
                     if self.job != number or cancel.is_set():
                         log("task: ended after its cancel: %s" % title)
                         return
-                    if error and mobile.skipped:
-                        log("task: not run on mobile data: %s" % title)
-                        if self.i["task"] and self.i["task"]["title"] == title:
-                            self.i["task"] = None
+                    if error and quiet:
+                        log("task: not run on mobile data: %s" % title if mobile.skipped else
+                            "task: failed, and nobody asked for it: %s" % error)
+                        self.i["task"] = None
                         return
                     t = self.i["task"] or {}
                     t.update(running=False, progress=None)
@@ -1050,9 +1078,8 @@ class App:
             if saved is not None:
                 self.status("Signing in with the saved sign-in")
                 try:
-                    self.apple_pair = gsa.resume()
-                    return self.apple_pair
-                except (gsa.Offline, gsa.Unreachable):
+                    return self._signed_in(gsa.resume(self._save_account))
+                except (gsa.Offline, gsa.Unreachable, Cancelled):
                     raise           # a password wouldn't get there either
                 except Exception as e:
                     log("apple: the saved sign-in didn't work (%s); asking for the password" % e)
@@ -1075,13 +1102,24 @@ class App:
             except gsa.Cancelled:
                 raise Cancelled("Sign-in cancelled.")
             try:
-                account.save()
+                self._save_account(account)
             except OSError as e:
                 raise Failure("Signed in, but the sign-in couldn't be kept: %s" % e)
-            with self.lock:
-                self.i["account"]["email"] = account.email
-            self.apple_pair = (gs, account)
-            return self.apple_pair
+            return self._signed_in((gs, account))
+
+    def _save_account(self, account):
+        """Saves a sign-in, unless it was cancelled meanwhile: its Apple ID
+        may be signed out by now, and would be back."""
+        with self.lock:
+            self.check_cancel()
+            account.save()
+
+    def _signed_in(self, pair):
+        with self.lock:
+            self.check_cancel()
+            self.apple_pair = pair
+            self.i["account"]["email"] = pair[1].email
+        return pair
 
     def portal(self, apple):
         return portal_mod.Portal(apple[0], apple[1])
@@ -1102,11 +1140,13 @@ class App:
             if pick not in labels:
                 raise Cancelled("Cancelled.")
             team = teams[labels.index(pick)]
-        try:
-            state.write_private(state.path("team"), "%s\n%s\n%s" % (team.id, team.name, "free" if team.free else "paid"))
-        except OSError:
-            pass
         with self.lock:
+            self.check_cancel()
+            try:
+                state.write_private(state.path("team"), "%s\n%s\n%s" % (team.id, team.name,
+                                                                       "free" if team.free else "paid"))
+            except OSError:
+                pass
             self.i["account"].update(team=team.id, team_name=team.name, free=team.free)
         return team
 
@@ -1424,7 +1464,7 @@ class App:
         else:
             made_for = catalog.NAMES[build], str(catalog.minimum_ios(build) or "")
         # Until it's connected only the kernel tells this iPhone's iOS, sure in its first number alone.
-        why = needs_newer_ios(*made_for, ashell.ios_text(), major=True)
+        why = catalog.ios_problem(made_for[0], ashell.ios_text(), made_for[1], major=True)
         if why:
             raise Failure(why)
         record = flow.load_record()
@@ -1504,7 +1544,7 @@ class App:
                 "Turn on Settings › Privacy & Security › Developer Mode.",
                 "The iPhone restarts. Unlock it and tap Turn On.",
                 "Type siboot in %s and install again." % ashell.app_name()]})
-        why = needs_newer_ios(*made_for, ios)
+        why = catalog.ios_problem(made_for[0], ios, made_for[1])
         if why:
             raise Failure(why)
         self.set_step("connect", DONE)
@@ -1666,8 +1706,7 @@ class App:
                            "by_siboot": record is not None, "build": record.build if record else "",
                            "original_id": record.original_id if record else ""})
         listed.sort(key=lambda a: (a["expires"], a["name"]))
-        with self.lock:
-            self.i["apps"] = listed
+        self._keep(apps=listed)
         return ""
 
     def refresh(self, only=None):
@@ -1749,9 +1788,7 @@ class App:
         apple = self.apple()
         team = self.team(apple)
         self.status("Reading the certificates")
-        listed = [c.json() for c in self.portal(apple).certificate_list(team.id)]
-        with self.lock:
-            self.i["certs"] = listed
+        self._keep(certs=[c.json() for c in self.portal(apple).certificate_list(team.id)])
         return ""
 
     def use_certificate(self, data, password):
@@ -1773,11 +1810,50 @@ class App:
         if cert is None:
             raise Failure("That certificate isn't on this Apple ID. It may be revoked, or SideStore may use another "
                           "Apple ID.")
+        if not portal_mod.signs_with(key) and not self.confirm(
+                "Use SideStore's certificate?", "siboot will sign with “%s” (…%s). Nothing is revoked."
+                % (cert.name, cert.serial[-6:]), "Use it"):
+            raise Failure("Nothing changed.")
+        return self._sign_with(cert, key)
+
+    def open_certificate(self, data, password):
+        """The key in a .p12 picked on the Certificates page (`data` in
+        base64). Opened before Apple is asked anything, so a mistyped
+        password is said while its popup is still there. With no password an
+        export has the empty one, which is tried too."""
+        try:
+            raw = base64.b64decode(data or "", validate=True)
+        except (ValueError, TypeError):
+            raise Failure("The file wasn't received whole.")
+        try:
+            return p12.open_p12_trying(raw, list(dict.fromkeys([password, ""])))[1]
+        except p12.WrongPassword:
+            log("certs: the picked .p12 (%d bytes): wrong password" % len(raw))
+            raise Failure("Wrong password. Nothing was changed.")
+        except Exception as e:
+            log("certs: the picked file (%d bytes): %s" % (len(raw), e))
+            raise Failure(str(e) if isinstance(e, p12.P12Error) and str(e) != p12.NOT_P12 else
+                          "That file isn't a .p12 certificate. Nothing was changed.")
+
+    def import_certificate(self, key):
+        """Tools › Certificates › Import certificate: signs with a .p12's
+        certificate from now on, one exported on another iPhone or iPad say,
+        once Apple lists it for this Apple ID. On a free one, neither device
+        then has to revoke the other's (SideInstaller 2.7.0, its #222)."""
+        apple = self.apple()
+        team = self.team(apple)
+        self.status("Checking the certificate")
+        cert = self.portal(apple).certificate_with_key(team.id, key)
+        if cert is None:
+            raise Failure("That certificate isn't one of this Apple ID's: it has been revoked, or it belongs to "
+                          "another Apple ID. Nothing was changed.")
+        return self._sign_with(cert, key)
+
+    def _sign_with(self, cert, key):
+        """Signs with `key`, Apple's `cert`, from now on. Nothing is revoked."""
         if portal_mod.signs_with(key):
             return "siboot already uses “%s”." % cert.name
-        if not self.confirm("Use SideStore's certificate?", "siboot will sign with “%s” (…%s). Nothing is revoked."
-                            % (cert.name, cert.serial[-6:]), "Use it"):
-            raise Failure("Nothing changed.")
+        self.check_cancel()
         portal_mod.use_key(key)
         log("certs: signing with %s (%s) from now on" % (cert.name, cert.serial))
         try:
@@ -1816,7 +1892,17 @@ class App:
         team = self.team(apple)
         self.status("Revoking")
         self.portal(apple).revoke(team.id, serial)
-        self.load_certs()
+        log("certs: revoked …%s" % serial[-6:])
+        try:
+            self.load_certs()
+        except Cancelled:
+            raise
+        except Exception as e:
+            # Apple has revoked it: a list that can't be read again doesn't change that.
+            log("certs: the list couldn't be read again after the revoke: %s" % e)
+            with self.lock:
+                if self.i["certs"] is not None:
+                    self.i["certs"] = [c for c in self.i["certs"] if c["serial"] != serial]
         return "Revoked."
 
     def export_certificate(self, password):
@@ -1837,8 +1923,7 @@ class App:
         found = handoff.match_targets(services.installed_apps(s))
         listed = [{"target": t.name, "bundle_id": bid, "name": shown, "copies": handoff.copies(shown, found) > 1}
                   for t, bid, shown in found]
-        with self.lock:
-            self.i["targets"] = listed
+        self._keep(targets=listed)
         return ""
 
     def write_pairing(self, only=None):
@@ -1938,8 +2023,7 @@ class App:
         self.status("Reading the App IDs")
         listed = [{"id": a.id, "identifier": a.identifier, "name": a.name, "expires": a.expires}
                   for a in self.portal(apple).app_ids(team.id)]
-        with self.lock:
-            self.i["app_ids"] = listed
+        self._keep(app_ids=listed)
         return ""
 
     def add_capabilities(self, app_id, capabilities):
@@ -1976,9 +2060,7 @@ class App:
                          for a in services.installed_apps(s)
                          if isinstance(a.get("Entitlements"), dict) and a["Entitlements"].get("get-task-allow") is True),
                         key=lambda a: a["name"])
-        with self.lock:
-            self.i["jit_apps"] = listed
-            self.i["jit_txm"] = jit.has_txm(self.facts or {})
+        self._keep(jit_apps=listed, jit_txm=jit.has_txm(self.facts or {}))
         return ""
 
     def enable_jit(self, bundle_id, name, script=None):
@@ -2057,9 +2139,7 @@ class App:
         finally:
             afc.close()
         lcapps.save(lc, apps)
-        with self.lock:
-            self.i["lc_apps"] = apps
-            self.i["jit_txm"] = jit.has_txm(self.facts or {})
+        self._keep(lc_apps=apps, jit_txm=jit.has_txm(self.facts or {}))
         log("livecontainer: %d app(s) in %s" % (len(apps), lc))
         return ""
 
@@ -2142,39 +2222,61 @@ class App:
             self.i["sources"] = sources.sources()
         self.refresh_catalog()
 
-    def source_download(self, key, index):
-        """Downloads a source's version, then sets it up as Custom for the
-        Install tab, as SideInstaller installs a source's app."""
+    def _source_app(self, key):
         with self.lock:
             app = next((a for a in self.i["catalog"] if a["key"] == key), None)
-            if app is None:
-                raise Failure("That app is no longer listed.")
-            if not 0 <= index < len(app["versions"]):
-                raise Failure("That version is no longer listed.")
-            v = dict(app["versions"][index])
+        if app is None:
+            raise Failure("That app is no longer listed.")
+        return app
+
+    def source_history(self, key):
+        """An app's versions but the ones offered, for its page."""
+        return sources.history(self._source_app(key), *self.this_ios())
+
+    def source_download(self, key, url):
+        """Downloads a source's version, then sets it up as Custom for the
+        Install tab, as SideInstaller installs a source's app. Not one this
+        iPhone's iOS can't run."""
+        app = self._source_app(key)
+        v = next((v for v in app["versions"] if v["url"] == url), None)
+        if v is None:
+            raise Failure("That version is no longer listed.")
+        ios, major = self.this_ios()
+        why = catalog.ios_problem("%s %s" % (app["name"], v["version"]), ios, v.get("min_os"), v.get("max_os"), major)
+        if why:
+            raise Failure(why)
         self._downloaded_custom(v["url"], v.get("sha256") or "")
         return "%s %s is ready to install." % (app["name"], v["version"])
 
     # ------------------------------------------------------------ Settings
 
     def sign_out(self):
-        self.apple_pair = None
-        for f in ("account.plist", "team", "anisette-server"):
-            try:
-                os.remove(state.path(f))
-            except OSError:
-                pass
+        """Not while something works with the Apple ID. What a cancelled task
+        still brings is dropped (`_keep`, `_signed_in`)."""
         with self.lock:
+            if self.working():
+                raise Failure(BUSY)
+            self.apple_pair = None
+            for f in ("account.plist", "team", "anisette-server"):
+                try:
+                    os.remove(state.path(f))
+                except OSError:
+                    pass
             self.i["account"] = {"email": "", "team": "", "team_name": "", "free": None}
             self.i["certs"] = self.i["app_ids"] = None
 
     def forget_team(self):
-        try:
-            os.remove(state.path("team"))
-        except OSError:
-            pass
+        """Another team is asked for the next time. Its certificates and App
+        IDs aren't this one's."""
         with self.lock:
+            if self.working():
+                raise Failure(BUSY)
+            try:
+                os.remove(state.path("team"))
+            except OSError:
+                pass
             self.i["account"].update(team="", team_name="", free=None)
+            self.i["certs"] = self.i["app_ids"] = None
 
     def forget_pairing(self):
         self.drop_session()

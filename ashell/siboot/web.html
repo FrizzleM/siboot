@@ -30,9 +30,12 @@
 -->
 <style>
 :root {
-  --page: #050b18; --card: #0d1524; --raised: #141e31;
-  --control: rgb(185 211 249 / .07); --hairline: rgb(185 211 249 / .1); --hairline2: rgb(185 211 249 / .17);
-  --muted: #7f8da5; --navy: #09328f; --blue: #2669ed; --accent: #60a7fd;
+  /* siboot's own blue, until other colors are picked in Settings: `paint` sets these two lines. */
+  --fill-c: 38 105 237; --onFill-c: 255 255 255; --accent-c: 96 167 253; --wash-c: 9 50 143;
+  --card-c: 13 21 36; --raised-c: 20 30 49; --ice-c: 185 211 249; --muted-c: 127 141 165;
+  --page: #050b18; --card: rgb(var(--card-c)); --raised: rgb(var(--raised-c)); --muted: rgb(var(--muted-c));
+  --control: rgb(var(--ice-c) / .07); --hairline: rgb(var(--ice-c) / .1); --hairline2: rgb(var(--ice-c) / .17);
+  --blue: rgb(var(--fill-c)); --accent: rgb(var(--accent-c));
   --positive: #4cc38a; --warning: #e5a140; --negative: #e5484d;
   --text: #f3f6fb; --secondary: rgb(226 233 245 / .64);
   --r-control: 12px; --r-card: 20px; --r-popup: 24px;
@@ -46,7 +49,7 @@
 html { -webkit-text-size-adjust: 100%; background: var(--page); }
 body {
   margin: 0; min-height: 100vh; color: var(--text); font: 17px/1.35 var(--sans);
-  background: var(--page) radial-gradient(130% 480px at 50% 0, rgb(9 50 143 / .4), rgb(9 50 143 / 0)) no-repeat;
+  background: var(--page) radial-gradient(130% 480px at 50% 0, rgb(var(--wash-c) / .4), rgb(var(--wash-c) / 0)) no-repeat;
   -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent;
 }
 body.locked { overflow: hidden; }
@@ -122,7 +125,7 @@ a { color: var(--accent); text-decoration: none; }
 .field:disabled { opacity: .5; }
 .input { font-size: 17px; outline: none; -webkit-appearance: none; appearance: none; }
 .input::placeholder { color: var(--muted); }
-.input:focus { border-color: rgb(96 167 253 / .55); background: rgb(185 211 249 / .1); }
+.input:focus { border-color: rgb(var(--accent-c) / .55); background: rgb(var(--ice-c) / .1); }
 .appicon { width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--hairline); flex: none;
            object-fit: cover; background: var(--raised); }
 .appicon.big { width: 60px; height: 60px; border-radius: 15px; }
@@ -154,7 +157,7 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
        border: 1px solid var(--hairline); background: var(--control); min-height: 44px; padding: 0 16px;
        font-size: 15px; font-weight: 500; text-align: center; }
 .btn.primary { width: 100%; min-height: 52px; padding: 0 20px; background: var(--blue); border-color: transparent;
-               color: #fff; font-size: 17px; font-weight: 600; }
+               color: rgb(var(--onFill-c)); font-size: 17px; font-weight: 600; }
 .btn.primary:disabled { background: var(--control); color: var(--muted); opacity: 1; }
 .btn.small { min-height: 32px; padding: 0 12px; border-radius: 8px; font-size: 13px; flex: none; }
 .btn.danger { color: var(--negative); }
@@ -171,11 +174,13 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .linkish:active { opacity: .6; }
 
 .rows { display: flex; flex-direction: column; border-radius: var(--r-control); border: 1px solid var(--hairline);
-        background: rgb(185 211 249 / .025); overflow: hidden; }
+        background: rgb(var(--ice-c) / .025); overflow: hidden; }
 .row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 10px 14px;
        text-align: left; background: none; border: 0; border-bottom: 1px solid var(--hairline); }
 .row:last-child { border-bottom: 0; }
-.row.choice.on { background: rgb(96 167 253 / .08); }
+.row.choice.on { background: rgb(var(--accent-c) / .08); }
+.row.off .strong { color: var(--muted); }
+:root.tiling img { visibility: hidden; }
 .row .k { color: var(--secondary); flex: none; }
 .row .v { margin-left: auto; text-align: right; overflow-wrap: anywhere; min-width: 0; }
 .row input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--blue); flex: none; margin: 0; }
@@ -184,11 +189,11 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .row input.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 26px; height: 26px; border-radius: 50%;
                            background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .35); transition: transform .25s var(--ease); }
 .row input.switch:checked { background: var(--blue); }
-.row input.switch:checked::after { transform: translateX(20px); }
+.row input.switch:checked::after { transform: translateX(20px); background: rgb(var(--onFill-c)); }
 .row .text { display: flex; flex-direction: column; gap: 2px; }
 
 .badge { display: inline-block; margin-left: 8px; padding: 2px 7px; border-radius: 6px; font-size: 12px;
-         font-weight: 600; color: var(--accent); background: rgb(96 167 253 / .12); vertical-align: 1px; }
+         font-weight: 600; color: var(--accent); background: rgb(var(--accent-c) / .12); vertical-align: 1px; }
 .subhead { font-size: 13px; font-weight: 600; color: var(--secondary); margin-top: 4px; }
 .or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
@@ -224,7 +229,7 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .progress-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .status { display: flex; flex-direction: column; gap: 8px; }
 
-.spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgb(96 167 253 / .22);
+.spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid rgb(var(--accent-c) / .22);
            border-top-color: var(--accent); animation: spin .8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .bar { height: 4px; border-radius: 2px; background: var(--control); overflow: hidden; }
@@ -251,7 +256,7 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .x .icon { width: 18px; height: 18px; }
 
 #tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; justify-content: center;
-          padding-bottom: env(safe-area-inset-bottom); background: rgb(13 21 36 / .84);
+          padding-bottom: env(safe-area-inset-bottom); background: rgb(var(--card-c) / .84);
           -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
           border-top: 1px solid var(--hairline); }
 #tabbar button { flex: 1; max-width: 200px; height: var(--tabbar); background: none; border: 0; display: flex;
@@ -303,7 +308,7 @@ ul.notes { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 13
 .box { height: 52px; border-radius: 10px; background: var(--control); border: 1px solid var(--hairline);
        display: grid; place-items: center; font: 600 24px var(--mono);
        transition: border-color .2s, transform .25s var(--ease), background-color .2s; }
-.box.on { border-color: var(--accent); transform: translateY(-2px); background: rgb(96 167 253 / .08); }
+.box.on { border-color: var(--accent); transform: translateY(-2px); background: rgb(var(--accent-c) / .08); }
 
 /* Settings slides up over the dimmed app, and back down. */
 #sheet { position: fixed; inset: 0; z-index: 30; visibility: hidden; background: rgb(0 0 0 / 0);
@@ -324,6 +329,20 @@ ul.notes { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 13
 pre.log { margin: 0; max-height: 50vh; overflow: auto; font: 11px/1.45 var(--mono); white-space: pre-wrap;
           word-break: break-word; padding: 12px; border-radius: var(--r-control); background: rgb(0 0 0 / .3);
           border: 1px solid var(--hairline); color: var(--secondary); }
+/* Settings' colors: the presets, then any other by its code or from the color picker. */
+.swatches { display: flex; margin: 0 -4px; }
+.swatch { flex: 1; min-width: 0; height: 44px; padding: 0; border: 0; background: none; display: grid; place-items: center; }
+.swatch > span { width: 30px; height: 30px; border-radius: 50%; border: 1px solid rgb(255 255 255 / .1); display: grid;
+                 place-items: center; transition: transform .22s var(--ease); }
+.swatch:active > span { transform: scale(.88); }
+.swatch .icon { width: 17px; height: 17px; stroke-width: 2.8; }
+.hexcode { display: inline-flex; align-items: center; gap: 1px; color: var(--secondary); font: 16px var(--mono); }
+.hexcode input { width: 7ch; padding: 4px 0; border: 0; outline: none; background: none; color: var(--text);
+                 font: inherit; text-transform: uppercase; }
+input[type=color] { -webkit-appearance: none; appearance: none; width: 34px; height: 34px; padding: 0; border: 0;
+                    border-radius: 50%; background: none; flex: none; cursor: pointer; }
+input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+input[type=color]::-webkit-color-swatch { border: 1px solid var(--hairline2); border-radius: 50%; }
 .desc { white-space: pre-wrap; font-size: 15px; color: var(--secondary); overflow-wrap: anywhere; }
 .shots { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x mandatory; }
 .shots img { height: 280px; border-radius: 14px; border: 1px solid var(--hairline); flex: none; scroll-snap-align: start;
@@ -428,6 +447,8 @@ const ICONS = {
   phone: 'M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3zM11 18h2',
   person: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4.5 20.5a7.5 7.5 0 0 1 15 0',
   list: 'M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01',
+  palette: 'M12 3.5a8.5 8.5 0 1 0 0 17c1.3 0 2-.9 2-1.9 0-1.4-1.3-1.7-1.3-2.9 0-.9.7-1.7 1.8-1.7h2.2a3.8 3.8 0 0 0 3.8-3.8c0-3.9' +
+           '-3.8-6.7-8.5-6.7zM8 12.6v.01M9.4 8.5v.01M14.2 7.8v.01',
   sliders: 'M4 7h9M17 7h3M15 5v4M4 17h3M11 17h9M9 15v4M4 12h3M11 12h9M9 10v4',
   heart: 'M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.5 10c0 5.4-7.5 10-7.5 10z',
   airplane: 'M12 3c.8 0 1.4.7 1.4 1.6v4.6l7.1 4.2v1.9l-7.1-2.1v4.1l2 1.5v1.6L12 19.5l-3.4.9v-1.6l2-1.5v-4.1l-7.1 2.1v-1.9' +
@@ -488,7 +509,7 @@ function dotLine(text, tone) {
 
 function brand(art, title, accessory, subtitle) {
   return h('header', {class: 'brand'},
-    h('img', {class: 'tile', src: art.includes('/') ? art : 'assets/' + art + '.png', alt: '', width: 72, height: 72}),
+    h('img', {class: 'tile', src: logo(art), alt: '', width: 72, height: 72}),
     h('div', {class: 'titles'}, h('h1', null, title), subtitle && h('p', {class: 'sub'}, subtitle), accessory));
 }
 
@@ -658,6 +679,139 @@ function expiry(unix, long) {
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : '';
 function hostOf(url) { try { return new URL(url).host; } catch (e) { return url; } }
 
+// ----------------------------------------------------------------- colors
+// The two colors picked in Settings, drawn with as SideInstaller 2.7.0 does (AccentPalette.swift). The main one fills
+// the buttons as it is; text and icons, the glow and siboot's pictures take shades of it, moved only as far as they
+// have to be to read. The secondary one gives cards, popups and quiet buttons their hue, always as dark as siboot's own
+// navy. The black behind them stays.
+
+const BLUE = '2669ED', WHITE = [255, 255, 255], BLACK = [0, 0, 0];
+const OWN = {page: [5, 11, 24], fill: [38, 105, 237], onFill: WHITE, accent: [96, 167, 253], shade: [9, 50, 143],
+             wash: [9, 50, 143], pip: [13, 42, 110], card: [13, 21, 36], raised: [20, 30, 49], ice: [185, 211, 249],
+             muted: [127, 141, 165]};
+/** The colors offered with one tap. */
+const PRESETS = [['Blue', BLUE], ['Purple', '824AE4'], ['Pink', 'DB2C87'], ['Red', 'DB2B33'], ['Orange', 'F97D14'],
+                 ['Yellow', 'F5BF0D'], ['Green', '118A41'], ['Teal', '0B8589']];
+
+const rgbOf = hex => [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16));
+/** WCAG's relative luminance, and its contrast ratio. */
+const luminance = c => [.2126, .7152, .0722].reduce((sum, part, i) => {
+  const v = c[i] / 255;
+  return sum + part * (v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4);
+}, 0);
+function contrast(a, b) {
+  const x = luminance(a), y = luminance(b);
+  return (Math.max(x, y) + .05) / (Math.min(x, y) + .05);
+}
+/** `c` mixed with `to`, one percent more at a time from `percent` on, until it's `enough`. */
+function toward(c, to, enough, percent = 0) {
+  for (; percent < 100; percent++) {
+    const share = percent / 100, mixed = c.map((v, k) => Math.round(v + (to[k] - v) * share));
+    if (enough(mixed)) return mixed;
+  }
+  return to;
+}
+const saturation = c => Math.max(...c) ? (Math.max(...c) - Math.min(...c)) / Math.max(...c) : 0;
+/** `c`'s hue, as bright and as strong as `like`: a pale color comes out weaker, a grey as a grey. */
+function toned(c, like) {
+  const low = Math.min(...c), range = Math.max(...c) - low, most = luminance(like);
+  const strength = saturation(like) * Math.min(saturation(c) / .6, 1);
+  for (let value = 255; value >= 0; value--) {
+    const t = c.map(v => Math.round(value * (1 - strength * (1 - (range ? (v - low) / range : 1)))));
+    if (luminance(t) <= most) return t;
+  }
+  return BLACK;
+}
+/** Everything drawn from the two, each six hex digits or '' (siboot's own). */
+function shadesOf(main, secondary) {
+  const s = Object.assign({}, OWN);
+  if (main) {
+    s.fill = toward(rgbOf(main), WHITE, c => contrast(c, OWN.card) >= 2);
+    s.onFill = contrast(s.fill, WHITE) >= 3 ? WHITE : OWN.page;
+    s.accent = toward(s.fill, WHITE, c => contrast(c, OWN.raised) >= 4.5);
+    s.shade = toward(s.fill, BLACK, c => contrast(c, WHITE) >= 4.5, 40);
+    s.wash = s.pip = toward(s.shade, BLACK, c => contrast(c, OWN.page) <= 2.2);
+  }
+  if (secondary) for (const k of ['card', 'raised', 'ice', 'muted']) s[k] = toned(rgbOf(secondary), OWN[k]);
+  return s;
+}
+
+/** siboot's own pictures, white on a black with a blue pattern: [the black, the blue, the shade it takes]. Other apps'
+ *  icons keep their colors. */
+const TILES = {SibootLogo: [BLACK, [0, 43, 255], 'fill']};
+for (const name of ['Apps', 'Certs', 'Downloads', 'Entitlements', 'JIT', 'Pairing', 'Sources']) {
+  TILES[name + 'Logo'] = [OWN.page, OWN.shade, 'shade'];
+}
+let tiles = {};          // those in the main color, as data: links
+let tileArt = null;      // the pictures they're made from, once one is needed
+/** Where a picture is, from its name (a link stays one). */
+const logo = name => name.includes('/') ? name : tiles[name] || 'assets/' + name + '.png';
+
+/** `img` with its blue swapped for `to`. Every pixel is a mix of the black, the blue and white, so only its share of
+ *  blue moves: black and white stay, and soft edges stay soft, as in SideInstaller's tiles. */
+function recolored(img, black, blue, to) {
+  const cv = document.createElement('canvas');
+  cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+  const c = cv.getContext('2d');
+  c.drawImage(img, 0, 0);
+  const px = c.getImageData(0, 0, cv.width, cv.height), d = px.data;
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const b = blue.map((v, i) => v - black[i]), w = black.map(v => 255 - v);
+  const ww = dot(w, w), wb = dot(w, b), scale = ww * dot(b, b) - wb * wb;
+  const share = b.map((v, i) => (v * ww - w[i] * wb) / scale), move = to.map((v, i) => v - blue[i]);
+  for (let i = 0; i < d.length; i += 4) {
+    const much = dot([d[i] - black[0], d[i + 1] - black[1], d[i + 2] - black[2]], share);
+    if (much > 0) for (let k = 0; k < 3; k++) d[i + k] += move[k] * much;
+  }
+  c.putImageData(px, 0, 0);
+  return cv.toDataURL();
+}
+
+let shades = OWN, painted = ',', tileTimer = 0;
+/** Draws the page in the colors picked, when they changed: those siboot sent the page with, then its state's. The
+ *  pictures follow once the color rests (a color picker sends one for each move in it). As the page starts they're
+ *  hidden until they're ready, so siboot's blue doesn't flash up. */
+function paint() {
+  const [main, secondary] = S ? [S.settings.main_color, S.settings.secondary_color]
+                              : (document.documentElement.dataset.colors || ',').split(',');
+  const now = main + ',' + secondary;
+  if (now === painted) return;
+  painted = now;
+  shades = shadesOf(main, secondary);
+  const css = document.documentElement.style;
+  for (const k of ['fill', 'onFill', 'accent', 'wash', 'card', 'raised', 'ice', 'muted']) css.setProperty(`--${k}-c`, shades[k].join(' '));
+  clearTimeout(tileTimer);
+  if (S) { tileTimer = setTimeout(paintTiles, 150, main); return; }
+  document.documentElement.classList.add('tiling');
+  paintTiles(main);
+}
+/** Only the pictures' links change: a popup drawn anew would lose what's typed in it. */
+async function paintTiles(main) {
+  let made = {};
+  if (main) {
+    tileArt = tileArt || Promise.all(Object.keys(TILES).map(name => new Promise(done => {
+      const img = new Image();
+      img.onload = () => done([name, img]);
+      img.onerror = () => done(null);
+      img.src = 'assets/' + name + '.png';
+    })));
+    const art = await tileArt;
+    if (!painted.startsWith(main + ',')) return;     // another one was picked meanwhile
+    made = Object.fromEntries(art.filter(Boolean).map(([name, img]) => {
+      const [black, blue, to] = TILES[name];
+      return [name, recolored(img, black, blue, shades[to])];
+    }));
+  }
+  const drawn = Object.keys(TILES).map(name => [logo(name), name]);
+  tiles = made;
+  for (const img of document.images) {
+    const own = drawn.find(([src]) => src === img.getAttribute('src'));
+    if (own) img.src = logo(own[1]);
+  }
+  pipLogo.src = logo('SibootLogo');
+  document.documentElement.classList.remove('tiling');
+}
+
 // --------------------------------------------------------------- the model
 
 const BUILT_IN = 'https://raw.githubusercontent.com/FrizzleM/SideInstaller/main/frizzlem.json';
@@ -696,6 +850,7 @@ const ui = {
   link: '', sourceUrl: '', anisetteUrl: '',
   caps: new Set(RECOMMENDED), appId: null, versionsAsked: null,
   log: null, local: null, localId: 0, upload: null, runPopup: false, loaded: {}, importing: false, backupFor: 0,
+  search: {}, history: null, unsaved: null,
 };
 
 // How siboot gets to this iPhone, in the words every place uses (SideInstaller's ConnectionHelp): with a pairing file
@@ -714,7 +869,7 @@ const APP = () => (S && S.app_name) || 'a-Shell';
 const cancelled = error => /cancelled\.$/i.test(error || '');
 const buildOf = key => (S.builds.find(b => b.key === key) || S.builds[0]);
 const taskFor = tool => (S.task && S.task.tool === tool ? S.task : null);
-const appArt = key => 'assets/' + (ART[key] || 'DownloadsLogo') + '.png';
+const appArt = key => logo(ART[key] || 'DownloadsLogo');
 
 // ---------------------------------------------------------------- talking
 
@@ -735,6 +890,7 @@ async function poll() {
     if (S && next.boot !== S.boot) { location.reload(); return; }
     // An answer that may predate a tap would undo what the tap showed.
     if (calm && since === actions) {
+      if (ui.unsaved) Object.assign(next.settings, ui.unsaved);
       track(S, next);
       S = next;
     }
@@ -869,10 +1025,10 @@ function pipWrap(text, width, max) {
 function pipDraw() {
   const lines = pipFace(), c = pipCtx, W = pipCv.width, H = pipCv.height;
   const bg = c.createLinearGradient(0, 0, 0, H);
-  bg.addColorStop(0, '#0d2a6e'); bg.addColorStop(1, '#050b18');
+  bg.addColorStop(0, `rgb(${shades.pip})`); bg.addColorStop(1, '#050b18');
   c.fillStyle = bg; c.fillRect(0, 0, W, H);
   const glow = c.createRadialGradient(W * .2, 0, 0, W * .2, 0, W * .9);
-  glow.addColorStop(0, 'rgba(96,167,253,.18)'); glow.addColorStop(1, 'rgba(96,167,253,0)');
+  glow.addColorStop(0, `rgba(${shades.accent},.18)`); glow.addColorStop(1, `rgba(${shades.accent},0)`);
   c.fillStyle = glow; c.fillRect(0, 0, W, H);
   if (pipLogo.complete && pipLogo.naturalWidth) c.drawImage(pipLogo, 24, 20, 44, 44);
   c.fillStyle = '#f3f6fb'; c.textAlign = 'left'; c.textBaseline = 'middle';
@@ -957,6 +1113,8 @@ function track(old, next) {
   if (JSON.stringify(old.choice) !== JSON.stringify(next.choice)) ui.versionsAsked = null;
   // A list read again (after an install, say) is read when its page next opens.
   if (old.apps && !next.apps) { delete ui.loaded.myapps; delete ui.loaded['tools/apps']; }
+  if (old.certs && !next.certs) delete ui.loaded['tools/certs'];
+  if (old.app_ids && !next.app_ids) delete ui.loaded['tools/entitlements'];
   if (next.run.running) ui.runPopup = false;
   else if (old.run.running && (next.run.error ? !cancelled(next.run.error) : stepsLeft(next.run.done))) ui.runPopup = true;
   const t = old.task, n = next.task;
@@ -1030,6 +1188,7 @@ function skeleton(names, dir) {
 }
 
 function render() {
+  paint();
   drawTabbar();
   drawOverlay();
   if (!S) {
@@ -1045,12 +1204,15 @@ function render() {
   if (entering) {
     const dir = built === 'waiting' || built === null ? 'fade' : direction(built, r);
     built = r;
+    ui.search = {};
     if (r === 'install') skeleton(['top', 'header', 'app', 'req', 'surface', 'advanced', 'footer'], dir);
     else if (r === 'tools') skeleton(['top', 'title', 'grid'], dir);
     else if (r === 'about') skeleton(['top', 'header', 'body', 'footer'], dir);
     else skeleton(['top', 'header', 'body'], dir);
   }
   if (entering || ui.reach !== S.device.reach) autoload(r);
+  // A source that couldn't be fetched is fetched again as Sources opens.
+  if (entering && r === 'tools/sources' && !S.refreshing && S.sources.some(s => s.error)) act('sources_refresh', null, true);
   const J = JSON.stringify;
   const jobs = [];
   const fill = (name, sig, build) => jobs.push([slots[name], sig, build]);
@@ -1079,13 +1241,15 @@ function render() {
     const key = r.slice('tools/sources/'.length);
     fill('top', 'back', () => topBar('Sources', 'tools/sources'));
     fill('header', J([key, S.catalog.some(a => a.key === key)]), () => sourceAppHeader(key));
-    fill('body', J([key, S.catalog, S.installed, S.task, busy()]), () => sourceAppBody(key));
+    loadHistory(key);
+    fill('body', J([key, S.catalog, S.installed, S.task, busy(), ui.history]), () => sourceAppBody(key));
   } else {
     const tool = TOOLS.find(t => r === 'tools/' + t.id);
     fill('top', 'back', () => topBar('Tools', 'tools'));
     fill('header', tool.id, () => brand(tool.art, tool.title));
     fill('body', J([S.task, S.run.running, S.device, S.account, S[dataOf(tool.id)], S.installed, S.sources,
-                    S.suggested, S.catalog, S.updates, S.refreshing, ui.appId, [...ui.caps]]), TOOL_BODIES[tool.id]);
+                    S.suggested, S.catalog, S.updates, S.refreshing, ui.appId, [...ui.caps], S.lc_apps, ui.search]),
+         TOOL_BODIES[tool.id]);
   }
   const dirty = jobs.filter(([el, sig]) => el._sig !== sig);
   if (dirty.length) {
@@ -1410,7 +1574,7 @@ function myAppsBody() {
 
 function toolGrid() {
   return h('div', {class: 'grid'}, TOOLS.map((t, i) => h('button', {class: 'tool-tile', type: 'button', style: '--t:' + i,
-    onclick: () => go('tools/' + t.id)}, h('img', {src: 'assets/' + t.art + '.png', alt: ''}), h('span', null, t.title),
+    onclick: () => go('tools/' + t.id)}, h('img', {src: logo(t.art), alt: ''}), h('span', null, t.title),
     t.id === 'sources' && S.updates.length > 0 && h('span', {class: 'count', 'aria-label': S.updates.length + ' updates'}, S.updates.length))));
 }
 
@@ -1473,6 +1637,10 @@ function certsBody() {
     taskBox('certs'),
     card(h('div', {class: 'btns'}, secondary(certs ? 'Reload' : 'Load certificates', () => act('certs'), {disabled: busy()})),
       certs && (certs.length ? h('div', {class: 'rows'}, certs.map(row)) : meta('No certificates.'))),
+    card(sectionTitle('file', 'From another device'),
+      meta('Exported this Apple ID’s certificate on another iPhone or iPad? Import the .p12 file and siboot signs with it here ' +
+           'too, so on a free Apple ID neither device has to revoke the other’s.'),
+      h('div', {class: 'btns'}, fileButton('Import certificate', importCertificate))),
     card(sectionTitle('seal', 'SideStore’s certificate'),
       meta('Sign with SideStore’s certificate so neither app revokes the other’s.'),
       secondary('Use SideStore’s certificate', askSideStore, {icon: 'seal', disabled: busy()})),
@@ -1491,6 +1659,18 @@ function exportCert() {
   });
 }
 
+/** A .p12 exported on another device, picked in Files, then its password. A wrong one is said with the popup still
+ *  open; siboot then checks that the certificate is this Apple ID's (App.import_certificate). */
+function importCertificate(file) {
+  if (file.size > 1 << 16) return toast(file.name + ' isn’t a .p12 certificate.', true);
+  readFile(file, data => localPopup({
+    art: 'CertsLogo', title: 'Import certificate', ok: 'Import',
+    message: file.name + '. Type the password chosen when it was exported, or leave it empty if there was none.',
+    input: {type: 'password', placeholder: 'Password (optional)', autocomplete: 'off'},
+    check: async password => (await act('import_cert', {data, password})).ok === true,
+  }));
+}
+
 /** SideStore puts its .p12 in place of $(BASE64_CERT) and opens the link in Safari: this page's certificate
  *  route, which checks it and asks, back in a-Shell, before using it. Meanwhile the Picture in Picture keeps siboot
  *  running; siboot opens SideStore (a-Shell's browser can't). */
@@ -1500,31 +1680,39 @@ async function askSideStore() {
   if (!j.ok) stopPip();
 }
 
-/** Import pairing file, as SideInstaller has it: a pairing file a computer made, picked in Files and sent whole (a
- *  few KB, in base64). Below iOS 27, which can't pair with itself, the way to pair; from 27 on, optional. A label
- *  around the file input, as the IPA picker: no `accept`, which would grey out .mobiledevicepairing files. */
-function importPairingButton(o = {}) {
-  const label = o.label || 'Import pairing file';
+/** A button that picks a small file in Files, for `picked`. A label around the file input, as the IPA picker: no
+ *  `accept`, which would grey out .mobiledevicepairing files. */
+function fileButton(label, picked, o = {}) {
   if (busy() || ui.importing) return button(label, null, Object.assign({icon: 'file', disabled: true}, o));
-  const file = h('input', {type: 'file', onchange: e => { importPairing(e.target.files[0]); e.target.value = ''; }});
-  return h('label', {class: 'btn pick ' + (o.primary ? 'primary' : 'secondary') + (o.small ? ' small' : ''),
-                     'data-k': 'import-pairing'}, file, icon('file'), h('span', null, label));
+  const file = h('input', {type: 'file', onchange: e => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    if (busy()) toast('siboot is busy.', true); else picked(f);
+  }});
+  return h('label', {class: 'btn pick ' + (o.primary ? 'primary' : 'secondary') + (o.small ? ' small' : ''), 'data-k': label},
+           file, icon('file'), h('span', null, label));
 }
-
-function importPairing(file) {
-  if (!file) return;
-  if (busy()) return toast('siboot is busy.', true);
-  if (file.size > 1 << 20) return toast(file.name + ' isn’t a pairing file.', true);
+/** A small file whole, in base64, for `done`. */
+function readFile(file, done) {
   ui.importing = true;
   const reader = new FileReader();
   reader.onload = async () => {
-    const j = await act('import_pairing', {name: file.name, data: String(reader.result).split(',')[1] || ''});
-    ui.importing = false;
-    if (j.ok) toast(j.message);
-    render();
+    try { await done(String(reader.result).split(',')[1] || ''); } finally { ui.importing = false; render(); }
   };
   reader.onerror = () => { ui.importing = false; toast('Couldn’t read ' + file.name + '.', true); };
   reader.readAsDataURL(file);
+}
+
+/** Import pairing file, as SideInstaller has it: a pairing file a computer made, picked in Files and sent whole (a
+ *  few KB, in base64). Below iOS 27, which can't pair with itself, the way to pair; from 27 on, optional. */
+const importPairingButton = (o = {}) => fileButton(o.label || 'Import pairing file', importPairing, o);
+function importPairing(file) {
+  if (file.size > 1 << 20) return toast(file.name + ' isn’t a pairing file.', true);
+  readFile(file, async data => {
+    const j = await act('import_pairing', {name: file.name, data});
+    if (j.ok) toast(j.message);
+  });
 }
 
 /** Where a pairing file comes from. One with a lockdown record needs no VPN; iLoader's has both records, so Loopback
@@ -1557,7 +1745,7 @@ function pairingBody() {
                           h('div', {class: 'btns'}, secondary('Scan again', () => act('targets'), {disabled: busy()}))]
       : [h('div', {class: 'rows'}, t.map(x => h('div', {class: 'row', 'data-k': x.bundle_id},
             h('div', {class: 'grow text'}, h('div', {class: 'strong'}, x.name), x.target !== x.name && h('div', {class: 'meta'}, x.target),
-              x.copies && h('div', {class: 'meta'}, x.bundle_id)),
+              x.copies && h('div', {class: 'meta break'}, x.bundle_id)),
             secondary('Write', () => act('write_pairing', {bundle_id: x.bundle_id}), {small: true, disabled: busy()})))),
          h('div', {class: 'btns'}, primary('Write to all', () => act('write_pairing'), {disabled: busy()}),
            secondary('Scan again', () => act('targets'), {disabled: busy()}))]),
@@ -1586,17 +1774,32 @@ function jitScriptPick(a, key = a.bundle_id) {
   }}, opt('', 'Auto (' + (JIT_NAMES[a.jit_auto] || 'Universal') + ')'), opt('universal', 'Universal'),
      opt('legacy', 'Legacy'), opt('geode', 'Geode'), opt('macios', 'maciOS'));
 }
+/** A long list of apps can be searched, by name or bundle ID (SideInstaller 2.7.0): from this many on. */
+const SEARCHABLE = 8;
+const searchField = (key, list) => list && list.length >= SEARCHABLE && textInput(key, {
+  type: 'search', value: ui.search[key] || '', placeholder: 'Search by name or bundle ID',
+  'aria-label': 'Search by name or bundle ID', enterkeyhint: 'search',
+  oninput: e => { ui.search[key] = e.target.value; render(); },
+  onkeydown: e => { if (e.key === 'Enter') e.target.blur(); }});
+/** The rows of the apps the search leaves. */
+function foundRows(key, list, row) {
+  const said = list.length >= SEARCHABLE ? (ui.search[key] || '').trim() : '', q = said.toLowerCase();
+  const left = q ? list.filter(a => a.name.toLowerCase().includes(q) || a.bundle_id.toLowerCase().includes(q)) : list;
+  return left.length ? h('div', {class: 'rows'}, left.map(row)) : meta('Nothing found for “' + said + '”.');
+}
+
 function jitBody() {
   const list = S.jit_apps;
   return [
     taskBox('jit'),
     card(meta('For emulators and other apps that need JIT. In a shortcut: siboot openjit and the app’s bundle id.'),
       h('div', {class: 'btns'}, secondary(list ? 'Reload' : 'Load apps', () => act('jit_apps'), {disabled: busy()})),
-      list && list.length && !S.jit_txm && meta('This iPhone has no TXM: every app is attached and let go at once, which is all JIT takes here.'),
-      list && (list.length ? h('div', {class: 'rows'}, list.map(a => h('div', {class: 'row', 'data-k': a.bundle_id},
+      list && list.length > 0 && !S.jit_txm && meta('This iPhone has no TXM: every app is attached and let go at once, which is all JIT takes here.'),
+      searchField('jit', list),
+      list && (list.length ? foundRows('jit', list, a => h('div', {class: 'row', 'data-k': a.bundle_id},
           h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, a.name),
             S.jit_txm ? jitScriptPick(a) : h('div', {class: 'meta'}, 'Attached, then let go')),
-          secondary('Enable JIT', () => act('jit', {bundle_id: a.bundle_id, name: a.name}), {small: true, icon: 'bolt', disabled: busy()}))))
+          secondary('Enable JIT', () => act('jit', {bundle_id: a.bundle_id, name: a.name}), {small: true, icon: 'bolt', disabled: busy()})))
         : meta('No app here can use JIT. Apps siboot installs can.'))),
     lcJitCard(),
   ];
@@ -1610,12 +1813,13 @@ function lcJitCard() {
   return card(sectionTitle('bolt', 'In LiveContainer'),
     meta('Apps inside LiveContainer, opened with JIT at once. In a shortcut: siboot openjit lc and the identifier shown here.'),
     h('div', {class: 'btns'}, secondary(list ? 'Reload' : 'Load LiveContainer’s apps', () => act('lc_apps'), {disabled: busy()})),
-    list && (list.length ? h('div', {class: 'rows'}, list.map(a => h('div', {class: 'row', 'data-k': 'lc:' + a.bundle_id},
+    searchField('lc', list),
+    list && (list.length ? foundRows('lc', list, a => h('div', {class: 'row', 'data-k': 'lc:' + a.bundle_id},
         h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, a.name),
           h('div', {class: 'meta break'}, a.bundle_id),
           S.jit_txm ? jitScriptPick({bundle_id: a.bundle_id, name: a.name, jit_auto: 'universal'}, 'lc:' + a.bundle_id)
                     : h('div', {class: 'meta'}, 'Attached, then let go')),
-        secondary('Enable JIT', () => act('jit', {lc: true, bundle_id: a.bundle_id, name: a.name}), {small: true, icon: 'bolt', disabled: busy()}))))
+        secondary('Enable JIT', () => act('jit', {lc: true, bundle_id: a.bundle_id, name: a.name}), {small: true, icon: 'bolt', disabled: busy()})))
       : meta('LiveContainer has no app here. Its hidden and locked apps, and those it shares with LiveContainer2 and 3, aren’t listed.')));
 }
 
@@ -1663,7 +1867,7 @@ function sourcesBody() {
     taskBox('install'),
     S.updates.length > 0 && card(sectionTitle('refresh', 'Updates'), h('div', {class: 'rows'}, S.updates.map(u => h('div', {class: 'row', 'data-k': u.bundle_id},
       h('div', {class: 'grow text'}, h('div', {class: 'strong'}, u.name), h('div', {class: 'meta'}, 'Version ' + u.version)),
-      secondary('Get', () => act('source_get', {key: u.key, index: 0}), {small: true, disabled: busy()}))))),
+      secondary('Get', () => act('source_get', {key: u.key, url: u.url}), {small: true, disabled: busy()}))))),
     card(sectionTitle('list', 'Apps', S.refreshing && spinner()),
       S.catalog.length ? h('div', {class: 'rows'}, S.catalog.map(appRow))
                        : meta(S.refreshing ? 'Loading sources…' : 'No apps yet.')),
@@ -1685,8 +1889,8 @@ function sourcesBody() {
 
 function remoteIcon(url, big) {
   const ok = typeof url === 'string' && url.startsWith('https://');
-  return h('img', {class: 'appicon' + (big ? ' big' : ''), src: ok ? url : 'assets/DownloadsLogo.png', alt: '', loading: 'lazy',
-                   referrerpolicy: 'no-referrer', onerror: e => { e.target.src = 'assets/DownloadsLogo.png'; }});
+  return h('img', {class: 'appicon' + (big ? ' big' : ''), src: ok ? url : logo('DownloadsLogo'), alt: '', loading: 'lazy',
+                   referrerpolicy: 'no-referrer', onerror: e => { e.target.onerror = null; e.target.src = logo('DownloadsLogo'); }});
 }
 
 function sourceAppHeader(key) {
@@ -1696,9 +1900,29 @@ function sourceAppHeader(key) {
     (a.developer || a.subtitle) && h('p', {class: 'sub'}, a.developer || a.subtitle)));
 }
 
+/** The versions an app's page doesn't offer, read when it opens and again once its sources were (`catalog_at`). */
+function loadHistory(key) {
+  const a = S.catalog.find(x => x.key === key), of = key + ' ' + S.catalog_at;
+  if (!a || !a.more || (ui.history && ui.history.of === of)) return;
+  const read = ui.history = {of, versions: null};
+  act('source_history', {key}, true).then(j => {
+    if (j.ok) { read.versions = j.versions; render(); }
+    else if (ui.history === read) ui.history = null;        // asked again at the next poll
+  });
+}
+
+/** An app of a source: from each source and track the newest version this iPhone's iOS runs, then the others. One it
+ *  can't run is greyed out, with why. */
 function sourceAppBody(key) {
   const a = S.catalog.find(x => x.key === key);
   if (!a) return card(meta('This app isn’t in your sources any more.'));
+  const older = ui.history && ui.history.of === key + ' ' + S.catalog_at ? ui.history.versions : null;
+  const version = said => v => h('div', {class: 'row' + (v.why ? ' off' : ''), 'data-k': v.url},
+    h('div', {class: 'grow text'}, h('div', {class: 'strong'}, v.version + (v.channel ? ' · ' + cap(v.channel) : '')),
+      h('div', {class: 'meta'}, [fmtDay(v.date), fmtSize(v.size), v.source, !said && v.ios].filter(Boolean).join(' · ')),
+      said && v.why && h('div', {class: 'meta warning'}, v.why),
+      said && v.warning && h('div', {class: 'meta warning'}, v.warning)),
+    secondary('Get', () => act('source_get', {key, url: v.url}), {small: true, disabled: busy() || !!v.why}));
   const installed = S.installed.find(e => e.original_id === a.bundle_id);
   const shots = (a.screenshots || []).filter(u => typeof u === 'string' && u.startsWith('https://'));
   return [
@@ -1707,13 +1931,10 @@ function sourceAppBody(key) {
       'Installed' + (installed.version ? ': ' + installed.version : ''))),
     (a.description || a.subtitle) && card(h('p', {class: 'desc'}, a.description || a.subtitle)),
     shots.length > 0 && h('div', {class: 'shots'}, shots.map(u => h('img', {src: u, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer'}))),
-    card(sectionTitle('install', 'Versions'),
-      a.versions.length ? h('div', {class: 'rows'}, a.versions.map((v, i) => h('div', {class: 'row', 'data-k': v.url},
-        h('div', {class: 'grow text'}, h('div', {class: 'strong'}, v.version + (v.channel ? ' · ' + cap(v.channel) : '')),
-          h('div', {class: 'meta'}, [fmtDay(v.date), fmtSize(v.size), v.source, v.min_os && 'iOS ' + v.min_os + '+'].filter(Boolean).join(' · ')),
-          v.warning && h('div', {class: 'meta warning'}, v.warning)),
-        secondary('Get', () => act('source_get', {key, index: i}), {small: true, disabled: busy()}))))
-      : meta('No versions listed.')),
+    card(sectionTitle('install', a.versions.length > 1 ? 'Newest versions' : 'Newest version'),
+      a.versions.length ? h('div', {class: 'rows'}, a.versions.map(version(true))) : meta('No versions listed.')),
+    a.more > 0 && (!older || older.length > 0) && card(sectionTitle('list', 'Version history', !older && spinner()),
+      older && h('div', {class: 'rows'}, older.map(version(false)))),
   ];
 }
 
@@ -1791,6 +2012,50 @@ const switchRow = (label, key) => h('label', {class: 'row', 'data-k': key}, h('s
   h('input', {type: 'checkbox', class: 'switch', role: 'switch', checked: !!(S.settings || {})[key],
               onchange: e => saveSetting({[key]: e.target.checked})}));
 
+/** A color as it's in Settings, six hex digits. */
+const colorNow = key => (S.settings || {})[key] || BLUE;
+let colorTimer = 0;
+/** Shown at once, and kept once the picker rests: it sends a color for each move in it. siboot's own blue is kept as '',
+ *  so it's a later version's too. */
+function pickColor(key, hex) {
+  const picked = {[key]: hex === BLUE ? '' : hex};
+  S.settings = Object.assign({}, S.settings, picked);
+  ui.unsaved = Object.assign({}, ui.unsaved, picked);
+  render();
+  clearTimeout(colorTimer);
+  colorTimer = setTimeout(async () => {
+    const saving = ui.unsaved;
+    await act('settings', {settings: saving});
+    if (ui.unsaved === saving) ui.unsaved = null;
+  }, 300);
+}
+function colorRows(key, title) {
+  const now = colorNow(key);
+  const digits = text => text.toUpperCase().replace(/[^0-9A-F]/g, '').slice(0, 6);
+  // Six digits count as they're typed; a short code ("26E") once typing ends, and anything else goes back.
+  const typed = e => {
+    const d = digits(e.target.value);
+    if (d !== e.target.value.toUpperCase()) e.target.value = d;
+    if (d.length === 6) pickColor(key, d);
+  };
+  const done = e => {
+    const d = digits(e.target.value);
+    if (d.length === 3) pickColor(key, d.replace(/./g, '$&$&'));
+    e.target.value = colorNow(key);
+  };
+  return [h('div', {class: 'subhead'}, title),
+    h('div', {class: 'swatches', role: 'radiogroup', 'aria-label': title, 'data-k': key}, PRESETS.map(([name, hex]) =>
+      h('button', {class: 'swatch', type: 'button', role: 'radio', 'aria-label': name, 'aria-checked': String(now === hex),
+                   'data-k': name, onclick: () => pickColor(key, hex)},
+        h('span', {style: `background:#${hex};color:rgb(${shadesOf(hex, '').onFill})`}, now === hex && icon('check'))))),
+    h('div', {class: 'rows', 'data-k': key + '-custom'}, h('div', {class: 'row'}, h('span', {class: 'grow'}, 'Custom'),
+      h('label', {class: 'hexcode'}, '#', h('input', {type: 'text', value: now, maxlength: 7, 'aria-label': title + ', hex code',
+        autocapitalize: 'characters', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'done', oninput: typed, onchange: done,
+        onkeydown: e => { if (e.key === 'Enter') e.target.blur(); }})),
+      h('input', {type: 'color', value: '#' + now.toLowerCase(), 'aria-label': title,
+                  oninput: e => pickColor(key, digits(e.target.value))})))];
+}
+
 function settingsBody() {
   const a = S.account, d = S.device;
   const radio = (label, on, pick) => h('button', {class: 'row choice' + (on ? ' on' : ''), type: 'button', 'data-k': label, onclick: pick},
@@ -1807,9 +2072,9 @@ function settingsBody() {
                   kv('Type', a.free == null ? '' : a.free ? 'Free' : 'Paid'))
               : meta('Not signed in.'),
       a.email && h('div', {class: 'btns'},
-        a.team && secondary('Change team', () => act('forget_team')),
+        a.team && secondary('Change team', () => act('forget_team'), {disabled: busy()}),
         secondary('Sign out', () => localPopup({title: 'Sign out?', ok: 'Sign out', danger: true,
-          message: 'Installed apps keep working until they expire.', onok: () => act('sign_out')}), {danger: true}))),
+          message: 'Installed apps keep working until they expire.', onok: () => act('sign_out')}), {danger: true, disabled: busy()}))),
     card(sectionTitle('lock', 'Anisette server'),
       meta('Auto tries each server in turn.'),
       h('div', {class: 'rows'}, radio('Auto', !S.anisette, () => act('anisette', {url: ''})),
@@ -1845,6 +2110,8 @@ function settingsBody() {
         d.paired && secondary('Forget pairing', () => localPopup({title: 'Forget the pairing?', ok: 'Forget', danger: true,
           message: S.self_pair ? 'siboot pairs again next time.' : 'siboot needs a pairing file imported again.',
           onok: () => act('forget_pairing')}), {danger: true, disabled: busy()}))),
+    card(sectionTitle('palette', 'Colors'), colorRows('main_color', 'Main color'), colorRows('secondary_color', 'Secondary color'),
+      meta('Cards, popups and quiet buttons use a dark shade of the secondary color.')),
     card(sectionTitle('file', 'Downloads'),
       S.downloads.length ? h('div', {class: 'rows'}, S.downloads.map(f => h('div', {class: 'row', 'data-k': f.file},
         h('div', {class: 'grow text'}, h('div', {class: 'strong'}, f.name + ' ' + f.version),
@@ -1909,7 +2176,7 @@ async function saveFile(f) {
 
 function popup({art, icon: ic, tone, title, body, actions}) {
   return h('div', {class: 'popup'},
-    h('div', {class: 'head'}, art && h('img', {src: art.includes('/') ? art : 'assets/' + art + '.png', alt: ''}),
+    h('div', {class: 'head'}, art && h('img', {src: logo(art), alt: ''}),
       ic && icon(ic, tone || 'accent'), h('h2', null, title)),
     body, h('div', {class: 'actions'}, actions));
 }
@@ -2176,9 +2443,17 @@ function localBuild(l) {
   if (l.build) return l.build();
   let field = null;
   if (l.input) field = h('input', Object.assign({class: 'field input', 'data-key': 'local'}, l.input));
+  let checking = false;
   const ok = async () => {
     const value = field ? field.value : undefined;
-    closeLocal();
+    if (l.check) {              // it stays open until what was typed is right
+      if (checking) return;
+      checking = true;
+      const right = await l.check(value);
+      checking = false;
+      if (!right) return;
+    }
+    if (ui.local === l) closeLocal();
     if (l.onok) await l.onok(value);
   };
   if (field) field.addEventListener('keydown', e => { if (e.key === 'Enter') ok(); });

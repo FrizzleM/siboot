@@ -276,6 +276,22 @@ def at_least(version, minimum):
     return True
 
 
+def ios_problem(name, ios, minimum="", maximum="", major=False):
+    """Why `name`, made for iOS `minimum` to `maximum` ("", or no version: no
+    bound), can't run on `ios`, or None: iOS itself says so only once the app
+    is signed and sent. `major`: only the first number of `ios` is sure, so
+    only that is compared."""
+    have, low, high = ([n for n in version_numbers(t or "")][:1 if major else None] for t in (ios, minimum, maximum))
+    if not have:
+        return None
+    here = "This iPhone runs iOS %s." % (have[0] if major else ios)
+    if low and not at_least(have, low):
+        return "%s needs iOS %s or later. %s" % (name, minimum, here)
+    if high and not at_least(high, have):
+        return "%s is for iOS %s and earlier. %s" % (name, maximum, here)
+    return None
+
+
 def madeira_stable(tag):
     """Whether Madeira's release tagged `tag` is one its stable channel takes:
     0.2.0 or later, and not a pre-release of it."""
