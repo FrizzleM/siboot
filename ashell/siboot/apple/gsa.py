@@ -19,10 +19,17 @@ from ..log import line as log
 from . import anisette
 
 URL_BAG = "https://gsa.apple.com/grandslam/GsService2/lookup"
+# The app the password exchange (`srp_login`) says it comes from. Since 25
+# December 2026 Apple answers one that names none with -20970, "Your account
+# information was entered incorrectly", whatever the address, an empty one
+# included: it doesn't look the account up. With a name, any name, it does. The
+# other requests are read without one, so they're sent as before.
+APP_NAME = "siboot"
 # How many anisette identities a sign-in offers Apple through one server
-# before it gives up on -29004: with about every second one refused
-# (2026-12-24), six in a row fail once in 60 sign-ins.
-IDENTITIES = 6
+# before it gives up on -29004. Apple took 27 of 326 new ones on 2026-12-25
+# (every second one the day before), so twenty on each of two servers all fail
+# about once in 30 sign-ins. Each takes 3 to 4 seconds.
+IDENTITIES = 20
 # The anisette server list SideStore and iloader read.
 SERVER_LIST = "https://servers.sidestore.io/servers.json"
 
@@ -39,10 +46,16 @@ class LoginError(Exception):
 
 
 class WrongPassword(LoginError):
-    """-20101 / -20970 / -22406, with Apple's own words. -22406 can also mean
-    Apple is throttling, or did not believe the anisette identity."""
+    """-20101 / -20970 / -22406, with Apple's own words. -20970 comes before
+    the password is sent: Apple knows no such address, or refuses siboot
+    itself (`APP_NAME`). -22406 can also mean Apple is throttling, or did not
+    believe the anisette identity."""
 
     def __str__(self):
+        if self.args[0].startswith("-20970"):
+            return ("Apple turned the sign-in down before checking your password (%s). Check the email address for a "
+                    "typo. If it's right, a new password or more attempts won't help: check for a siboot update"
+                    % self.args[0])
         return ("Apple rejected the email or password (%s). If they are right, Apple may be limiting sign-ins: "
                 "wait a while" % self.args[0])
 
@@ -55,10 +68,10 @@ class IdentityRefused(LoginError):
 
 
 class Mismatch(IdentityRefused):
-    """-29004, "possible environment mismatch": Apple refuses about half of
-    all new anisette identities at the first request since December 2026,
-    before it looks at the account; another has the same even chance
-    (`login_through`). What's left after several."""
+    """-29004, "possible environment mismatch": since December 2026 Apple
+    refuses most new anisette identities at the first request, before it looks
+    at the account, and each new one has the same small chance (`IDENTITIES`,
+    `login_through`). What's left after several."""
 
     def __str__(self):
         return ("Apple refused the sign-in before checking your password (error -29004, “possible environment "
@@ -320,9 +333,9 @@ def _resync_sim(response):
     return None
 
 
-def _post(gs, url, body):
+def _post(gs, url, body, extra=None):
     try:
-        return gs.plist_post(url, body)
+        return gs.plist_post(url, body, extra)
     except RuntimeError as e:
         raise _gsa_failure(e) from e
 
@@ -345,19 +358,20 @@ def srp_login(gs, email, password):
     url = _other(gs.url, "gsService")
     headers = _other(gs.headers)
     client = srp.Client(srp.GRANDSLAM)
+    app = {"X-Apple-Client-App-Name": APP_NAME}
 
     def init(h):
         return request_body({"A2k": client.public(), "cpd": h.cpd(), "o": "init", "ps": ["s2k", "s2k_fo"],
                              "u": email})
 
-    r1 = _post(gs, url, init(headers))
+    r1 = _post(gs, url, init(headers), app)
     # Windows-library servers get hsc 434 (-22421) on a machine's first
     # sign-in, with resync data for ADI; once applied, the same request works.
     sim = _resync_sim(r1)
     if sim is not None:
         log("gsa: Apple asked for an anisette resync (hsc 434)")
         headers = _other(gs.resync, sim)
-        r1 = _post(gs, url, init(headers))
+        r1 = _post(gs, url, init(headers), app)
     check(r1)
 
     def data(d, k):
@@ -382,7 +396,7 @@ def srp_login(gs, email, password):
     session = _other(client.process, email.encode(), salt, b_pub, x)
 
     r2 = _post(gs, url, request_body({"M1": session.client_proof, "c": c, "cpd": headers.cpd(), "o": "complete",
-                                      "u": email}))
+                                      "u": email}), app)
     check(r2)
     if not srp.same(data(r2, "M2"), session.server_proof):
         raise Other("Apple's server proof did not verify")

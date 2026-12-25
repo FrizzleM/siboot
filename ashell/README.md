@@ -399,13 +399,19 @@ password. **Auto** (Settings › Anisette server) starts with the server that
 worked last, then goes through those listed there, iLoader's first, until one
 works; one you pick yourself is the only one used.
 
-Since about 20 December 2026 Apple refuses roughly half of all new identities
-before it looks at the account (error -29004, "possible environment mismatch"),
-and never takes one it has refused. siboot then makes another and tries again,
-up to six on each of two servers, as SideInstaller 2.7.0 does. Apple asks for a
-verification code again after that, as for any new Mac. The identity your saved
-sign-in belongs to stays until another has signed in. If all are refused,
-siboot says that it isn't about your Apple Account, and what to try.
+Since 25 December 2026 Apple answers a sign-in that doesn't say which app it
+comes from with error -20970, "Your account information was entered
+incorrectly", without looking at the account. siboot says it's siboot.
+
+Since about 20 December 2026 Apple refuses many new identities before it looks
+at the account (error -29004, "possible environment mismatch"), eleven in twelve
+on 25 December, and never takes one it has refused. siboot then makes another
+and tries again, up to 20 on each of two servers. That takes about 40 seconds on
+average, two and a half minutes at most, and the one Apple takes is kept for the
+next sign-ins. Apple asks for a verification code again after that, as for any
+new Mac. The identity your saved sign-in belongs to stays until another has
+signed in. If all are refused, siboot says that it isn't about your Apple
+Account, and what to try.
 
 When Apple can't be reached, siboot says which it is, and why the connection
 failed: this iPhone has no internet, something blocks gsa.apple.com (a
@@ -556,8 +562,10 @@ cd ashell && python3 -c "import sys; sys.path.insert(0, '.'); from siboot import
   - A pairing file with a lockdown record connects
     [with no VPN](#with-no-vpn-a-pairing-file-with-a-lockdown-record), with
     Loopback as the backup.
-  - [Sign-in](#signing-in-to-apple) gets past error -29004, and says why Apple
-    couldn't be reached.
+  - [Sign-in](#signing-in-to-apple) gets past errors -20970 and -29004, and says
+    why Apple couldn't be reached. Against Apple itself, from a Mac on 25
+    December: a real account signed in, and seven sign-ins with made-up ones all
+    got to the account check, after 1 to 26 identities.
   - Pairing takes five tries for the code, works on a Wi-Fi with IPv6 alone,
     says what to do when no port answers, and writes the pairing file into
     every copy of an app.
@@ -576,7 +584,7 @@ cd ashell && python3 -c "import sys; sys.path.insert(0, '.'); from siboot import
   downloads that stall. SRP against two exchanges of Apple's CoreUtils, .p12
   files made by OpenSSL the current and the older way, the page's shades against
   SideInstaller's Swift code on 42,000 colors, and the page's new states in a
-  browser. On a Mac with Python 3.15 and `cryptography` 3.4.8: 336 tests pass,
+  browser. On a Mac with Python 3.15 and `cryptography` 3.4.8: 338 tests pass,
   none skipped (on 3.12, all but the three that need 3.13). Not yet run on an
   iPhone. The connection with no VPN was measured in SideInstaller, on an iPhone
   16 with iOS 27.3.1 over Wi-Fi; whether a-Shell gets the same is the first

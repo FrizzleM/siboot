@@ -37,16 +37,20 @@ KEY = bytes(range(32))
 
 class GrandSlam:
     """Apple's side, one for every server of a test. `refuse(n)`: whether the
-    `n`th identity Apple sees (from 1) gets -29004, each time it's offered."""
+    `n`th identity Apple sees (from 1) gets -29004, each time it's offered. An
+    `init` that names no app gets -20970 before that, whoever it's for."""
 
     def __init__(self, refuse=lambda n: False, password="right"):
         self.refuse, self.password, self.down = refuse, password, None
-        self.identities, self.clients, self.inits = [], [], []
+        self.identities, self.clients, self.inits, self.apps = [], [], [], set()
         self.sessions, self.lock = {}, threading.Lock()
         self.bad_client = "<macOS;"         # Apple's edge answers these with HTTP 503
 
-    def request(self, r, client):
+    def request(self, r, client, app):
         device = r["cpd"]["X-Mme-Device-Id"]
+        self.apps.add((r["o"], app))
+        if r["o"] == "init" and not app:
+            return {"Status": {"ec": -20970, "hsc": 200, "em": "Your account information was entered incorrectly."}}
         with self.lock:
             if device not in self.identities:
                 self.identities.append(device)
@@ -141,7 +145,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.plist({"Response": {"ptm": "ptm", "tk": "tk", "Status": {"ec": 0}}})
         if self.path == "/gs":
             return self.plist({"Response": self.server.apple.request(
-                plistlib.loads(body)["Request"], self.headers.get("X-Mme-Client-Info"))})
+                plistlib.loads(body)["Request"], self.headers.get("X-Mme-Client-Info"),
+                self.headers.get("X-Apple-Client-App-Name"))})
         return self.answer(404, b"", "text/plain")
 
     def provision(self):
@@ -242,27 +247,45 @@ class SignIn(unittest.TestCase):
         self.assertEqual([len(s.minted) for s in self.servers], [3, 0, 0])
         self.assertEqual(self.identities(), self.servers[0].minted[2:])
         self.assertEqual([n for n, _ in apple.inits], [1, 2, 3], "each asked about once")
-        self.assertIn("trying another (3 of 6)", " ".join(self.logged))
+        self.assertIn("trying another (3 of %d)" % gsa.IDENTITIES, " ".join(self.logged))
         # Next time: straight in, with that one.
         self.login()
         self.assertEqual(sum(len(s.minted) for s in self.servers), 3)
 
-    def test_six_on_each_of_two_servers_then_the_rest_is_left_alone(self):
+    def test_the_password_exchange_names_siboot_and_the_token_request_does_not(self):
+        apple = GrandSlam(refuse=lambda n: n == 1)
+        self.serve(apple)
+        self.login()
+        self.assertEqual(apple.apps, {("init", "siboot"), ("complete", "siboot"), ("apptokens", None)})
+
+    def test_without_an_app_apple_blames_the_account(self):
+        # What every sign-in got on 25 December 2026, for addresses that are right.
+        apple = GrandSlam()
+        self.serve(apple)
+        self.patch(gsa, "APP_NAME", "")
+        with self.assertRaises(gsa.WrongPassword) as caught:
+            self.login()
+        self.assertEqual(apple.inits, [], "the account isn't looked up")
+        self.assertIn("before checking your password (-20970", str(caught.exception))
+        self.assertNotIn("rejected the email or password", str(caught.exception))
+
+    def test_enough_on_each_of_two_servers_then_the_rest_is_left_alone(self):
         apple = GrandSlam(refuse=lambda n: True)
         self.serve(apple, (SIERRA, SIERRA, SIERRA, SIERRA))
         with self.assertRaises(gsa.Mismatch) as caught:
             self.login()
-        self.assertEqual([len(s.minted) for s in self.servers], [6, 6, 0, 0])
+        self.assertEqual([len(s.minted) for s in self.servers], [gsa.IDENTITIES, gsa.IDENTITIES, 0, 0])
         self.assertEqual(self.identities(), [], "the next sign-in doesn't start with a refused one")
         self.assertIn("isn't about your Apple ID or your password", str(caught.exception))
         self.assertEqual({c for _, c in apple.inits}, {anisette.CURRENT_MAC_CLIENT_INFO})
 
     def test_a_pc_is_tried_after_the_macs(self):
-        apple = GrandSlam(refuse=lambda n: n <= 12)
+        macs = 2 * gsa.IDENTITIES
+        apple = GrandSlam(refuse=lambda n: n <= macs)
         self.serve(apple, (SIERRA, SIERRA, SIERRA, PC))
         _, account = self.login()
-        self.assertEqual([len(s.minted) for s in self.servers], [6, 6, 0, 1])
-        self.assertEqual(apple.inits[-1], (13, PC))
+        self.assertEqual([len(s.minted) for s in self.servers], [gsa.IDENTITIES, gsa.IDENTITIES, 0, 1])
+        self.assertEqual(apple.inits[-1], (macs + 1, PC))
         self.assertEqual(gsa.saved_route(), (self.servers[3].url, anisette.ADVERTISED))
 
     def test_the_saved_sign_ins_identity_stays_until_another_signed_in(self):

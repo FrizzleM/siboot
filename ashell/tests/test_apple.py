@@ -71,7 +71,7 @@ class Apple:
     def base_headers(self, as_json):
         return {}
 
-    def plist_post(self, url, body):
+    def plist_post(self, url, body, extra=None):
         r = body["Request"]
         if r["o"] == "init":
             self.email = r["u"]
