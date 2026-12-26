@@ -11,8 +11,8 @@ certificates, pairing, JIT, entitlements and sources.
 
 It's a Python program that a-Shell's own Python runs, on
 [BariStore](https://github.com/barismd/BariStore)'s engine for a-Shell
-([below](#how-it-runs-in-a-shell)), and it shows its app as a page in a-Shell's
-own browser. The rootshell build ([`../rootshell`](../rootshell)) stopped
+([below](#how-it-runs-in-a-shell)), and it shows its app full screen, over
+a-Shell. The rootshell build ([`../rootshell`](../rootshell)) stopped
 working when rootshell 1.0.17 took WebAssembly out, and Apple removed Open
 Minis ([`../minis`](../minis)) from the App Store; both are kept, discontinued.
 
@@ -44,9 +44,9 @@ curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install
 ```
 
 It installs siboot and opens it; later, type `siboot`. The first time, the
-terminal shows the same list (press Return if it waits). siboot opens its page
-in a-Shell's browser ([below](#the-app)). Pick the app on the Install tab and
-tap **Install**.
+terminal shows the same list (press Return if it waits). Then siboot opens full
+screen ([below](#the-app)). Pick the app on the Install tab and tap
+**Install**.
 
 The first install pairs this iPhone with siboot: tap **Start pairing**, and a
 Picture in Picture appears: it keeps a-Shell running while you're in Settings,
@@ -72,41 +72,47 @@ repository (from jsDelivr where raw.githubusercontent.com is blocked), checks
 it against the SHA-256 the script carries before anything in it runs, keeps it
 in Documents/.siboot/app, puts the `siboot` command in Documents/bin, where
 a-Shell finds commands, and starts it. The command runs the zip, which Python
-imports from as it is. Started from the install line, siboot gets no terminal
-input (the line is a pipe): quit it from Settings › Quit siboot or with
-Ctrl-C.
+imports from as it is.
 
 | Command | |
 |---|---|
 | `siboot` | Opens siboot. Typed in another a-Shell window while siboot runs, it opens that one's page. |
-| `siboot refresh` | Refreshes every app siboot installed (`siboot refresh <bundle ID>`: one of them) and answers in one line. With siboot running, that one refreshes; otherwise it refreshes in this window, without the page. For a Shortcut: [below](#refreshing-from-shortcuts). |
+| `siboot refresh` | Refreshes every app siboot installed (`siboot refresh <bundle ID>`: one of them) and answers in one line. With siboot open, that one refreshes; otherwise it refreshes in this window, without the page. For a Shortcut: [below](#refreshing-from-shortcuts). |
 | `siboot openjit <bundle ID> [script]` | Opens an app with JIT ([below](#jit)), as Tools › JIT does: through siboot when it runs, else here, serving the app until it lets go or quits. The bundle ID as **My apps** shows it, or as published. |
 | `siboot openjit lc <identifier> [script]` | Opens an app inside LiveContainer with JIT, by the identifier Tools › JIT › **In LiveContainer** shows. |
 | `siboot update` | Puts the published build in place of this one (also: About › Check for updates, which starts siboot again into it; or the install line again). |
 | `siboot log` | Prints siboot's log, to share when something goes wrong. |
 | `siboot --version` | Its version. |
 
-siboot runs in its a-Shell window until it's quit: Settings › **Quit siboot**,
-`quit` typed in that window, or Ctrl-C. `refresh` typed there refreshes your
-apps, as **My apps** does.
+siboot runs until it's quit: Settings › **Quit siboot** closes it, and the
+terminal is back. Where its page is in a-Shell's browser instead
+([when](#how-it-runs-in-a-shell)), `quit` typed in its window or Ctrl-C does
+too, and `refresh` typed there refreshes your apps, as **My apps** does.
+Started from the install line, siboot gets no terminal input (the line is a
+pipe).
 
 ### Refreshing from Shortcuts
 
 A free Apple Account's apps last 7 days. `siboot refresh` renews every app
 siboot installed, keeping its data, so a Shortcut can do it. In the Shortcuts
-app:
+app (**My apps** › **refresh them every day** shows the same steps):
 
-1. **Set VPN**: Connect, Loopback (WireGuard's tunnel).
-2. **Wait**: 3 seconds.
-3. **Execute Command** (a-Shell): `siboot refresh`; under Show More, **Open the
-   app to execute the commands?**: **Yes** (in the background, a-Shell's
-   commands get no network).
+1. **Set VPN**: Connect, Loopback (WireGuard's tunnel). Not with a pairing file
+   that [needs no VPN](#with-no-vpn-a-pairing-file-with-a-lockdown-record).
+2. **Execute Long Command** (a-Shell, iOS 27): `siboot refresh`.
+3. **Show Notification**, with its result.
 
-With a pairing file that [needs no VPN](#with-no-vpn-a-pairing-file-with-a-lockdown-record),
-leave out the first two.
+Not **Execute Command**: Shortcuts gives that one 10 seconds, a-Shell's own
+start among them, then stops it with "The operation took too long to complete.
+Please try again." A refresh rarely fits, so siboot answers there after about 6
+seconds and says what to use instead. Below iOS 27 there's no Execute Long
+Command: use Execute Command with **Open the app to execute the commands?**
+(under Show More) set to **Yes**. That opens a-Shell, so the iPhone has to be
+unlocked, and a-Shell in front until siboot is done.
 
-a-Shell comes to the front and siboot answers in one line, "Refreshed
-SideStore, LiveContainer.", or why not: keep a-Shell in front until then. A
+siboot answers in one line, "Refreshed SideStore, LiveContainer.", or why not.
+Under Execute Long Command, Shortcuts shows meanwhile what it's doing. It waits
+up to 8 seconds for the Loopback that Set VPN has just turned on. A
 refresh needs what an install needs (Wi-Fi, Loopback, the pairing; Mobile
 Data Mode needs the page, so on mobile data alone it says to join Wi-Fi). Most
 apps get a new profile in seconds, once siboot has checked that it can stand in
@@ -114,7 +120,7 @@ for the one the app runs under: the same App ID, siboot's certificate, this
 iPhone and every entitlement. Any other app is signed and installed again. What
 only you can answer (a sign-in Apple asks for again, which team signs) stops
 it, and it says so: open siboot and refresh from **My apps**. With siboot
-running already, that one refreshes, and its page shows it.
+already open, that one refreshes, and its page shows it.
 
 To have it run by itself, make that Shortcut, then Shortcuts › Automation ›
 New Automation: **Time of Day**, Daily (or **When Charger Is Connected**),
@@ -159,16 +165,19 @@ From eight apps on, either list can be searched, by name or bundle ID.
 ## The app
 
 SideInstaller's tabs, drawn as SideInstaller draws them (its colours, its art,
-its words), with the gear for Settings at the top. The same page as the
+its words), with the gear for Settings at the top. It fills the screen, over
+a-Shell, and turns with the iPhone or iPad; the keyboard never covers what you
+type in, and a swipe from the left edge goes back. The same page as the
 rootshell build's ([`../rootshell/README.md`](../rootshell#the-app) has every
 tab), with what a-Shell needs:
 
-- a-Shell's browser opens no other app, so **Open**, LiveContainer's
+- A page opens no other app by itself, so **Open**, LiveContainer's
   certificate link and the links in About go through siboot, which hands them
   to iOS (a-Shell's `openurl`).
-- It has no share sheet: an exported pairing file or certificate is saved in
-  the Files app, On My iPhone › a-Shell › siboot. **Copy** in Settings › Log
-  uses a-Shell's clipboard.
+- What siboot exports (a pairing file, a certificate, a profile, the client
+  config) goes to the share sheet. a-Shell's browser has none, so there it's
+  saved in the Files app, On My iPhone › a-Shell › siboot. **Copy** in
+  Settings › Log uses a-Shell's clipboard.
 - **Pairing** and **Use SideStore's certificate** start a Picture in Picture
   from your tap, which keeps a-Shell running behind Settings (or SideStore and
   Safari) and shows the code or what to do next. If iOS closes it, the pairing
@@ -213,6 +222,29 @@ certificate, so on a free Apple Account neither has to revoke the other's, which
 would stop the apps signed with it. siboot asks Apple first whether the
 certificate is one of this Apple Account's; when it isn't, or was revoked,
 nothing changes.
+
+### Developer portal
+
+Settings › **Developer portal** shows what Apple has for your team and changes
+it, as SideStore's does, with the sign-in siboot keeps
+([`siboot/devportal.py`](siboot/devportal.py)):
+
+- **App IDs**, with the days each has left and how many you can still register:
+  register one, save its provisioning profile, set its app groups, or delete
+  it.
+- **Provisioning profiles**: save one as a file, delete one or all.
+- **App groups**: add, rename, delete.
+- **Devices**: register one (this iPhone is filled in when it isn't there yet),
+  rename it, or remove it, which Apple may show as disabled.
+- **Certificates** opens Tools › Certificates, and an App ID's **Add
+  capabilities** Tools › Entitlements.
+
+It reads the lists as it opens, and changes nothing until you tap. Deleting
+asks first and says what goes with it: on a free Apple Account a deleted App ID
+doesn't give back one of the 10, and its bundle ID stays taken until it
+expires. Setting an App ID's app groups replaces those it had, so siboot reads
+them from its profile first. When Apple refuses something, siboot shows
+Apple's own words.
 
 ### Sources
 
@@ -269,11 +301,11 @@ and code signing (`siboot/sign`). siboot's own are the rootshell build's Rust
 written again in Python: the app (`app.py`: its state, the install's steps,
 the tools), what SideInstaller does for each app (`catalog.py` downloads,
 `install.py` signs, `handoff.py` hands over), sources (`sources.py`), the page
-(`web.py`, `web.html`, SideInstaller's art in `siboot/assets`), the update
-(`update.py`) and the commands (`main.py`, `command.py`). It needs nothing but
-Python's standard library and `cryptography`, both of which a-Shell ships
-(`cryptography` 3.4.8, built without Rust: only what that version has is
-used).
+(`web.py`, `web.html`, SideInstaller's art in `siboot/assets`), the developer
+portal's pages (`devportal.py`), the update (`update.py`) and the commands
+(`main.py`, `command.py`). It needs nothing but Python's standard library and
+`cryptography`, both of which a-Shell ships (`cryptography` 3.4.8, built
+without Rust: only what that version has is used).
 
 What siboot relies on in a-Shell, as BariStore found it (in a-Shell's source,
 and on its owner's iPhone):
@@ -282,14 +314,23 @@ and on its owner's iPhone):
   or `cd` (they'd act on the window) and no `python3 -c`. `$HOME` can't be
   written; Documents can. A file in Documents/bin that starts with
   `#!/usr/bin/env python3` is a command.
+- Python runs inside a-Shell's own process, so `ctypes` reaches UIKit and
+  WebKit: siboot shows its page as BariStore shows its store, in a web view of
+  its own, presented full screen over a-Shell's window
+  ([`siboot/bridge.py`](siboot/bridge.py), [`siboot/objc.py`](siboot/objc.py)).
+  It closes with siboot, and an update hands it to the next build. Where a step
+  of that fails, a-Shell's browser shows the page, under a-Shell's own bar.
 - Python runs a-Shell's commands through `subprocess`: `internalbrowser` (the
-  window's own browser, where the page lives), `openurl`, `pbcopy`, `ifconfig`.
+  window's own browser), `openurl`, `pbcopy`, `ifconfig`, and `progress`, which
+  tells Shortcuts how a refresh goes.
 - a-Shell runs in the background only while it plays media: a Picture in
   Picture of a canvas, requested on the paused video before it plays, inside
-  the tap (a-Shell's browser would play it full screen otherwise).
+  the tap (the page's view would play it full screen otherwise).
 - iOS takes a suspended app's sockets: siboot asks its own address every 3 s
   and makes the listener again when it stops answering. Pairing makes its
-  sockets again after a suspension, and when they stop working.
+  sockets again after a suspension, and when they stop working. iOS can end the
+  page's web process too: a page that stops asking siboot for its state is
+  loaded again where it was.
 - a-Shell mini is built from the same Swift: `TERM_PROGRAM=a-Shell`, the
   same commands and browser, and Python with `cryptography` (it lacks only
   Pillow, which siboot doesn't use). siboot names the app as the iPhone does
@@ -412,6 +453,21 @@ next sign-ins. Apple asks for a verification code again after that, as for any
 new Mac. The identity your saved sign-in belongs to stays until another has
 signed in. If all are refused, siboot says that it isn't about your Apple
 Account, and what to try.
+
+Settings › Anisette server › **Client config** has what siboot tells Apple
+about the device it signs in from, as SideStore's anisette client configuration
+does: client info, user agent, device ID, local user ID, serial number, routing
+info, locale, time zone and Xcode version, each beside the header it goes in.
+An empty field is siboot's own value. **Use the server's** fills in the client
+info and user agent your anisette server gives out; **Import** and **Export**
+use SideStore's file, so either app reads the other's. To Apple, another client
+info, device ID, local user ID or serial number is another device: siboot makes
+an identity for it, keeps its own for later, and asks for your password at the
+next sign-in. A SideStore that siboot installs gets the same config, since the
+identity it's handed was made with it. Apple may refuse other values (one whose
+client info has `<macOS;` gets HTTP 503). siboot then says that the config may
+be why, and **Reset** brings its own values back
+([`siboot/apple/anisette.py`](siboot/apple/anisette.py)).
 
 When Apple can't be reached, siboot says which it is, and why the connection
 failed: this iPhone has no internet, something blocks gsa.apple.com (a
@@ -558,6 +614,27 @@ cd ashell && python3 -c "import sys; sys.path.insert(0, '.'); from siboot import
 
 ## What's been tested
 
+- **2.6.0** (work in progress, December 2026, on the branch `wip-2.6.0`: the
+  [install line](#running-it) with `wip-2.6.0` in place of `main`).
+  - siboot's page [full screen](#the-app), as BariStore shows its store.
+  - [`siboot refresh` from a Shortcut](#refreshing-from-shortcuts): Execute
+    Command ended it with "The operation took too long to complete". Execute
+    Long Command does the refresh and shows how it goes, and siboot answers
+    Execute Command in time, saying what to use instead.
+  - Settings › [Developer portal](#developer-portal), and the anisette server's
+    [Client config](#signing-in-to-apple), as SideStore has them.
+  - Fixed since 2.5.0: a start held up by a slow name lookup (20 seconds in the
+    simulator), and a finished message that took the last install's remaining
+    steps with it when it was closed.
+
+  The view was tested in the iOS 27.3 simulator (iPhone 18 Pro Max, iPad mini),
+  where a small app in a-Shell's place runs siboot in its own process: shown,
+  quit and opened again, handed over in an update, turned, the keyboard, the
+  swipe back, the file and color pickers, the share sheet, the Home Screen and
+  back, and its web process killed. The portal and the client config were tested
+  against stand-ins for Apple's services, not against Apple, and Shortcuts' two
+  actions against a stand-in a-Shell. On a Mac with Python 3.15 and
+  `cryptography` 3.4.8: 420 tests pass, none skipped. Not yet run on an iPhone.
 - **2.5.0** (December 2026), what SideInstaller 2.7.0 has for siboot.
   - A pairing file with a lockdown record connects
     [with no VPN](#with-no-vpn-a-pairing-file-with-a-lockdown-record), with

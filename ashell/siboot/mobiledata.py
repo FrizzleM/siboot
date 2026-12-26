@@ -20,7 +20,8 @@ the disk image is on, instead of opening another.
 
 Only what the user starts asks: an install, or a task the page asked for
 with a tap. A tool's list read as its page opens (`quiet`) never does, nor
-does `siboot refresh` with no page to answer on (`App.headless`). Pairing
+does `siboot refresh` with no page to answer on (`App.headless`), nor a
+Shortcut's while the page isn't in front (`alone`). Pairing
 still needs Wi-Fi: siboot announces itself to Settings at the Wi-Fi address.
 Every step is logged under "Mobile Data Mode:", to tell which features it
 works for. The loopback has to keep running in Airplane Mode: LocalDevVPN
@@ -84,9 +85,10 @@ class Action:
     """One thing the user started, from its first step to its last. It asks
     at most once whether to use Mobile Data Mode."""
 
-    def __init__(self, name, quiet=False, cancelled="Cancelled."):
+    def __init__(self, name, quiet=False, cancelled="Cancelled.", alone=False):
         self.name = name
         self.quiet = quiet            # a page's own load, which never asks
+        self.alone = alone            # a Shortcut's, with no one at the page to ask
         self.cancelled = cancelled    # what a Cancel ends it with
         self.started = time.monotonic()
         self.accepted = None          # the answer to the offer; None until it's been asked
@@ -117,9 +119,9 @@ class Mode:
 
     # ------------------------------------------------------------ actions
 
-    def begin(self, name, quiet=False, cancelled="Cancelled."):
+    def begin(self, name, quiet=False, cancelled="Cancelled.", alone=False):
         """What the user started, on its own thread (an install or a task)."""
-        action = Action(name, quiet, cancelled)
+        action = Action(name, quiet, cancelled, alone)
         self.app.local.mobile = action
         return action
 
@@ -129,7 +131,7 @@ class Mode:
 
     def can_ask(self):
         a = self.action()
-        return a is not None and not a.quiet and not self.app.headless
+        return a is not None and not a.quiet and not a.alone and not self.app.headless
 
     def finish(self, action):
         """At the end of what `begin` started, whichever way it went."""

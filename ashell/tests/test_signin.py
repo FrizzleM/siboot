@@ -4,11 +4,13 @@ for GrandSlam: the identity Apple refuses with -29004 and what replaces it,
 the saved sign-in's own identity kept meanwhile, the client reported through
 each server, which servers are tried and in what order, and what sign-in says
 when Apple, an anisette server or the internet can't be reached (SideInstaller
-2.7.0). Then a connection lost while signing.
+2.7.0); what a client config set by hand changes of it. Then a connection lost
+while signing.
 
     python3 -I tests/test_signin.py"""
 
 import base64
+import hashlib
 import http.server
 import json
 import os
@@ -43,12 +45,14 @@ class GrandSlam:
     def __init__(self, refuse=lambda n: False, password="right"):
         self.refuse, self.password, self.down = refuse, password, None
         self.identities, self.clients, self.inits, self.apps = [], [], [], set()
+        self.headers, self.cpds = [], []        # of each request; of each sign-in and token request
         self.sessions, self.lock = {}, threading.Lock()
         self.bad_client = "<macOS;"         # Apple's edge answers these with HTTP 503
 
     def request(self, r, client, app):
         device = r["cpd"]["X-Mme-Device-Id"]
         self.apps.add((r["o"], app))
+        self.cpds.append(r["cpd"])
         if r["o"] == "init" and not app:
             return {"Status": {"ec": -20970, "hsc": 200, "em": "Your account information was entered incorrectly."}}
         with self.lock:
@@ -108,6 +112,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def refused_at_the_edge(self):
         client = self.headers.get("X-Mme-Client-Info") or ""
         self.server.apple.clients.append(client)
+        self.server.apple.headers.append(dict(self.headers.items(), path=self.path))
         if self.server.apple.down or self.server.apple.bad_client in client:
             self.answer(self.server.apple.down or 503, b"<html>Service Unavailable</html>", "text/html")
             return True
@@ -192,10 +197,10 @@ def closed_port():
         return "http://127.0.0.1:%d" % s.getsockname()[1]
 
 
-class SignIn(unittest.TestCase):
+class Case(unittest.TestCase):
     def setUp(self):
         for name in os.listdir(state.path("")):
-            if name.startswith(("anisette", "account")):
+            if name.startswith(("anisette", "account", "settings")):
                 os.remove(state.path(name))
         self.statuses, self.logged = [], []
         self.servers = []
@@ -228,6 +233,8 @@ class SignIn(unittest.TestCase):
                     out.append(bytes(plistlib.load(f)["keychain_identifier"]))
         return out
 
+
+class SignIn(Case):
     def test_first_sign_in(self):
         self.serve(GrandSlam())
         gs, account = self.login()
@@ -422,6 +429,185 @@ class SignIn(unittest.TestCase):
         self.patch(a, "ask", lambda *args, **kw: self.fail("asked for the password"))
         with self.assertRaises(gsa.Unreachable):
             a.apple()
+
+
+MINE = "<iMac20,1> <Mac OS X;15.1;24B83> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
+DEVICE = "1B4E28BA-2FA1-11D2-883F-0016D3CCA427"
+CONFIG = {"clientInfo": MINE, "userAgent": "mine/1.0", "customDeviceID": DEVICE, "customLocalUserID": "LU",
+          "customSerialNumber": "C02ABC", "customRoutingInfo": "50660608", "customLocale": "it_IT",
+          "customTimeZone": "CET", "customXcodeVersion": "26.0 (26A242)"}
+
+
+class ClientConfig(Case):
+    """Settings › Client config: SideStore's fields, in place of siboot's own
+    values."""
+
+    def test_with_none_everything_is_as_it_was(self):
+        apple = GrandSlam()
+        self.serve(apple)
+        gs, _ = self.login()
+        # The identities an earlier siboot left are found by their names.
+        kind = hashlib.sha256(anisette.CURRENT_MAC_CLIENT_INFO.encode()).hexdigest()[:8]
+        self.assertTrue(gs.anisette.state_path().endswith("-%s.plist" % kind))
+        for cpd in apple.cpds:
+            self.assertEqual(set(cpd), {"bootstrap", "icscrec", "loc", "pbe", "prkgen", "svct", "X-Mme-Device-Id",
+                                        "X-Apple-I-MD", "X-Apple-I-MD-M"})
+            self.assertEqual(cpd["loc"], "en_US")
+        for h in apple.headers:
+            self.assertEqual(h["X-Xcode-Version"], "14.2 (14C18)")
+            self.assertFalse({"X-Apple-I-Srl-No", "X-Apple-I-Md-Rinfo", "X-Apple-Locale", "X-Apple-I-Timezone"}
+                             & {k.title() for k in h}, h)
+
+    def test_each_field_is_sent(self):
+        self.assertTrue(anisette.configure(CONFIG))
+        self.assertEqual(anisette.client_config(), CONFIG)
+        apple = GrandSlam()
+        self.serve(apple)
+        gs, account = self.login()
+        self.assertEqual(set(apple.clients), {MINE})
+        for h in apple.headers:
+            self.assertEqual((h["User-Agent"], h["X-Xcode-Version"]), ("mine/1.0", "26.0 (26A242)"))
+        extra = {anisette.CLIENT_FIELDS[k]: CONFIG[k] for k in anisette.EXTRA_FIELDS}
+        for cpd in apple.cpds:
+            self.assertEqual({k: cpd.get(k) for k in extra}, extra)
+            self.assertEqual((cpd["loc"], cpd["X-Mme-Device-Id"]), ("it_IT", DEVICE))
+        provisioning = [{k.title(): v for k, v in h.items()} for h in apple.headers if h["path"] in ("/start", "/finish")]
+        self.assertEqual(len(provisioning), 2)
+        for h in provisioning:
+            self.assertEqual({k: h.get(k.title()) for k in extra}, extra)
+            self.assertEqual(h["X-Mme-Device-Id"], DEVICE)
+        # A second factor and the developer services get them with the same headers.
+        self.assertEqual({k: dict(gs.headers().pairs()).get(k) for k in extra}, extra)
+        self.assertEqual(gs.headers().routing_info, "50660608")
+        # The token renewed later, through the same identity.
+        self.assertEqual(gsa.saved_route(), (self.servers[0].url, anisette.CUSTOM))
+        account.xcode_expiry_ms = 0
+        account.save()
+        self.assertTrue(gsa.resume()[1].token_fresh())
+        self.assertEqual(self.identities(), self.servers[0].minted)
+
+    def test_a_client_info_set_by_hand_is_the_only_one_tried(self):
+        anisette.configure({"clientInfo": MINE})
+        apple = GrandSlam(refuse=lambda n: True)
+        self.serve(apple)
+        with self.assertRaises(gsa.Other) as e:
+            self.login()
+        self.assertEqual(set(apple.clients), {MINE})
+        self.assertIn("-29004", str(e.exception))
+        self.assertIn("Reset it in Settings › Client config", str(e.exception))
+        # Siboot's own again, no word of it.
+        anisette.configure({})
+        with self.assertRaises(gsa.Mismatch) as e:
+            self.login()
+        self.assertNotIn("Client config", str(e.exception))
+
+    def test_a_pcs_server_takes_a_client_info_set_by_hand(self):
+        """Only siboot's own choice of a Mac needs a server that names one."""
+        anisette.configure({"clientInfo": MINE})
+        apple = GrandSlam()
+        self.serve(apple, [PC])
+        self.login()
+        self.assertEqual(set(apple.clients), {MINE})
+
+    def test_a_user_agent_alone_goes_with_what_siboot_reports(self):
+        self.assertFalse(anisette.configure({"userAgent": "mine/1.0"}))
+        adv = {"client_info": SIERRA, "user_agent": "akd/1.0"}
+        self.assertEqual(anisette.claims(), anisette.CLAIMS)
+        self.assertEqual([anisette.claim_info(c, adv) for c in anisette.CLAIMS], [
+            {"client_info": anisette.CURRENT_MAC_CLIENT_INFO, "user_agent": "mine/1.0"},
+            {"client_info": SIERRA, "user_agent": "mine/1.0"}])
+
+    def test_another_device_signs_in_again(self):
+        self.serve(GrandSlam())
+        self.login()[1].save()
+        a = app_mod.App()
+        self.patch(a, "ask", lambda *args, **kw: self.fail("asked for the password"))
+        a.apple()
+        # Not another device: the sign-in goes on, with the new values.
+        self.assertEqual(a.set_anisette_client({"customLocale": "it_IT"}), "Saved.")
+        self.assertEqual(a.apple()[0].headers().cpd()["loc"], "it_IT")
+        # Another one: the email is all that's kept.
+        said = a.set_anisette_client({"customLocale": "it_IT", "customDeviceID": DEVICE})
+        self.assertIn("asks for your password", said)
+        self.assertEqual((gsa.Account.load().email, gsa.Account.load().xcode_token), ("me@example.com", ""))
+        asked = []
+        self.patch(a, "ask", lambda kind, *args, **kw: asked.append((kind, kw["email"])))
+        with self.assertRaises(app_mod.Cancelled):
+            a.apple()
+        self.assertEqual(asked, [("signin", "me@example.com")])
+        gs, account = self.login()
+        account.save()
+        self.assertEqual(gs.anisette.device_id(), DEVICE)
+        self.assertEqual(len(self.identities()), 2)             # an identity of its own
+        # And back: the first identity is there still, the sign-in isn't its.
+        self.assertIn("asks for your password", a.set_anisette_client({}))
+        with self.assertRaises(RuntimeError):
+            gsa.resume()
+        self.assertEqual(a.set_anisette_client({"customDeviceID": DEVICE}), "Saved.")       # not signed in: nothing lost
+
+    def test_not_while_something_works_with_the_apple_id(self):
+        go = threading.Event()
+        self.addCleanup(go.set)
+        a = app_mod.App()
+        self.assertTrue(a.spawn_task("apps", "Refreshing", lambda x: go.wait(5) and ""))
+        with self.assertRaises(app_mod.Failure) as e:
+            a.set_anisette_client(CONFIG)
+        self.assertEqual(str(e.exception), app_mod.BUSY)
+        self.assertEqual(anisette.client_config(), {})
+
+    def test_what_a_header_cant_hold(self):
+        for bad in ("two\nlines", "naïve", "tab\there"):
+            with self.assertRaises(ValueError) as e:
+                anisette.configure({"customLocale": "it_IT", "customSerialNumber": bad})
+            self.assertIn("X-Apple-I-SRL-NO", str(e.exception))
+        self.assertEqual(anisette.client_config(), {})
+        # Spaces around, unknown names, other types, and siboot's own values.
+        anisette.configure({"customLocale": " it_IT ", "customTimeZone": "  ", "x": "y", "customSerialNumber": 5,
+                            "clientInfo": anisette.CURRENT_MAC_CLIENT_INFO, "customXcodeVersion": "14.2 (14C18)"})
+        self.assertEqual(anisette.client_config(), {"customLocale": "it_IT"})
+
+    def test_config_files(self):
+        anisette.configure(CONFIG)
+        self.assertEqual(anisette.read_config(anisette.config_file()), CONFIG)
+        # With none set there's siboot's own in it, which SideStore needs; read back, that's none again.
+        anisette.configure({})
+        fields = anisette.read_config(anisette.config_file())
+        self.assertEqual(fields, {"clientInfo": anisette.CURRENT_MAC_CLIENT_INFO,
+                                  "userAgent": anisette.CURRENT_MAC_USER_AGENT})
+        anisette.configure(fields)
+        self.assertEqual(anisette.client_config(), {})
+        # The other names SideStore reads.
+        self.assertEqual(anisette.read_config(json.dumps({
+            "client_info": MINE, "user_agent": "u", "deviceUniqueIdentifier": DEVICE, "localUserID": "LU",
+            "serial_number": "no", "custom_serial_number": "C02", "routingInfo": 1, "locale": "it_IT",
+            "custom_time_zone": "CET", "xcodeVersion": "26.0", "customLocale": ""}).encode()), {
+                "clientInfo": MINE, "userAgent": "u", "customDeviceID": DEVICE, "customLocalUserID": "LU",
+                "customSerialNumber": "C02", "customTimeZone": "CET", "customXcodeVersion": "26.0"})
+        for wrong in (b"", b"[1]", b'"text"', b"{}", b'{"clientInfo": 1}', b"\xff\xfe", b'{"a": "b"}'):
+            with self.assertRaises(ValueError, msg=wrong) as e:
+                anisette.read_config(wrong)
+            self.assertIn("isn't an anisette client config", str(e.exception))
+
+    def test_what_the_server_says(self):
+        self.serve(GrandSlam(), [SIERRA, PC], {0: "info"})
+        a = app_mod.App()
+        self.assertEqual(a.anisette_server_info(), {"server": gsa.host_of(self.servers[1].url), "fields": {
+            "clientInfo": PC, "userAgent": "akd/1.0"}})
+        anisette.choose(self.servers[0].url)
+        self.addCleanup(anisette.choose, "")
+        with self.assertRaises(app_mod.Failure):                # the one picked, and no other
+            a.anisette_server_info()
+
+    def test_sidestore_gets_it_with_the_identity(self):
+        prefs = {"customAnisetteClientInfo": SIERRA.replace("10.12.6", "15.0"), "menuAnisetteURL": anisette.MAC[0]}
+        kept = dict(prefs)
+        handoff.sidestore_anisette(prefs)
+        self.assertEqual(prefs["customAnisetteClientInfo"], kept["customAnisetteClientInfo"])
+        anisette.configure({"clientInfo": MINE, "customDeviceID": DEVICE, "customLocale": "it_IT"})
+        self.assertIn("siboot's client config", handoff.sidestore_anisette(prefs))
+        self.assertEqual({k: v for k, v in prefs.items() if k.startswith("customAnisette")}, {
+            "customAnisetteClientInfo": MINE, "customAnisetteUserAgent": anisette.CURRENT_MAC_USER_AGENT,
+            "customAnisetteDeviceID": DEVICE, "customAnisetteLocale": "it_IT"})
 
 
 class Servers(unittest.TestCase):

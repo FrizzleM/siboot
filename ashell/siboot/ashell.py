@@ -1,10 +1,11 @@
 """What siboot asks of a-Shell itself, through its own commands (Python's
 subprocess runs them in a-Shell; read in holzschu/a-shell, 2026-11-30):
 
-* `internalbrowser URL`: a-Shell's own web view, where the page lives. It
-  must: a-Shell keeps running only while it is in front, or while media
-  it plays plays (the pairing's Picture in Picture), and Safari would leave
-  it in the background with nothing playing.
+* `internalbrowser URL`: a-Shell's own web view, where the page goes when it
+  can't be full screen (bridge.py). Not in Safari: a-Shell keeps running only
+  while it is in front, or while media it plays plays (the pairing's Picture
+  in Picture), and Safari would leave it in the background with nothing
+  playing.
 * `openurl URL`: UIApplication.open, for another app's URL scheme
   (livecontainer://, shortcuts://). a-Shell's web view loads every address
   itself and opens no other app, so the page cannot.
@@ -13,15 +14,28 @@ subprocess runs them in a-Shell; read in holzschu/a-shell, 2026-11-30):
 * `isForeground`: 0 while this window's scene is in front. Run from one of
   Python's threads it finds no window session and answers 0 every time
   (ExtraCommands.swift: `guard … else { return 0 }`), so it is no proof.
+* `progress N/M TEXT` (a-Shell 1.17): what Shortcuts' Execute Long Command
+  shows of a command, and how iOS knows it still works. a-Shell finds the
+  command by the thread it's run from (ProgressCommand.swift).
+
+What runs a command is read from ios_system itself (`context`).
 
 After openurl, a-Shell leaving the front is how siboot knows the app
 opened: the page says when it went hidden (a beacon on visibilitychange),
 and a gap in time says iOS stopped a-Shell meanwhile (BariStore 1.2.4-alpha.1
 and alpha.3: LiveContainer opened, siboot said it did not)."""
 
+import ctypes
 import os
+import re
 import subprocess
 import time
+
+# What a-Shell calls the session of a command that Shortcuts runs without a
+# window (`context`): its Execute Command, set not to open the app
+# (ExecuteCommandIntentHandler.swift), and its Execute Long Command, with a
+# number after it (ExecuteLongCommandIntent.swift).
+EXTENSION, LONG_COMMAND = "inExtension", "longCommand"
 
 
 def is_ashell():
@@ -87,6 +101,32 @@ def _run(args, timeout=10, data=None):
         return subprocess.run(args, input=data, capture_output=True, timeout=timeout).returncode
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+def context():
+    """What runs this command, as a-Shell names it to ios_system: its window's
+    identifier, or Shortcuts without one (EXTENSION, LONG_COMMAND and a
+    number). Only the command's own thread knows: "" on Python's others, and
+    outside a-Shell."""
+    if not is_ashell():
+        return ""
+    try:
+        get = ctypes.CDLL(None).ios_getContext
+    except (OSError, AttributeError):
+        return ""
+    get.restype, get.argtypes = ctypes.c_void_p, []
+    at = get()
+    return ctypes.string_at(at).decode("utf-8", "replace") if at else ""
+
+
+def progress(done, total, text=""):
+    """Tells Shortcuts how far the command is: `done` of `total`, and what it
+    does. Whether a-Shell took it (one before 1.17 has no `progress`). From
+    the command's own thread, or it reaches no one. a-Shell splits the
+    command's line into words itself: a quote in `text` would open a string,
+    so only words and plain marks go."""
+    words = re.sub(r"[^\w .,:%…/’+-]+", " ", text.replace("'", "’")).split()[:24]
+    return _run(["progress", "%d/%d" % (done, total)] + words, timeout=3) == 0
 
 
 def copy(text):

@@ -7,7 +7,7 @@
 **SideInstaller from a terminal. Sideload straight from your iPhone. No PC, no certificate.**
 
 [![Install](https://img.shields.io/badge/Install-siboot-2ea44f?style=for-the-badge)](#how-to-use-it)
-[![Version](https://img.shields.io/badge/version-2.5.0-2669ed?style=for-the-badge)](ashell#whats-been-tested)
+[![Version](https://img.shields.io/badge/version-2.6.0--wip-2669ed?style=for-the-badge)](ashell#whats-been-tested)
 [![Platform](https://img.shields.io/badge/platform-iOS%2027%2B-lightgrey?style=for-the-badge&logo=apple)](#requirements)
 [![Runs in](https://img.shields.io/badge/runs%20in-a--Shell-orange?style=for-the-badge)](https://apps.apple.com/app/id1473805438)
 
@@ -44,8 +44,8 @@ siboot is SideInstaller's install engine as one small program that runs in
 iPhone with itself, signs the app with **your own Apple Account**, and installs it onto the iPhone
 it's running on. No computer, no enterprise certificate, no other device.
 
-It isn't only a bootstrapper. siboot opens as a page in a-Shell's own browser, drawn the way
-SideInstaller draws itself, with SideInstaller's tools:
+It isn't only a bootstrapper. siboot opens full screen, drawn the way SideInstaller draws itself, with
+SideInstaller's tools:
 
 - **Install** SideInstaller, SideStore, LiveContainer + SideStore, Madeira, AltStore, or any IPA from
   Files or a link, each signed and set up exactly as SideInstaller sets it up.
@@ -54,6 +54,9 @@ SideInstaller draws itself, with SideInstaller's tools:
 - **Tools:** the pairing file (export it, or hand it to SideStore, LiveContainer, StikDebug and the
   rest), JIT, certificates ([one for two devices](ashell#one-certificate-on-two-devices), too),
   entitlements, every sideloaded app on the iPhone, and app sources, with the versions your iOS runs.
+- **Settings:** your team in [Apple's developer portal](ashell#developer-portal) (App IDs, provisioning
+  profiles, app groups, devices), the anisette server and what siboot tells Apple about its device, and
+  siboot's colors.
 
 And because it's open source, you don't have to take my word for any of it: everything it does is in
 this repository.
@@ -89,8 +92,8 @@ this repository.
    curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh
    ```
 
-   It installs siboot and opens it. Tap **Allow** when a-Shell asks for the local network. siboot
-   opens its page in a-Shell. Pick an app on the Install tab and tap **Install**.
+   It installs siboot and opens it, full screen. Tap **Allow** when a-Shell asks for the local network.
+   Pick an app on the Install tab and tap **Install**.
 4. **Pair, the first time only.** Tap **Start pairing**: a Picture in Picture keeps siboot running
    while you're in Settings, and shows the code. Open **Settings › Privacy & Security › Developer
    Mode**, scroll to the bottom, tap **Pair with siboot**, and enter your passcode and the 6-digit

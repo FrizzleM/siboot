@@ -1,7 +1,9 @@
 """Developer services (developerservices2.apple.com, protocol QH65B2): teams,
 devices, development certificates, App IDs, app groups, profiles, and the
 v1 bundleIds PATCH that turns a capability on (Increased Memory Limit and
-the others Tools › Entitlements offers)."""
+the others Tools › Entitlements offers). What Settings › Developer portal
+changes there is in the calls SideStore's own portal page makes (its library
+SideSign)."""
 
 import base64
 import calendar
@@ -17,6 +19,19 @@ from . import anisette
 MACHINE_NAME = "siboot"
 CERTS_FULL = 7460           # submitDevelopmentCSR's code when the team has no room for a certificate
 FREE_APP_IDS = 10           # App IDs a free team may hold at once (they expire 7 days after creation)
+
+# An App ID's capabilities, by the keys Apple's `features` has them under
+# (fastlane's spaceship, AppService).
+APP_GROUPS = "APG3427HIY"
+FEATURES = {
+    APP_GROUPS: "App Groups", "SKC3T5S89Y": "Associated Domains", "CPEQ28MX4E": "AutoFill Credential Provider",
+    "AWEQ28MY3E": "Access Wi-Fi Information", "OM633U5T5G": "Apple Pay", "PKTJAN2017": "ClassKit",
+    "dataProtection": "Data Protection", "gameCenter": "Game Center", "HK421J6T7P": "HealthKit", "homeKit": "HomeKit",
+    "HSC639VEI8": "Hotspot", "iCloud": "iCloud", "inAppPurchase": "In-App Purchase", "IAD53UNK2F": "Inter-App Audio",
+    "MP49FN762P": "Multipath", "NWEXT04537": "Network Extensions", "NFCTRMAY17": "NFC Tag Reading",
+    "V66P55NK2I": "Personal VPN", "push": "Push Notifications", "SI015DKUHP": "Siri", "passbook": "Wallet",
+    "WC421J6T7P": "Wireless Accessory Configuration",
+}
 
 
 class PortalError(Exception):
@@ -91,9 +106,25 @@ def _list(d, k):
 
 
 def _unix(v):
+    if isinstance(v, str):          # listProvisioningProfiles' dates come either way (SideSign)
+        try:
+            v = datetime.datetime.fromisoformat(v)
+        except ValueError:
+            return 0
     if isinstance(v, datetime.datetime):
         return calendar.timegm(v.utctimetuple()) if v.tzinfo else calendar.timegm(v.timetuple())
     return 0
+
+
+def capabilities(features):
+    """The names of the capabilities an App ID's `features` have on."""
+    on = lambda v: v is True or isinstance(v, str) and v.lower() not in ("", "false", "off")
+    return [name for key, name in FEATURES.items() if on(features.get(key))]
+
+
+def _device(d):
+    """How the calls that change a device name it."""
+    return {"deviceNumber": d["udid"], "deviceId": d["id"]} if d["id"] else {"deviceNumber": d["udid"]}
 
 
 def to_app_id(d):
@@ -229,12 +260,36 @@ class Portal:
         r = self.call("listTeams")
         return [Team(_s(t, "teamId"), _s(t, "name"), _s(t, "type"), is_free(t)) for t in _list(r, "teams")]
 
+    def devices(self, team):
+        """The team's devices. `status` is Apple's: "c" for one in use, "r"
+        ("d" in SideSign) for a disabled one."""
+        return [{"id": _s(d, "deviceId"), "udid": _s(d, "deviceNumber"), "name": _s(d, "name"),
+                 "kind": _s(d, "deviceClass"), "status": _s(d, "status"), "disabled": _s(d, "status") in ("r", "d")}
+                for d in _list(self.call("listDevices", team), "devices")]
+
     def ensure_device(self, team, udid, name):
         """Registers the device unless the team already has it."""
         norm = lambda u: u.replace("-", "").lower()
-        if any(norm(_s(d, "deviceNumber")) == norm(udid) for d in _list(self.call("listDevices", team), "devices")):
+        if any(norm(d["udid"]) == norm(udid) for d in self.devices(team)):
             return
         self.call("addDevice", team, {"deviceNumber": udid, "name": name})
+
+    def add_device(self, team, udid, name, tv=False):
+        body = {"deviceNumber": udid, "name": name, "DTDK_Platform": "tvos" if tv else "ios"}
+        if tv:
+            body["subPlatform"] = "tvOS"
+        self.call("addDevice", team, body)
+
+    def rename_device(self, team, device, name):
+        body = dict(_device(device), name=name)
+        if device["status"]:
+            body["status"] = device["status"]
+        self.call("updateDevice", team, body)
+
+    def delete_device(self, team, device):
+        """Takes a device off the team. Apple may keep it listed as disabled:
+        its portal's Disable is this call too (fastlane)."""
+        self.call("deleteDevice", team, _device(device))
 
     def certificates(self, team):
         return _list(self.call("listAllDevelopmentCerts", team), "certificates")
@@ -322,7 +377,14 @@ class Portal:
         raise PortalError("Apple issued a certificate but does not list it yet; try again in a minute")
 
     def app_ids(self, team):
-        return [to_app_id(d) for d in _list(self.call("listAppIds", team), "appIds")]
+        return self.app_ids_and_room(team)[0]
+
+    def app_ids_and_room(self, team):
+        """The team's App IDs, and how many more Apple lets it register now
+        (None: it didn't say)."""
+        r = self.call("listAppIds", team)
+        left = r.get("availableQuantity")
+        return [to_app_id(d) for d in _list(r, "appIds")], max(left, 0) if type(left) is int else None
 
     def add_app_id(self, team, identifier, name):
         r = self.call("addAppId", team, {"identifier": identifier, "name": clean_name(name)})
@@ -336,18 +398,41 @@ class Portal:
         r = self.call("updateAppId", team, body)
         return to_app_id(r["appId"]) if isinstance(r.get("appId"), dict) else app
 
+    def delete_app_id(self, team, app_id):
+        self.call("deleteAppId", team, {"appIdId": app_id})
+
+    def groups(self, team):
+        """The team's app groups. `id` is the portal's, `identifier` the one apps use (group.…)."""
+        return [{"id": _s(g, "applicationGroup"), "identifier": _s(g, "identifier"), "name": _s(g, "name")}
+                for g in _list(self.call("listApplicationGroups", team), "applicationGroupList")]
+
+    def add_group(self, team, identifier, name):
+        """The new group's portal id, or None when Apple gave none."""
+        r = self.call("addApplicationGroup", team, {"identifier": identifier, "name": clean_name(name)})
+        return _s(r["applicationGroup"], "applicationGroup") if isinstance(r.get("applicationGroup"), dict) else None
+
+    def rename_group(self, team, group, name):
+        self.call("updateApplicationGroup", team, {"applicationGroup": group["id"], "identifier": group["identifier"],
+                                                   "name": clean_name(name)})
+
+    def delete_group(self, team, group_id):
+        self.call("deleteApplicationGroup", team, {"applicationGroup": group_id})
+
+    def set_groups(self, team, app, group_ids):
+        """The app groups an App ID may use: these, in place of the ones it
+        had (fastlane's docs: assigning "overwrites any previous")."""
+        if group_ids and app.features.get(APP_GROUPS) is not True:
+            self.update_features(team, app, {APP_GROUPS: True})
+        self.call("assignApplicationGroupToAppId", team, {"appIdId": app.id, "applicationGroups": list(group_ids)})
+
     def group_id(self, team, group):
         """The portal's id of an app group, created when missing; None when
         the team refuses groups."""
-        r = self.call("listApplicationGroups", team)
-        for g in _list(r, "applicationGroupList"):
-            if _s(g, "identifier") == group:
-                return _s(g, "applicationGroup")
+        for g in self.groups(team):
+            if g["identifier"] == group:
+                return g["id"]
         try:
-            r = self.call("addApplicationGroup", team, {"identifier": group,
-                                                        "name": clean_name("siboot %s" % group)})
-            return _s(r["applicationGroup"], "applicationGroup") if isinstance(r.get("applicationGroup"), dict) \
-                else None
+            return self.add_group(team, group, "siboot %s" % group)
         except Lost:
             raise
         except PortalError as e:
@@ -357,9 +442,9 @@ class Portal:
     def assign_group(self, team, app, group_id):
         """Enables App Groups on the App ID when it is off and assigns the
         group. False when the team refuses."""
-        if app.features.get("APG3427HIY") is not True:
+        if app.features.get(APP_GROUPS) is not True:
             try:
-                self.update_features(team, app, {"APG3427HIY": True})
+                self.update_features(team, app, {APP_GROUPS: True})
             except Lost:
                 raise
             except PortalError:
@@ -373,11 +458,34 @@ class Portal:
             return False
 
     def profile(self, team, app):
-        r = self.call("downloadTeamProvisioningProfile", team, {"appIdId": app.id})
+        """The App ID's profile, which Apple keeps for the team as Xcode has
+        it: made or renewed as it's asked for."""
+        return self._profile("downloadTeamProvisioningProfile", team, {"appIdId": app.id})
+
+    def _profile(self, endpoint, team, body):
+        r = self.call(endpoint, team, body)
         p = r.get("provisioningProfile") if isinstance(r.get("provisioningProfile"), dict) else {}
         if not isinstance(p.get("encodedProfile"), bytes):
             raise PortalError("Apple sent no provisioning profile")
         return bytes(p["encodedProfile"])
+
+    def profiles(self, team):
+        """The team's provisioning profiles, those Apple keeps for Xcode
+        (`managed`) and those made by hand."""
+        out = []
+        for p in _list(self.call("listProvisioningProfiles", team, {"includeTeamProfiles": True}),
+                       "provisioningProfiles"):
+            app = p.get("appId")
+            out.append({"id": _s(p, "provisioningProfileId"), "name": _s(p, "name"), "uuid": _s(p, "UUID"),
+                        "identifier": _s(app, "identifier"), "kind": _s(p, "type"),
+                        "managed": p.get("isTeamProfile") is True, "expires": _unix(p.get("dateExpire"))})
+        return out
+
+    def profile_by_id(self, team, profile_id):
+        return self._profile("downloadProvisioningProfile", team, {"provisioningProfileId": profile_id})
+
+    def delete_profile(self, team, profile_id):
+        self.call("deleteProvisioningProfile", team, {"provisioningProfileId": profile_id})
 
     def add_capability(self, team, app, capability):
         """Turns `capability` (Apple's id: INCREASED_MEMORY_LIMIT, …) on for an

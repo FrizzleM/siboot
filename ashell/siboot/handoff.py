@@ -209,10 +209,17 @@ def sidestore_anisette(prefs):
         prefs["menuAnisetteURL"] = SIDESTORE_SERVER
         changes.append("server “SideStore (New)”")
     saved = prefs.get("customAnisetteClientInfo") if isinstance(prefs.get("customAnisetteClientInfo"), str) else ""
-    if not keeps_client_info(saved):
+    mine = anisette.client_config()
+    if "clientInfo" in mine or not keeps_client_info(saved):
         prefs["customAnisetteClientInfo"] = SIDESTORE_CLIENT_INFO
         prefs["customAnisetteUserAgent"] = SIDESTORE_USER_AGENT
-        changes.append("client info macOS 26.6, spelled “Mac OS X”")
+        if not mine:
+            changes.append("client info macOS 26.6, spelled “Mac OS X”")
+    if mine:
+        # The identity it gets was made with siboot's client config, and it has the same fields.
+        for k, v in mine.items():
+            prefs["customAnisette" + (k.removeprefix("custom") if k.startswith("custom") else k[0].upper() + k[1:])] = v
+        changes.append("siboot's client config")
     return changes
 
 

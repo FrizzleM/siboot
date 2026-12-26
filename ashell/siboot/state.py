@@ -84,8 +84,9 @@ def read_text(name, default=""):
 # What settings.json may hold, with the defaults (BariStore's state.settings,
 # as siboot X keeps it): the JIT script picked for each app (Tools › JIT; an
 # app inside LiveContainer under "lc:" and its identifier), Pause to switch
-# VPNs, and the page's two colors, six hex digits each ("": siboot's own blue).
-DEFAULTS = {"jit_scripts": {}, "pause_for_vpn": False, "main_color": "", "secondary_color": ""}
+# VPNs, the page's two colors, six hex digits each ("": siboot's own blue), and
+# the anisette client config (anisette.CLIENT_FIELDS).
+DEFAULTS = {"jit_scripts": {}, "pause_for_vpn": False, "main_color": "", "secondary_color": "", "anisette_client": {}}
 
 _settings_lock = threading.Lock()
 
@@ -105,7 +106,8 @@ def settings():
             _merge(s, json.load(f))
     except (OSError, ValueError):
         pass
-    s["jit_scripts"] = {k: v for k, v in s["jit_scripts"].items() if isinstance(k, str) and isinstance(v, str)}
+    for k in ("jit_scripts", "anisette_client"):
+        s[k] = {name: v for name, v in s[k].items() if isinstance(name, str) and isinstance(v, str)}
     for k in ("main_color", "secondary_color"):
         s[k] = s[k].upper() if re.fullmatch("[0-9A-Fa-f]{6}", s[k]) else ""
     return s

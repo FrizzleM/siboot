@@ -210,7 +210,7 @@ class GrandSlam:
         return http.Headers([("Content-Type", kind), ("Accept", kind),
                              ("X-Mme-Client-Info", self.info["client_info"]),
                              ("User-Agent", self.info["user_agent"]),
-                             ("X-Xcode-Version", "14.2 (14C18)"),
+                             ("X-Xcode-Version", self.info.get("xcode_version", anisette.XCODE_VERSION)),
                              ("X-Apple-App-Info", "com.apple.gs.xcode.auth")])
 
     def url(self, key):
@@ -300,6 +300,21 @@ class Account:
 
     def token_fresh(self):
         return self.xcode_expiry_ms > time.time() * 1000 + 10 * 60 * 1000
+
+
+def saved_session():
+    """The saved account while it's signed in (not its email alone:
+    `forget_session`)."""
+    account = Account.load()
+    return account if account and (account.xcode_token or account.idms_token) else None
+
+
+def forget_session():
+    """Keeps only the email of the saved sign-in: the next one asks for the
+    password."""
+    account = Account.load()
+    if account:
+        Account(account.email).save()
 
 
 def _session_hmac(key, label):
@@ -724,7 +739,7 @@ def saved_route():
     lines = [l.strip() for l in state.read_text("anisette-server").splitlines()]
     if not lines or not lines[0]:
         return None
-    claim = lines[1] if len(lines) > 1 and lines[1] in anisette.CLAIMS else anisette.ADVERTISED
+    claim = lines[1] if len(lines) > 1 and lines[1] in anisette.CLAIMS + (anisette.CUSTOM,) else anisette.ADVERTISED
     return lines[0], claim
 
 
@@ -840,8 +855,8 @@ def login(email, password, ask, status, store_client):
             failed(AnisetteFailed(str(e)))
             continue
         online = True
-        claims = list(anisette.CLAIMS)
-        if route and route[0] == server:
+        claims = list(anisette.claims())
+        if route and route[0] == server and route[1] in claims:
             claims.remove(route[1])
             claims.insert(0, route[1])
         for claim in claims:
@@ -856,7 +871,7 @@ def login(email, password, ask, status, store_client):
             try:
                 gs = GrandSlam(server, adv, claim)
                 account = login_through(gs, email, password, ask, trying, route == (server, claim) and
-                                        Account.load() is not None)
+                                        saved_session() is not None)
                 _save_route(server, claim)
                 with gs.anisette_lock:
                     gs.anisette.signed_in()
@@ -894,6 +909,9 @@ def login(email, password, ask, status, store_client):
             "“%s” didn't work (%s). Pick Auto in Settings › Anisette server, and siboot tries the others too."
             % (host_of(anisette.chosen()), shown) if anisette.chosen() else
             "No anisette server worked, and sign-in needs one (%s). Try again later." % shown)
+    if _says(shown) == 1 and anisette.client_config():
+        raise Other("%s. It may be the client config: it isn't siboot's own. Reset it in Settings › Client config, "
+                    "then try again." % str(shown).rstrip("."))
     raise shown
 
 
@@ -906,7 +924,7 @@ def resume(keep=None):
     password, through the server and claim that signed in (the token belongs
     to that anisette identity). Offline or Unreachable when no password would
     help either. `keep(account)` saves what was renewed (Account.save)."""
-    account = Account.load()
+    account = saved_session()
     if account is None:
         raise RuntimeError("not signed in")
     route = saved_route() or (anisette.chosen() or anisette.SERVERS[0], anisette.ADVERTISED)

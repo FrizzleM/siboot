@@ -43,9 +43,35 @@ AKD_USER_AGENT = "akd/1.0 CFNetwork/808.1.4"
 # `<Mac OS X;26.6;25F84>` is taken.
 CURRENT_MAC_CLIENT_INFO = "<MacBookPro18,3> <Mac OS X;26.6;25F84> <com.apple.AuthKit/1 (com.apple.akd/1.0)>"
 CURRENT_MAC_USER_AGENT = "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.akd/1.0)"
+XCODE_VERSION = "14.2 (14C18)"
 # Stock client infos of anisette-v3-server/omnisette: every public server
 # that still hands them out runs Apple's Android library.
 STOCK_CLIENTS = ("<MacBookPro13,2> <macOS;13.1;22C65>", "<MacBookPro15,1> <Mac OS X;10.15.2;19C57>")
+
+
+# Settings › Anisette server › Client config: what siboot reports of itself, set
+# by hand. The fields are SideStore's, by their names in its config file
+# (AnisetteConfig), so either app reads the other's; each with its header.
+CLIENT_FIELDS = {"clientInfo": "X-Mme-Client-Info", "userAgent": "User-Agent",
+                 "customDeviceID": "X-Mme-Device-Id", "customLocalUserID": "X-Apple-I-MD-LU",
+                 "customSerialNumber": "X-Apple-I-SRL-NO", "customRoutingInfo": "X-Apple-I-MD-RINFO",
+                 "customLocale": "X-Apple-Locale", "customTimeZone": "X-Apple-I-TimeZone",
+                 "customXcodeVersion": "X-Xcode-Version"}
+# Those that say which device it is: an identity, and a sign-in with it, belongs
+# to them.
+DEVICE_FIELDS = ("clientInfo", "customDeviceID", "customLocalUserID", "customSerialNumber")
+# Those siboot sends only when they're set.
+EXTRA_FIELDS = ("customLocalUserID", "customSerialNumber", "customRoutingInfo", "customLocale", "customTimeZone")
+# siboot's own values, where it has one for every server.
+OWN = {"clientInfo": CURRENT_MAC_CLIENT_INFO, "userAgent": CURRENT_MAC_USER_AGENT, "customXcodeVersion": XCODE_VERSION}
+# What else a config file may call them, as SideStore reads it.
+OTHER_NAMES = {"clientInfo": ("client_info",), "userAgent": ("user_agent",),
+               "customDeviceID": ("custom_device_id", "deviceUniqueIdentifier"),
+               "customLocalUserID": ("custom_local_user_id", "localUserID"),
+               "customSerialNumber": ("custom_serial_number", "serialNumber"),
+               "customRoutingInfo": ("custom_routing_info", "routingInfo"),
+               "customLocale": ("custom_locale", "locale"), "customTimeZone": ("custom_time_zone", "timeZone"),
+               "customXcodeVersion": ("custom_xcode_version", "xcodeVersion")}
 
 
 class AnisetteError(RuntimeError):
@@ -84,6 +110,52 @@ def choose(url):
     state.write_private(state.path("anisette-choice"), url)
 
 
+def client_config():
+    """The fields set by hand, by name; {} when siboot reports its own values."""
+    saved = state.settings()["anisette_client"]
+    return {k: saved[k] for k in CLIENT_FIELDS if saved.get(k)}
+
+
+def configure(fields):
+    """Saves `fields` as the client config; an empty or missing one is siboot's
+    own value again. Whether siboot is another device to Apple with it.
+    ValueError for what no header can hold."""
+    new = {}
+    for k, header in CLIENT_FIELDS.items():
+        v = fields.get(k)
+        v = v.strip() if isinstance(v, str) else ""
+        if not (v.isascii() and v.isprintable()):
+            raise ValueError("%s can't be that: only plain letters, digits and signs, on one line." % header)
+        if v and v != OWN.get(k):
+            new[k] = v
+    old = client_config()
+    state.save_settings({"anisette_client": new})
+    return any(old.get(k) != new.get(k) for k in DEVICE_FIELDS)
+
+
+def read_config(data):
+    """The fields of a config file, siboot's or SideStore's."""
+    try:
+        d = json.loads(data)
+    except ValueError:
+        d = None
+    fields = {}
+    for k in CLIENT_FIELDS if isinstance(d, dict) else ():
+        v = next((d[n] for n in (k,) + OTHER_NAMES[k] if isinstance(d.get(n), str)), "").strip()
+        if v:
+            fields[k] = v
+    if not fields:
+        raise ValueError("That isn't an anisette client config. SideStore and siboot export one as a .json file.")
+    return fields
+
+
+def config_file():
+    """The client config as a file. SideStore takes none without a client info
+    and a user agent, so siboot's own are in it when none are set."""
+    own = {k: OWN[k] for k in ("clientInfo", "userAgent")}
+    return json.dumps(dict(own, **client_config()), indent=2).encode()
+
+
 def android_adi(info):
     c = info["client_info"].strip()
     return any(c.startswith(s) for s in STOCK_CLIENTS) or "<Android;" in c
@@ -105,22 +177,37 @@ def mac_version(client):
 # Which client GrandSlam is told it is talking to: a current Mac (as
 # SideStore and SideInstaller report), or exactly what the server
 # advertises. Apple's front end has answered one or another with HTTP 503 at
-# different times, so sign-in rotates through them (gsa.login).
-CURRENT_MAC, ADVERTISED = "current-mac", "advertised"
+# different times, so sign-in rotates through them (gsa.login). A client info
+# set by hand is the only one tried.
+CURRENT_MAC, ADVERTISED, CUSTOM = "current-mac", "advertised", "custom"
 CLAIMS = (CURRENT_MAC, ADVERTISED)
+
+
+def claims():
+    return (CUSTOM,) if "clientInfo" in client_config() else CLAIMS
 
 
 def claim_info(claim, advertised):
     """What Apple is told, or None when `claim` can't be made through a server
     that advertises `advertised`: only one naming a Mac can claim another, and
     a Mac spelled "macOS" (jkcoxson's since December 2026) is never claimed."""
-    if (mac_version(advertised["client_info"]) is None if claim == CURRENT_MAC
+    config = client_config()
+    if claim == CUSTOM:
+        if "clientInfo" not in config:
+            return None
+        info = {"client_info": config["clientInfo"], "user_agent": CURRENT_MAC_USER_AGENT}
+    elif (mac_version(advertised["client_info"]) is None if claim == CURRENT_MAC
             else "<macOS;" in advertised["client_info"]):
         return None
-    if claim == ADVERTISED:
+    elif claim == ADVERTISED:
         ua = advertised["user_agent"].strip()
-        return {"client_info": advertised["client_info"].strip(), "user_agent": ua or AKD_USER_AGENT}
-    return {"client_info": CURRENT_MAC_CLIENT_INFO, "user_agent": CURRENT_MAC_USER_AGENT}
+        info = {"client_info": advertised["client_info"].strip(), "user_agent": ua or AKD_USER_AGENT}
+    else:
+        info = {"client_info": CURRENT_MAC_CLIENT_INFO, "user_agent": CURRENT_MAC_USER_AGENT}
+    info["user_agent"] = config.get("userAgent") or info["user_agent"]
+    if "customXcodeVersion" in config:
+        info["xcode_version"] = config["customXcodeVersion"]
+    return info
 
 
 def advertised(client, server):
@@ -143,17 +230,26 @@ def advertised(client, server):
     return info
 
 
+def extra_headers(config):
+    """What the client config adds to every request to Apple."""
+    return [(CLIENT_FIELDS[k], config[k]) for k in EXTRA_FIELDS if k in config]
+
+
 class Headers:
-    def __init__(self, machine_id, otp, routing_info, device_id):
-        self.machine_id, self.otp, self.routing_info, self.device_id = machine_id, otp, routing_info, device_id
+    """`config`: the client config they were made with."""
+
+    def __init__(self, machine_id, otp, routing_info, device_id, config=None):
+        self.machine_id, self.otp, self.device_id, self.config = machine_id, otp, device_id, config or {}
+        self.routing_info = self.config.get("customRoutingInfo") or routing_info
 
     def pairs(self):
-        return [("X-Mme-Device-Id", self.device_id), ("X-Apple-I-MD", self.otp), ("X-Apple-I-MD-M", self.machine_id)]
+        return [("X-Mme-Device-Id", self.device_id), ("X-Apple-I-MD", self.otp),
+                ("X-Apple-I-MD-M", self.machine_id)] + extra_headers(self.config)
 
     def cpd(self):
         """The cpd ("client provided data") dictionary GrandSlam requests carry."""
-        d = {"bootstrap": "true", "icscrec": "true", "loc": "en_US", "pbe": "false", "prkgen": "true",
-             "svct": "iCloud"}
+        d = {"bootstrap": "true", "icscrec": "true", "loc": self.config.get("customLocale") or "en_US",
+             "pbe": "false", "prkgen": "true", "svct": "iCloud"}
         d.update(dict(self.pairs()))
         return d
 
@@ -162,6 +258,7 @@ class Anisette:
     def __init__(self, server, info):
         self.server = server
         self.info = info
+        self.config = client_config()
         self.keychain_id = os.urandom(16)
         self.adi_pb = None
         self.earlier = False        # the one on the disk, from an earlier sign-in
@@ -183,14 +280,16 @@ class Anisette:
 
     def state_path(self):
         host = self.server.removeprefix("https://").replace("/", "_").replace(":", "_")
-        kind = hashlib.sha256(self.info["client_info"].encode()).hexdigest()[:8]
+        device = [self.info["client_info"]] + ["%s=%s" % (k, self.config[k]) for k in DEVICE_FIELDS[1:]
+                                               if k in self.config]
+        kind = hashlib.sha256("\n".join(device).encode()).hexdigest()[:8]
         return state.path("anisette-%s-%s.plist" % (host, kind))
 
     def device_id(self):
-        return str(uuid.UUID(bytes=self.keychain_id))
+        return self.config.get("customDeviceID") or str(uuid.UUID(bytes=self.keychain_id))
 
     def local_user(self):
-        return hashlib.sha256(self.keychain_id).hexdigest()
+        return self.config.get("customLocalUserID") or hashlib.sha256(self.keychain_id).hexdigest()
 
     def forget(self):
         """Gives this identity up: the next headers come from a new one."""
@@ -241,7 +340,7 @@ class Anisette:
             reply = self._get_headers(client, body)
             if reply.get("result") == "Headers":
                 return Headers(str(reply.get("X-Apple-I-MD-M") or ""), str(reply.get("X-Apple-I-MD") or ""),
-                               str(reply.get("X-Apple-I-MD-RINFO") or "17106176"), self.device_id())
+                               str(reply.get("X-Apple-I-MD-RINFO") or "17106176"), self.device_id(), self.config)
             message = str(reply.get("message") or json.dumps(reply))
             log("anisette: %s get_headers: %s" % (self.server, message))
             if "-45061" in message:
@@ -280,6 +379,7 @@ class Anisette:
         except http.HttpError as e:
             raise AnisetteError("anisette provisioning socket: %s" % e) from e
         extra = {"X-Apple-I-MD-LU": self.local_user(), "X-Mme-Device-Id": self.device_id()}
+        extra.update(extra_headers(self.config))
         try:
             while True:
                 try:

@@ -689,6 +689,31 @@ class Page(unittest.TestCase):
         ping = json.loads(self.request("GET", "/%s/api/ping" % self.key)[2])
         self.assertTrue(ping["siboot"] is True and ping["boot"] == app_mod.boot_id())
 
+    def test_whether_the_page_is_in_front(self):
+        """`siboot refresh` goes by it (main.task_taker): a siboot behind
+        another app is stopped by iOS, and a task it took with it."""
+        def front():
+            ping = json.loads(self.request("GET", "/%s/api/ping" % self.key)[2])
+            self.assertEqual(ping["pid"], os.getpid())
+            return ping["front"]
+
+        def get(path):
+            self.assertEqual(self.request("GET", "/%s/%s" % (self.key, path))[0], 200)
+        self.web.asked_at = self.web.shown_at = 0.0
+        self.assertFalse(front())
+        get("api/state?command")            # a command that follows a task isn't the page
+        self.assertEqual((front(), self.web.asked_at), (False, 0.0))
+        get("")                             # the page starts to load
+        get("api/state?hidden")             # it's there, behind another app
+        self.assertFalse(front())
+        self.assertGreater(self.web.asked_at, 0)
+        get("api/state")
+        self.assertTrue(front())
+        self.assertEqual(self.request("POST", "/%s/api/hidden" % self.key, b"")[0], 204)
+        self.assertFalse(front())
+        get("api/state")
+        self.assertTrue(front())
+
     def test_the_state_never_carries_a_password(self):
         s = json.loads(self.request("GET", "/%s/api/state" % self.key)[2])
         for k in ("device", "account", "choice", "builds", "run", "installed", "downloads", "anisette_servers"):
@@ -1362,7 +1387,7 @@ class Tools(unittest.TestCase):
             # Typed in siboot's own window: the same refresh, answered there too.
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                main.refresh_typed(siboot, main.Running(port, key), ["siboot", "refresh"])
+                main.refresh_typed(siboot, lambda: None, ["siboot", "refresh"])
                 for _ in range(100):
                     if out.getvalue():
                         break
@@ -1894,7 +1919,7 @@ class JitCommands(unittest.TestCase):
 
     def test_openjit_asks_the_running_siboot(self):
         asked = []
-        reply = {"api/action": {"ok": True}, "api/state": {"task": {"running": False, "result": "Emu runs with JIT."}}}
+        reply = {"api/action": {"ok": True}, "api/state?command": {"task": {"running": False, "result": "Emu runs with JIT."}}}
         fake = main.Running(1, "k" * 32)
         fake.ask = lambda path, body=None, timeout=4: asked.append((path, body)) or reply[path]
         out = io.StringIO()

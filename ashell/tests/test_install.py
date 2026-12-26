@@ -26,6 +26,7 @@ import helpers  # noqa: E402
 ASHELL = helpers.ROOT
 sys.path.insert(0, ASHELL)
 import build  # noqa: E402
+import siboot  # noqa: E402
 
 
 def make_build(version=None):
@@ -157,8 +158,18 @@ class InstallLine(unittest.TestCase):
         out = r.stdout.decode()
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("siboot runs in a-Shell or a-Shell mini", out)
-        self.assertIn("curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/main/ashell/install.sh | sh", out)
+        self.assertIn("curl -fsSL https://raw.githubusercontent.com/FrizzleM/siboot/%s/ashell/install.sh | sh"
+                      % siboot.BRANCH, out)
         self.assertEqual(os.listdir(os.path.join(home, "Documents")), [], "nothing is written")
+
+    def test_a_release_is_published_from_main(self):
+        """A version in the works ("2.6.0-wip") installs and updates from a
+        branch of its own, a release from main: install.sh and `siboot update`
+        from the same one."""
+        with open(build.INSTALL, encoding="utf-8") as f:
+            branch = re.search(r"^BRANCH=(\S+)$", f.read(), re.M).group(1)
+        self.assertEqual(branch, siboot.BRANCH)
+        self.assertEqual(branch == "main", "-" not in siboot.VERSION, (branch, siboot.VERSION))
 
     def test_only_what_a_shell_runs(self):
         """No heredoc (cat, an a-Shell command, read the terminal instead and

@@ -1,5 +1,5 @@
-"""siboot's page, in a-Shell's own browser: siboot serves it on this iPhone's
-loopback and opens it there (main.py).
+"""siboot's page: siboot serves it on this iPhone's loopback and shows it full
+screen over a-Shell (bridge.py), or in a-Shell's own browser (main.py).
 
 The page reads siboot's state (`api/state`), sends what's tapped
 (`api/action`), uploads an IPA picked from Files (`api/upload`), and reads
@@ -24,9 +24,9 @@ iOS takes a suspended app's sockets: a listener that stops answering is made
 again on the same port (`Web.watch`, BariStore's), and the page, which keeps
 polling, goes on by itself.
 
-a-Shell's browser opens no other app and offers no share sheet or
-clipboard to the page: siboot does those for it (`openurl`, the Files
-app's siboot folder, `pbcopy`; ashell.py)."""
+Neither view opens another app or offers the page a clipboard, and a-Shell's
+browser has no share sheet: siboot does those for it (`openurl`, `pbcopy`,
+the Files app's siboot folder; ashell.py)."""
 
 import base64
 import binascii
@@ -38,9 +38,10 @@ import threading
 import time
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 
 from . import app as app_mod
-from . import ashell, catalog, state
+from . import ashell, bridge as bridge_mod, catalog, devportal, state
 from .apple import anisette
 from .device import wireguard
 from .log import line as log
@@ -60,12 +61,18 @@ PIECE = 4 << 20
 OPENABLE = ("sideinstaller://", "sidestore://", "livecontainer://", "altstore-classic://", "shortcuts://",
             "https://")
 # What the page may save in the Files app's siboot folder.
-SAVABLE = (".plist", ".p12")
+SAVABLE = (".plist", ".p12", ".mobileprovision", ".json")
 
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+
+    def server_bind(self):
+        # Not HTTPServer's: that one looks this address's name up, which siboot has no use for, and a DNS that doesn't
+        # answer would hold the page back (20 s, in the simulator).
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
     def handle_error(self, request, client_address):
         # a-Shell's browser drops a request it no longer needs (a poll cut
@@ -209,6 +216,7 @@ class Handler(BaseHTTPRequestHandler):
         web = self.server.web
         app = web.app
         if route == "/":
+            web.heard(shown=False)
             return self._send(200, page(), "text/html; charset=utf-8")
         if route.startswith("/assets/"):
             name = route[len("/assets/"):].removesuffix(".png")
@@ -230,9 +238,13 @@ class Handler(BaseHTTPRequestHandler):
                 app.note_failure("certs", "Use SideStore's certificate", app_mod.BUSY)
             return self._send(200, CERTIFICATE_PAGE % (ashell.app_name(), web.key), "text/html; charset=utf-8")
         if route == "/api/state":
+            # `hidden`: the page isn't shown. `command`: a command follows a task (main.follow), not the page.
+            if query != "command":
+                web.heard(shown=query != "hidden")
             return self._json(app.snapshot())
         if route == "/api/ping":
-            return self._json({"siboot": True, "boot": app_mod.boot_id(), "busy": app.busy()})
+            return self._json({"siboot": True, "boot": app_mod.boot_id(), "busy": app.busy(), "front": web.front(),
+                               "pid": os.getpid()})
         if route == "/api/log":
             text = state.read_text("siboot.log")
             return self._send(200, "".join(l + "\n" for l in text.splitlines()[-400:]), "text/plain; charset=utf-8")
@@ -315,12 +327,21 @@ class Handler(BaseHTTPRequestHandler):
 class Web:
     """The page's server at 127.0.0.1:`port`, under `key`."""
 
-    every, late = 3, 8      # watch: seconds between checks; a check this late means a-Shell was stopped
+    tick, gap = 0.25, 2.0   # watch: s between looks; a look this late means iOS stopped a-Shell meanwhile
+    every = 3               # watch: s between asks of its own address
+    silent = 12             # watch: the page in siboot's own view asks at least this often, or it's gone
+    back = 1.5              # watch: and this soon after a stop
+    tries = 3               # watch: times it's loaded again before a-Shell's browser is used instead
+    shown = 3               # front: a page that's shown asks at least every 1.5 s
 
-    def __init__(self, app, port, key, on_quit):
+    def __init__(self, app, port, key, on_quit, bridge=None):
         self.app, self.port, self.key, self.quit = app, port, key, on_quit
+        self.bridge = bridge or bridge_mod.Bridge()
         self.server = None
         self.stopped = threading.Event()
+        self.guard = threading.Lock()   # the listener is made again (watch) or closed (stop), never both
+        self.asked_at = self.shown_at = 0.0     # when the page last asked, and last while it was shown
+        self.due, self.revived = 0.0, 0         # watch: when it has to have asked again; times it was loaded again
 
     def start(self):
         """Raises OSError when the port can't be taken."""
@@ -330,53 +351,121 @@ class Web:
                          name="web").start()
 
     def stop(self):
+        """Closes the listener for good: `watch` makes none after it, which
+        would keep the next build off the port."""
         self.stopped.set()
-        if self.server is not None:
-            self.server.shutdown()
-            self.server.server_close()
+        with self.guard:
+            if self.server is not None:
+                self.server.shutdown()
+                self.server.server_close()
 
-    def answers(self):
+    def url(self):
+        return "http://127.0.0.1:%d/%s/" % (self.port, self.key)
+
+    def heard(self, shown):
+        """The page asked for something; `shown`: it's in front."""
+        self.asked_at = time.time()
+        if shown:
+            self.shown_at = self.asked_at
+
+    def front(self):
+        """Whether the page is shown, so a-Shell is in front and goes on
+        running (main.task_taker)."""
+        return time.time() - self.shown_at < self.shown and self.shown_at > self.app.hidden_at
+
+    def answers(self, timeout=3):
         try:
-            with socket.create_connection(("127.0.0.1", self.port), timeout=3) as s:
+            with socket.create_connection(("127.0.0.1", self.port), timeout=timeout) as s:
                 s.sendall(("GET /%s/api/ping HTTP/1.0\r\nHost: 127.0.0.1:%d\r\n\r\n" % (self.key, self.port)).encode())
                 return s.recv(16).startswith(b"HTTP/1.0 200")
         except OSError:
             return False
 
     def watch(self):
-        """Asks its own address every 3 s; two misses in a row make the
-        listener again (iOS takes a suspended app's sockets). Gaps from a
-        stopped a-Shell don't count."""
+        """Keeps the page's address answering, and the page in siboot's own
+        view alive.
+
+        Four times a second it looks at the clock: a look that comes late by
+        far means iOS stopped a-Shell meanwhile, and may have taken the
+        listener. It's asked at once then, and made again before the page
+        gives up (BariStore's). Otherwise it's asked every 3 s, and two
+        misses in a row make it again.
+
+        siboot's own view has no reload button, and a page whose process iOS
+        ended to free memory can stay blank there, which nothing tells siboot.
+        So a page that asks nothing for 12 s, or for 1.5 s after a stop, is
+        loaded again (`revive`)."""
         misses, last = 0, time.time()
-        while not self.stopped.wait(self.every):
-            if time.time() - last > self.late:
-                misses = 0          # late by far: a-Shell was stopped; judge from now on
-            answered = self.answers()
-            last = time.time()      # after the check: one that hung is not a gap
-            if answered:
-                misses = 0
-                continue
-            misses += 1
-            log("web: the page's address didn't answer (%d)" % misses)
-            if misses >= 2:
-                log("web: making the page's listener again")
+        asked, heard, self.due = last, 0.0, last + self.silent
+        while not self.stopped.wait(self.tick):
+            now = time.time()
+            if now - last > self.gap:
+                if not self.answers(timeout=0.5):
+                    self.make_again()
+                misses, asked, heard = 0, time.time(), last
+                self.due = asked + self.back
+            elif now - asked >= self.every:
+                if self.answers():
+                    misses = 0
+                else:
+                    misses += 1
+                    log("web: the page's address didn't answer (%d)" % misses)
+                    if misses >= 2:
+                        self.make_again()
+                        misses = 0
+                asked = time.time()
+            if self.asked_at > heard:
+                heard, self.revived = self.asked_at, 0
+                self.due = heard + self.silent
+            elif time.time() >= self.due:
+                self.revive()
+            last = time.time()      # after the checks: one that hung isn't a stop
+
+    def revive(self):
+        """The page asks for nothing. That's as it should be behind another
+        app, and in a-Shell's browser, which loads it again itself. In
+        siboot's own view, in front, it's loaded again, and when that doesn't
+        help, a-Shell's browser shows it instead."""
+        if not self.bridge.shown() or not self.bridge.in_front():
+            self.due = time.time() + self.every
+            return
+        self.due = time.time() + self.silent
+        self.revived += 1
+        if self.revived <= self.tries:
+            log("web: the page asks for nothing; loading it again")
+            self.bridge.reload(self.url())
+        else:
+            log("web: the page still asks for nothing; in a-Shell's browser instead")
+            self.bridge.stop()
+            ashell.show_page(self.url())
+
+    def make_again(self):
+        with self.guard:
+            if self.stopped.is_set():
+                return
+            log("web: making the page's listener again")
+            try:
+                self.server.shutdown()
+                self.server.server_close()
+            except OSError:
+                pass
+            for _ in range(20):
                 try:
-                    self.server.shutdown()
-                    self.server.server_close()
+                    self.start()
+                    return
                 except OSError:
-                    pass
-                for _ in range(20):
-                    try:
-                        self.start()
-                        break
-                    except OSError:
-                        time.sleep(0.5)
-                misses = 0
+                    if self.stopped.wait(0.5):
+                        return
 
 
 def _s(r, k):
     v = r.get(k)
     return v if isinstance(v, str) else ""
+
+
+def _strings(r, k):
+    v = r.get(k)
+    return [s for s in v if isinstance(s, str)] if isinstance(v, list) else []
 
 
 def _index(r, k):
@@ -405,8 +494,9 @@ def action(app, r, web):
     if a not in ("answer", "check"):
         log("page: %s" % a)
     ok = {"ok": True}
-    # `auto`: the page's own load as a tool's page opens, not a tap.
-    task = lambda tool, title, job: reply(app.spawn_task(tool, title, job, quiet=r.get("auto") is True))
+    # `auto`: the page's own load as a tool's page opens, not a tap. `alone`: a Shortcut's command (main.run_there).
+    task = lambda tool, title, job: reply(app.spawn_task(tool, title, job, quiet=r.get("auto") is True,
+                                                         alone=r.get("alone") is True))
     try:
         if a == "choose":
             app.choose_build(catalog.from_key(_s(r, "build")) or catalog.SIDEINSTALLER,
@@ -473,9 +563,7 @@ def action(app, r, web):
         if a == "app_ids":
             return task("entitlements", "Reading the App IDs", lambda x: x.load_app_ids())
         if a == "capabilities":
-            app_id = _s(r, "app_id")
-            caps = [c for c in r.get("capabilities") or [] if isinstance(c, str)] \
-                if isinstance(r.get("capabilities"), list) else []
+            app_id, caps = _s(r, "app_id"), _strings(r, "capabilities")
             return task("entitlements", "Asking Apple", lambda x: x.add_capabilities(app_id, caps))
         if a == "jit_apps":
             return task("jit", "Reading the apps", lambda x: x.load_jit_apps())
@@ -486,6 +574,16 @@ def action(app, r, web):
             if r.get("lc") is True:
                 return task("jit", "JIT for %s" % name, lambda x: x.enable_jit_lc(bid, script))
             return task("jit", "JIT for %s" % name, lambda x: x.enable_jit(bid, name, script))
+        if a == "portal":
+            return task("portal", "Reading the developer portal", lambda x: x.developer.load())
+        if a in devportal.CHANGES:
+            title, fields = devportal.CHANGES[a]
+            sent = [_strings(r, k) if k == "groups" else _s(r, k) for k in fields]
+            return task("portal", title, lambda x: x.developer.change(a, *sent))
+        if a == "app_profile":
+            return {"ok": True, "file": app.developer.app_profile(_s(r, "id"))}
+        if a == "profile":
+            return {"ok": True, "file": app.developer.profile(_s(r, "id"))}
         if a == "settings":
             # Tools › JIT's script per app, Settings' switch and colors (state.settings).
             state.save_settings(r.get("settings") if isinstance(r.get("settings"), dict) else {})
@@ -516,6 +614,16 @@ def action(app, r, web):
         if a == "anisette":
             anisette.choose(_s(r, "url"))
             return ok
+        if a == "anisette_client":
+            return {"ok": True, "message": app.set_anisette_client(r.get("fields") if isinstance(r.get("fields"), dict)
+                                                                   else {})}
+        if a == "anisette_server_info":
+            return dict(app.anisette_server_info(), ok=True)
+        if a == "anisette_import":
+            return {"ok": True, "fields": anisette.read_config(_decoded(_s(r, "data")))}
+        if a == "anisette_export":
+            return {"ok": True, "file": {"name": "anisette-config.json",
+                                         "data": base64.b64encode(anisette.config_file()).decode()}}
         if a == "delete_download":
             catalog.delete_kept(_s(r, "file"))
             return ok
@@ -558,16 +666,20 @@ def action(app, r, web):
         return {"ok": False, "message": app_mod.words(e)}
 
 
+def _decoded(data):
+    try:
+        return base64.b64decode(data, validate=True)
+    except (binascii.Error, ValueError):
+        raise app_mod.Failure("The file wasn't received whole.")
+
+
 def save_file(name, data):
     """A file the page can't hand over (a-Shell's browser has no share sheet):
     saved where the Files app shows it."""
     name = os.path.basename(name)
     if not name.endswith(SAVABLE) or name.startswith("."):
         raise app_mod.Failure("Not a file siboot exports.")
-    try:
-        content = base64.b64decode(data, validate=True)
-    except (binascii.Error, ValueError):
-        raise app_mod.Failure("The file wasn't received whole.")
+    content = _decoded(data)
     with open(os.path.join(state.exports(), name), "wb") as f:
         f.write(content)
     return "Saved in Files: On My iPhone › %s › siboot › %s" % (ashell.app_name(), name)

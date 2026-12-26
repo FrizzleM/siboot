@@ -11,18 +11,20 @@
 <title>siboot</title>
 <!--
   siboot's app, served by siboot itself on this iPhone's loopback (web.py)
-  while it runs in a-Shell, and shown in a-Shell's own browser:
+  while it runs in a-Shell, and shown full screen in a view of siboot's own
+  (bridge.py), or in a-Shell's browser where that can't be:
   SideInstaller's Install, My apps, Tools and About tabs and its Settings, in
   SideInstaller's design (Theme.swift in FrizzleM/SideInstaller). It polls
   api/state, sends taps to api/action, uploads an IPA to api/upload and reads
   api/log. What it shows from siboot is set as text, never parsed as markup.
 
-  a-Shell's browser opens no other app and has no share sheet or clipboard
-  for the page: siboot opens links (`open_url`), saves files in the Files
-  app (`save_file`) and copies (`copy`) for it. iOS stops a-Shell when it
-  isn't in front unless it plays something: while pairing waits for Settings
-  (and SideStore for its certificate), a Picture in Picture of a canvas keeps
-  it running and shows the code (BariStore's way).
+  Neither view opens another app or has a clipboard for the page, so siboot
+  opens links (`open_url`) and copies (`copy`) for it; a-Shell's browser has
+  no share sheet either, so there siboot saves its files in the Files app
+  (`save_file`). iOS stops a-Shell when it isn't in front unless it plays
+  something: while pairing waits for Settings (and SideStore for its
+  certificate), a Picture in Picture of a canvas keeps it running and shows
+  the code (BariStore's way).
 
   Each state is drawn anew and patched into the page (`morph`), so elements
   that stay keep their place and their transitions; new ones fade in, gone
@@ -53,6 +55,10 @@ body {
   -webkit-font-smoothing: antialiased; -webkit-tap-highlight-color: transparent;
 }
 body.locked { overflow: hidden; }
+/* Full screen, the page scrolls up under the status bar: it blurs there (iOS 26 and later do it themselves). */
+body::before { content: ""; position: fixed; top: 0; left: 0; right: 0; height: env(safe-area-inset-top); z-index: 10;
+               pointer-events: none; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+               -webkit-mask: linear-gradient(#000 60%, transparent); mask: linear-gradient(#000 60%, transparent); }
 button, input { font: inherit; color: inherit; }
 button { cursor: pointer; -webkit-user-select: none; user-select: none; }
 p { margin: 0; }
@@ -125,6 +131,8 @@ a { color: var(--accent); text-decoration: none; }
 .field:disabled { opacity: .5; }
 .input { font-size: 17px; outline: none; -webkit-appearance: none; appearance: none; }
 .input::placeholder { color: var(--muted); }
+.field select { flex: 1; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 17px; outline: none;
+                -webkit-appearance: none; appearance: none; }
 .input:focus { border-color: rgb(var(--accent-c) / .55); background: rgb(var(--ice-c) / .1); }
 .appicon { width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--hairline); flex: none;
            object-fit: cover; background: var(--raised); }
@@ -199,6 +207,9 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--hairline); }
 .linkrow { display: flex; gap: 8px; }
 .linkrow .input { flex: 1; min-width: 0; }
+.labeled { display: flex; flex-direction: column; gap: 6px; }
+.labeled > span { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 12px; }
+textarea.input { display: block; resize: none; font-family: inherit; line-height: 1.35; }
 .error { color: var(--negative); font-size: 15px; overflow-wrap: anywhere; }
 .footer { text-align: center; color: var(--muted); font-size: 12px; padding-top: 8px; }
 .req { display: flex; gap: 12px; align-items: flex-start; }
@@ -265,6 +276,10 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 #tabbar button .icon { width: 25px; height: 25px; transition: transform .35s var(--ease); }
 #tabbar button.on { color: var(--accent); }
 #tabbar button:active .icon { transform: scale(.88); }
+/* What's typed in stays clear of the edges (`keepInSight`). On an iPhone the tab bar goes while typing: siboot's view
+   ends at the keyboard, and it would sit on it. */
+input, textarea { scroll-margin: 88px 0 20px; }
+@media (max-height: 600px) { body.typing #tabbar { display: none; } }
 
 /* Popups: the backdrop fades; a popup rises in, sinks out, and one that
    replaces another crosses over it in the same place. */
@@ -318,11 +333,16 @@ ul.notes { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 13
          background: var(--page); border-radius: 14px 14px 0 0; border-top: 1px solid var(--hairline);
          overscroll-behavior: contain; transform: translateY(100%); transition: transform .45s var(--ease); }
 #sheet.show .sheet { transform: none; }
+#sheet.now, #sheet.now .sheet { transition: none; }
 .sheet-bar { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
              padding: 14px 20px; background: rgb(5 11 24 / .9); border-bottom: 1px solid var(--hairline);
              -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
 .sheet-bar h2 { margin: 0; font-size: 17px; font-weight: 600; }
 .sheet-bar .linkish { justify-self: end; font-size: 17px; font-weight: 600; }
+.sheet-bar button { margin: -10px 0; padding: 10px 0; }
+.sheet-bar .back { justify-self: start; }
+.sheet-body.push { animation: push-in .45s var(--ease) both; }
+.sheet-body.pop { animation: pop-in .45s var(--ease) both; }
 .sheet-body { max-width: 600px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px;
               padding: 20px 20px calc(env(safe-area-inset-bottom) + 28px); }
 
@@ -368,6 +388,7 @@ input[type=color]::-webkit-color-swatch { border: 1px solid var(--hairline2); bo
   #view.enter > .slot, #view.enter .tool-tile, .center { animation-name: fade !important; animation-delay: 0s !important; }
   .popup { animation-name: fade; }
   .sheet { transition: none; }
+  .sheet-body { animation-name: fade !important; }
   .spinner { animation-duration: 2.4s; }
   .bar.indet > div { animation: none; width: 100%; opacity: .4; }
 }
@@ -435,6 +456,7 @@ const ICONS = {
   close: 'M6.5 6.5l11 11M17.5 6.5l-11 11',
   refresh: 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4.5v4.5H15',
   file: 'M7 3.5h7l4.5 4.5v12.5H7zM14 3.5V8h4.5',
+  shared: 'M9 9h10.5v10.5H9zM15 9V4.5H4.5V15H9',
   link: 'M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1',
   share: 'M12 14.5V3.5M7.5 7.5 12 3l4.5 4.5M5 11.5V19a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19v-7.5',
   power: 'M12 3.5v8M7.1 6.3a7.5 7.5 0 1 0 9.8 0',
@@ -850,7 +872,7 @@ const ui = {
   link: '', sourceUrl: '', anisetteUrl: '',
   caps: new Set(RECOMMENDED), appId: null, versionsAsked: null,
   log: null, local: null, localId: 0, upload: null, runPopup: false, loaded: {}, importing: false, backupFor: 0,
-  search: {}, history: null, unsaved: null,
+  search: {}, history: null, unsaved: null, page: '', groups: null, draft: {}, client: null, asking: false, slid: false,
 };
 
 // How siboot gets to this iPhone, in the words every place uses (SideInstaller's ConnectionHelp): with a pairing file
@@ -882,7 +904,8 @@ async function poll() {
   if (quit) return render();
   const since = actions, calm = acting === 0;
   try {
-    const r = await fetch('api/state', {cache: 'no-store'});
+    // Whether the page is shown: siboot knows by it that a-Shell is in front (web.py, `front`).
+    const r = await fetch('api/state' + (document.hidden ? '?hidden' : ''), {cache: 'no-store'});
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const next = await r.json();
     lost = 0;
@@ -953,7 +976,7 @@ function repaint() {
   requestAnimationFrame(() => requestAnimationFrame(() => { r.style.transform = ''; }));
 }
 
-/** Hands a link to iOS through siboot (a-Shell's browser opens no other app itself). */
+/** Hands a link to iOS through siboot (the view the page is in opens no other app itself). */
 async function openLink(url) {
   const j = await act('open_url', {url}, true);
   if (!j.ok) toast(j.message || 'It didn’t open. Is the app installed, and trusted in Settings › General › VPN & Device Management?', true);
@@ -1115,10 +1138,12 @@ function track(old, next) {
   if (old.apps && !next.apps) { delete ui.loaded.myapps; delete ui.loaded['tools/apps']; }
   if (old.certs && !next.certs) delete ui.loaded['tools/certs'];
   if (old.app_ids && !next.app_ids) delete ui.loaded['tools/entitlements'];
+  if (old.portal && !next.portal) delete ui.loaded.portal;
   if (next.run.running) ui.runPopup = false;
   else if (old.run.running && (next.run.error ? !cancelled(next.run.error) : stepsLeft(next.run.done))) ui.runPopup = true;
   const t = old.task, n = next.task;
   if (t && t.running && n && !n.running && n.tool === t.tool && !toolShown(n.tool)) toast(n.error || n.result, !!n.error);
+  if (n && n.tool === 'portal' && !n.running && !n.error) ui.draft = {};
   if (ui.local && ui.local.loopback && ui.local.closeWhenOn && next.device.vpn === true) {
     ui.local = null;
     toast('Loopback is on' + (next.device.via ? ' · ' + next.device.via : '') + '.');
@@ -1127,8 +1152,8 @@ function track(old, next) {
 
 function toolShown(tool) {
   const r = ui.route;
-  if (tool === 'settings') return ui.settings;
-  if (tool === 'about') return ui.settings || r === 'about';
+  if (ui.settings) return tool === 'portal' ? ui.page.startsWith('portal') : !ui.page && (tool === 'settings' || tool === 'about');
+  if (tool === 'about') return r === 'about';
   if (tool === 'install') return r === 'install' || r.startsWith('tools/sources');
   if (tool === 'apps') return r === 'myapps' || r === 'tools/apps';
   return r === 'tools/' + tool;
@@ -1147,9 +1172,16 @@ function toast(text, bad) {
 
 // ------------------------------------------------------------------ routes
 
+/** Settings and its own pages are routes too (#settings/…), over the tab they were opened from: a swipe from the edge
+ *  goes back in them. */
+const SETTINGS = /^settings(\/(anisette|portal(\/(app_ids(\/\w+)?|profiles|groups|devices))?))?$/;
+
 function readHash() {
   let r = decodeURIComponent(location.hash.slice(1)) || 'install';
   if (r === 'certs') r = 'tools/certs';
+  ui.settings = SETTINGS.test(r);
+  ui.page = ui.settings ? r.slice('settings/'.length) : '';
+  if (ui.settings) return;
   const ok = ['install', 'myapps', 'tools', 'about'].includes(r) || TOOLS.some(t => r === 'tools/' + t.id)
              || r.startsWith('tools/sources/');
   ui.route = ok ? r : 'install';
@@ -1159,7 +1191,12 @@ function go(route) {
   if (decodeURIComponent(location.hash.slice(1)) !== route) location.hash = route;
   else { readHash(); render(); }
 }
-window.addEventListener('hashchange', () => { readHash(); render(); });
+for (const ev of ['hashchange', 'popstate']) window.addEventListener(ev, e => {
+  ui.slid = e.hasUAVisualTransition === true;       // a swipe from the edge: iOS slid the page in already
+  if (ui.local && ui.local.at !== location.hash) ui.local = null;           // a popup goes with the page it's on
+  readHash(); render();
+  ui.slid = false;
+});
 
 /** How a page comes in: deeper slides in from the right, back from the left. */
 function direction(from, to) {
@@ -1178,7 +1215,7 @@ function skeleton(names, dir) {
   for (const k of Object.keys(slots)) delete slots[k];
   view.replaceChildren(...names.map((n, i) => (slots[n] = h('div', {class: 'slot', style: '--i:' + i}))));
   view.className = '';
-  if (!reduced || dir) {
+  if (!ui.slid && (!reduced || dir)) {
     view.getBoundingClientRect();
     view.className = 'enter ' + dir;
     clearTimeout(view._t);
@@ -1271,6 +1308,7 @@ function autoload(r) {
   const a = S.account, near = S.device.paired && !['network', 'loopback', 'failed'].includes(S.device.reach);
   // `auto`: not a tap, so on mobile data alone it doesn't ask for Mobile Data Mode (and isn't run).
   const load = (action, when) => { if (when) { ui.loaded[r] = true; act(action, {auto: true}, true); } };
+  if (r === 'portal') load('portal', S.portal == null && a.email);
   if (r === 'myapps' || r === 'tools/apps') load('apps', S.apps == null && near);
   if (r === 'tools/jit') load('jit_apps', S.jit_apps == null && near);
   if (r === 'tools/pairing') load('targets', S.targets == null && near);
@@ -1281,7 +1319,7 @@ function autoload(r) {
 function topBar(backLabel, backRoute) {
   return h('div', {class: 'topbar'},
     backLabel ? h('button', {class: 'back', type: 'button', onclick: () => go(backRoute)}, icon('back'), backLabel) : h('span'),
-    h('button', {class: 'round', type: 'button', 'aria-label': 'Settings', onclick: openSettings}, icon('gear')));
+    h('button', {class: 'round', type: 'button', 'aria-label': 'Settings', onclick: () => openSettings()}, icon('gear')));
 }
 
 // ---------------------------------------------------------------- tab bar
@@ -1520,11 +1558,29 @@ function myAppsHeader() {
   return brand('AppsLogo', 'My apps', dot && [dot, refreshShortcut()]);
 }
 
-/** Under the count: a shortcut that runs siboot refresh on a schedule (opens in Shortcuts through iOS). */
+/** Under the count: how to have Shortcuts run siboot refresh on a schedule. */
 function refreshShortcut() {
-  const url = 'https://www.icloud.com/shortcuts/c4c9b418d575498ab65a0077354e41d0';
-  return h('p', {class: 'note'}, 'You can automate the refresh with ',
-    h('a', {href: url, onclick: e => { e.preventDefault(); openLink(url); }}, 'this shortcut'));
+  return h('p', {class: 'note'}, 'Shortcuts can ',
+    h('button', {class: 'linkish', type: 'button', onclick: shortcutLocal}, 'refresh them every day'));
+}
+
+/** The shortcut, step by step. Execute Command stops after 10 seconds unless it opens a-Shell, which is too short
+ *  for a refresh; Execute Long Command, new in iOS 27, waits for it. */
+function shortcutLocal() {
+  const command = 'siboot refresh', b = text => h('b', null, text);
+  const long = !S.this_ios || parseInt(S.this_ios, 10) >= 27;
+  localPopup({build: () => popup({icon: 'refresh', title: 'Refresh every day', body: [
+    h('p', {class: 'msg'}, 'Make this shortcut once, in the Shortcuts app.'),
+    steps([!S.device.direct && ['Add ', b('Set VPN'), ': Connect to Loopback.'],
+           long ? ['Add ' + APP() + '’s ', b('Execute Long Command'), ', and paste ', b(command), '.']
+                : ['Add ' + APP() + '’s ', b('Execute Command'), ', paste ', b(command), ', and set ',
+                   b('Open the app to execute the commands?'), ' to yes.'],
+           ['Add ', b('Show Notification'), ' with its result.'],
+           ['In Automation, add ', b('Time of Day'), ', Daily, Run Immediately, and pick the shortcut.']].filter(Boolean)),
+    notes([long ? 'Not Execute Command: Shortcuts stops that one after 10 seconds and says “The operation took too long to complete”.'
+                : 'It opens ' + APP() + ', so the iPhone has to be unlocked then. Without that, Shortcuts stops it after 10 seconds.'])],
+    actions: [primary('Copy ' + command, () => copyText(command), {icon: 'file'}),
+              secondary('Open Shortcuts', () => openLink('shortcuts://'), {icon: 'out'}), secondary('Close', closeLocal)]})});
 }
 
 /** An app's own art when it's one of siboot's, its source's icon when it came from one. */
@@ -1776,15 +1832,15 @@ function jitScriptPick(a, key = a.bundle_id) {
 }
 /** A long list of apps can be searched, by name or bundle ID (SideInstaller 2.7.0): from this many on. */
 const SEARCHABLE = 8;
-const searchField = (key, list) => list && list.length >= SEARCHABLE && textInput(key, {
-  type: 'search', value: ui.search[key] || '', placeholder: 'Search by name or bundle ID',
-  'aria-label': 'Search by name or bundle ID', enterkeyhint: 'search',
+const searchField = (key, list, by = 'name or bundle ID') => list && list.length >= SEARCHABLE && textInput(key, {
+  type: 'search', value: ui.search[key] || '', placeholder: 'Search by ' + by,
+  'aria-label': 'Search by ' + by, enterkeyhint: 'search',
   oninput: e => { ui.search[key] = e.target.value; render(); },
   onkeydown: e => { if (e.key === 'Enter') e.target.blur(); }});
-/** The rows of the apps the search leaves. */
-function foundRows(key, list, row) {
+/** The rows of the apps the search leaves (`other`: what they're found by besides their name). */
+function foundRows(key, list, row, other = 'bundle_id') {
   const said = list.length >= SEARCHABLE ? (ui.search[key] || '').trim() : '', q = said.toLowerCase();
-  const left = q ? list.filter(a => a.name.toLowerCase().includes(q) || a.bundle_id.toLowerCase().includes(q)) : list;
+  const left = q ? list.filter(a => a.name.toLowerCase().includes(q) || a[other].toLowerCase().includes(q)) : list;
   return left.length ? h('div', {class: 'rows'}, left.map(row)) : meta('Nothing found for “' + said + '”.');
 }
 
@@ -1950,7 +2006,7 @@ function aboutBody() {
   return [
     card(h('p', null, 'siboot installs SideInstaller, SideStore, LiveContainer, Madeira, AltStore or any IPA on this iPhone, ' +
                       'with no computer, and has SideInstaller’s tools.'),
-      meta('It runs in ' + APP() + ' and shows this page in its browser. Keep ' + APP() + ' open while siboot works: iOS stops ' +
+      meta('It runs in ' + APP() + '. Keep ' + APP() + ' open while siboot works: iOS stops ' +
            'it in the background. While you pair, a Picture in Picture keeps it running. ' +
            'Side by Side and Location spoofing are only in SideInstaller.')),
     card(sectionTitle('about', 'siboot ' + S.version), taskBox('about'),
@@ -1967,20 +2023,56 @@ function aboutBody() {
 
 // ----------------------------------------------------------------- Settings
 
-function openSettings() { ui.settings = true; render(); }
-function closeSettings() { ui.settings = false; render(); }
+/** Settings, or one of its pages, a step deeper in the history. `sheet` counts the steps, which Done takes back. */
+function openSettings(page = '') {
+  const deep = (ui.settings && history.state && history.state.sheet) || 0;
+  history.pushState({sheet: deep + 1}, '', '#settings' + (page && '/' + page));
+  readHash(); render();
+}
+function closeSettings() {
+  const deep = history.state && history.state.sheet;
+  ui.settings = false;
+  render();
+  if (deep) history.go(-deep); else location.replace('#' + ui.route);
+}
+function upInSettings() {
+  if (history.state && history.state.sheet > 1) return history.back();
+  const up = ('settings/' + ui.page).split('/').slice(0, -1).join('/');
+  history.replaceState(history.state, '', '#' + up);
+  readHash(); render();
+}
+
+/** One of Settings' pages: its title, the short name of the one it goes back to, what it's drawn from and how. */
+function settingsPage() {
+  const [page, part, id] = ui.page.split('/');
+  if (page === 'portal') {
+    const of = [S.account, S.portal, S.app_ids, S.certs, S.device.udid, S.device.name, taskFor('portal'), busy(), ui.search, ui.groups];
+    if (!part) return {title: 'Developer portal', back: 'Settings', of, body: portalBody};
+    if (id) return {title: (appId(id) || {name: 'App ID'}).name, back: 'App IDs', of, body: () => appIdBody(id)};
+    return {title: PORTAL[part].title, back: 'Portal', of, body: () => portalList(part)};
+  }
+  if (page === 'anisette') {
+    return {title: 'Client config', back: 'Settings', body: clientBody,
+            of: [S.settings.anisette_client, ui.client, ui.asking, ui.importing, S.account.email, busy()]};
+  }
+  const wg = S.loopback.wireguard;
+  return {title: 'Settings', body: settingsBody, of: [S.account, S.anisette, S.anisette_servers, S.device, S.downloads,
+    S.settings, ui.log, taskFor('settings'), taskFor('about'), S.version, busy(), wg && wg.error]};
+}
 
 let sheetOpen = false;
+const sheetAt = {};    // how far each of Settings' pages was scrolled when a deeper one came
 function drawSheet() {
   const el = document.getElementById('sheet');
   const show = ui.settings && !!S;
   document.body.classList.toggle('locked', show);
+  if (show !== sheetOpen) el.classList.toggle('now', !!ui.slid);
   if (!show) {
     if (sheetOpen) {
       sheetOpen = false;
       el.classList.remove('show');
       clearTimeout(el._t);
-      el._t = setTimeout(() => { if (!sheetOpen) { el.replaceChildren(); el._body = null; } }, 500);
+      el._t = setTimeout(() => { if (!sheetOpen) { el.replaceChildren(); el._body = null; el._page = undefined; } }, 500);
     }
     return;
   }
@@ -1988,26 +2080,49 @@ function drawSheet() {
     sheetOpen = true;
     clearTimeout(el._t);
     if (!el._body) {
-      const body = h('div', {class: 'sheet-body'});
-      el.replaceChildren(h('div', {class: 'sheet', role: 'dialog', 'aria-label': 'Settings'},
-        h('div', {class: 'sheet-bar'}, h('span'), h('h2', null, 'Settings'),
-          h('button', {class: 'linkish', type: 'button', onclick: closeSettings}, 'Done')), body));
-      el._body = body;
+      el._bar = h('div', {class: 'sheet-bar'});
+      el._body = h('div', {class: 'sheet-body'});
+      el.replaceChildren(h('div', {class: 'sheet', role: 'dialog', 'aria-label': 'Settings'}, el._bar, el._body));
       el.onclick = e => { if (e.target === el) closeSettings(); };
     }
     el.getBoundingClientRect();
     el.classList.add('show');
   }
-  const wg = S.loopback.wireguard;
-  const sig = JSON.stringify([S.account, S.anisette, S.anisette_servers, S.device, S.downloads, S.settings, ui.log,
-                             taskFor('settings'), taskFor('about'), S.version, busy(), wg && wg.error]);
+  const box = el.firstChild, was = el._page;
+  if (was !== ui.page) {
+    const at = p => 'settings' + (p && '/' + p), dir = was === undefined || ui.slid ? '' : direction(at(was), at(ui.page));
+    if (was !== undefined) {
+      sheetAt[was] = box.scrollTop;
+      // What was done on the last page isn't said again on this one.
+      const done = taskFor('portal');
+      if (done && !done.running) { S.task = null; act('dismiss'); }
+    }
+    if (was && !ui.page.startsWith(was)) delete ui.search[was];
+    const body = h('div', {class: 'sheet-body ' + dir});
+    el._body.replaceWith(body);
+    el._body = body;
+    el._page = ui.page;
+  }
+  const page = settingsPage();
+  patch(el._bar, JSON.stringify([page.title, page.back]), () => [
+    page.back ? h('button', {class: 'back', type: 'button', onclick: upInSettings}, icon('back'), page.back) : h('span'),
+    h('h2', {class: 'ellipsis'}, page.title),
+    h('button', {class: 'linkish', type: 'button', onclick: closeSettings}, 'Done')]);
+  const sig = JSON.stringify(page.of);
   if (el._body._sig !== sig) {
     const at = el._body._sig === undefined ? null : measure(el._body);
-    patch(el._body, sig, settingsBody);
+    patch(el._body, sig, page.body);
     flip(at);
   }
+  if (was !== ui.page && was !== undefined) box.scrollTop = was.startsWith(ui.page) ? sheetAt[ui.page] || 0 : 0;
+  if (ui.page.startsWith('portal')) autoload('portal');
 }
 
+/** A row that opens a page, with what's there at its end. */
+const pageRow = (label, value, onclick, o = {}) => h('button', {class: 'row choice', type: 'button', 'data-k': o.key || label, onclick},
+  o.icon && icon(o.icon, 'accent'),
+  h('div', {class: 'grow text'}, h('div', {class: o.strong ? 'strong' : null}, label), o.note && h('div', {class: 'meta break'}, o.note)),
+  value != null && value !== '' && h('span', {class: 'meta'}, value), icon('chevron', 'muted'));
 const switchRow = (label, key) => h('label', {class: 'row', 'data-k': key}, h('span', {class: 'grow'}, label),
   h('input', {type: 'checkbox', class: 'switch', role: 'switch', checked: !!(S.settings || {})[key],
               onchange: e => saveSetting({[key]: e.target.checked})}));
@@ -2071,6 +2186,8 @@ function settingsBody() {
       a.email ? h('div', {class: 'rows'}, kv('Apple ID', a.email), kv('Team', a.team ? a.team_name + ' (' + a.team + ')' : ''),
                   kv('Type', a.free == null ? '' : a.free ? 'Free' : 'Paid'))
               : meta('Not signed in.'),
+      h('div', {class: 'rows'}, pageRow('Developer portal', null, () => openSettings('portal'),
+        {note: 'App IDs, profiles, certificates, app groups and devices'})),
       a.email && h('div', {class: 'btns'},
         a.team && secondary('Change team', () => act('forget_team'), {disabled: busy()}),
         secondary('Sign out', () => localPopup({title: 'Sign out?', ok: 'Sign out', danger: true,
@@ -2082,7 +2199,9 @@ function settingsBody() {
         custom && radio(hostOf(S.anisette), true, () => {})),
       h('div', {class: 'linkrow'}, textInput('anisette', {type: 'url', placeholder: 'Custom server URL', value: ui.anisetteUrl,
         inputmode: 'url', oninput: e => { ui.anisetteUrl = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') useAnisette(); }}),
-        secondary('Use', useAnisette))),
+        secondary('Use', useAnisette)),
+      h('div', {class: 'rows'}, pageRow('Client config', Object.keys(clientSaved()).length ? 'Custom' : 'Default',
+        () => openSettings('anisette'), {note: 'What siboot tells Apple it is'}))),
     card(sectionTitle('phone', 'iPhone'),
       h('div', {class: 'rows'},
         kv('Paired', d.paired ? d.name || d.imported || 'Yes' : 'No'),
@@ -2132,6 +2251,264 @@ function settingsBody() {
   ];
 }
 
+// ------------------------------------------------ Settings › Client config
+// What siboot reports to Apple of the device it signs in from (anisette.py's CLIENT_FIELDS): SideStore's fields, by the
+// names they have in its config file.
+
+/** Its cards: the fields of each, with what stands for an empty one where siboot has no fixed value of its own. */
+const CLIENT = [
+  ['person', 'Client', [['clientInfo', 'Client info'], ['userAgent', 'User agent']]],
+  ['phone', 'Device', [['customDeviceID', 'Device ID', 'Made by siboot'], ['customLocalUserID', 'Local user ID', 'Made by siboot'],
+    ['customSerialNumber', 'Serial number', 'Not sent'], ['customRoutingInfo', 'Routing info', 'The server’s']]],
+  ['sliders', 'Locale and Xcode', [['customLocale', 'Locale', 'en_US'], ['customTimeZone', 'Time zone', 'Not sent'],
+    ['customXcodeVersion', 'Xcode version']]],
+];
+const clientSaved = () => S.settings.anisette_client || {};
+/** What the fields hold: what's saved, until something is typed. */
+const clientNow = () => ui.client || clientSaved();
+const clientChanged = () => !!ui.client && Object.keys(S.anisette_fields).some(
+  k => (ui.client[k] || '').trim() !== (clientSaved()[k] || ''));
+
+function clientBody() {
+  const now = clientNow(), changed = clientChanged(), idle = !busy() && !ui.asking;
+  const field = ([key, label, empty]) => {
+    const [header, own] = S.anisette_fields[key], long = key === 'clientInfo' || key === 'userAgent';
+    return h('label', {class: 'labeled', 'data-k': key}, h('span', null, label, h('span', {class: 'meta'}, header)),
+      h(long ? 'textarea' : 'input', {class: 'field input', 'data-key': key, rows: key === 'clientInfo' ? 4 : 2, value: now[key] || '',
+        placeholder: own || empty, autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'done',
+        oninput: e => {
+          // One line, as a header is: a pasted one may not be.
+          if (e.target.value.includes('\n')) e.target.value = e.target.value.replace(/\s*\n\s*/g, ' ');
+          ui.client = Object.assign({}, clientNow(), {[key]: e.target.value});
+          render();
+        },
+        onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }}),
+      key === 'clientInfo' && (now[key] || '').includes('<macOS;') &&
+        h('span', {class: 'meta warning'}, 'Apple refuses “<macOS;…>”. Write “<Mac OS X;…>”.'));
+  };
+  return [
+    card(meta('What siboot tells Apple about the device it signs in from. An empty field is siboot’s own value; with others ' +
+              'Apple may refuse the sign-in.'),
+      h('div', {class: 'btns'},
+        secondary(ui.asking ? 'Asking…' : 'Use the server’s', askServer, {icon: 'install', disabled: !idle}),
+        fileButton('Import', importClient),
+        secondary('Export', async () => { const j = await act('anisette_export'); if (j.ok) offerFile(j.file); },
+                  {icon: 'share', disabled: changed})),
+      meta('The file is SideStore’s: either app reads the other’s.')),
+    CLIENT.map(([ic, title, fields]) => card(sectionTitle(ic, title), fields.map(field))),
+    h('div', {class: 'btns', 'data-k': 'save'},
+      primary('Save', () => saveClient(clientNow()), {disabled: !changed || !idle}),
+      changed && secondary('Discard', () => { ui.client = null; render(); }),
+      !changed && Object.keys(clientSaved()).length > 0 && secondary('Reset', () => localPopup({title: 'Reset the client config?',
+        ok: 'Reset', danger: true, message: 'siboot reports its own values again.', onok: () => saveClient({})}),
+        {danger: true, disabled: !idle})),
+  ];
+}
+async function saveClient(fields) {
+  const j = await act('anisette_client', {fields});
+  if (!j.ok) return;
+  const kept = {};
+  for (const [k, v] of Object.entries(fields)) if (v.trim()) kept[k] = v.trim();
+  S.settings = Object.assign({}, S.settings, {anisette_client: kept});    // until siboot's answer
+  ui.client = null;
+  toast(j.message);
+  render();
+}
+/** The client info and user agent the anisette server names, in their fields: nothing is saved yet. */
+async function askServer() {
+  ui.asking = true;
+  render();
+  const j = await act('anisette_server_info');
+  ui.asking = false;
+  if (j.ok) {
+    ui.client = Object.assign({}, clientNow(), j.fields);
+    toast('That’s what ' + j.server + ' says. Save to use it.');
+  }
+  render();
+}
+function importClient(file) {
+  if (file.size > 1 << 20) return toast(file.name + ' isn’t a client config.', true);
+  readFile(file, async data => {
+    const j = await act('anisette_import', {data});
+    if (!j.ok) return;
+    ui.client = j.fields;
+    toast('Read ' + file.name + '. Save to use it.');
+  });
+}
+
+// --------------------------------------------- Settings › Developer portal
+// As SideStore has it: what the team has at Apple, and changes to it (devportal.py). Certificates are Tools ›
+// Certificates'.
+
+const appId = id => (S.app_ids || []).find(a => a.id === id);
+const portalHas = part => part === 'app_ids' || part === 'certs' ? S[part] : S.portal && S.portal[part];
+const portalRefused = part => S.portal && S.portal.refused[part];
+
+function portalBody() {
+  const a = S.account, t = taskFor('portal'), known = !!S.portal;
+  const row = (part, label, ic, onclick) => pageRow(label, portalRefused(part) ? 'Refused' : portalHas(part) ? portalHas(part).length
+    : t && t.running ? '…' : '', onclick || (() => openSettings('portal/' + part)), {icon: ic});
+  return [
+    taskBox('portal'),
+    card(sectionTitle('person', a.team_name || 'Your team'),
+      a.email ? h('div', {class: 'rows'}, kv('Apple ID', a.email), kv('Team ID', a.team), kv('Type', a.free == null ? '' : a.free ? 'Free' : 'Paid'))
+              : meta('Sign in with your Apple ID to see what Apple has for your team, and change it.'),
+      h('div', {class: 'btns'},
+        a.email ? secondary(known ? 'Reload' : 'Load', () => act('portal'), {icon: 'refresh', disabled: busy()})
+                : primary('Sign in', () => act('portal'), {disabled: busy()}),
+        a.team && secondary('Change team', () => act('forget_team').then(j => { if (j.ok) act('portal'); }), {disabled: busy()}))),
+    card(h('div', {class: 'rows'}, row('app_ids', 'App IDs', 'apps'), row('profiles', 'Provisioning profiles', 'file'),
+      row('certs', 'Certificates', 'seal', () => go('tools/certs')), row('groups', 'App groups', 'shared'),
+      row('devices', 'Devices', 'phone'))),
+  ];
+}
+
+/** The portal's lists: what one is for, what adds to it, and its rows. */
+const PORTAL = {
+  app_ids: {
+    title: 'App IDs', none: 'No App IDs yet.', by: 'name or bundle ID', other: 'identifier',
+    about: () => S.account.free === false ? 'Each app signed for your team has one, by its bundle ID.'
+      : 'Each app signed for your team has one, by its bundle ID. A free Apple ID gets 10 in 7 days, and each expires after 7 days.' +
+        (S.portal && S.portal.left != null ? ' ' + S.portal.left + ' left now.' : ''),
+    add: ['Register an App ID', () => formPopup('app_id', {title: 'Register an App ID', ok: 'Register', fields: [
+      {placeholder: 'Name', autocapitalize: 'words', autocorrect: 'off', enterkeyhint: 'next'},
+      {placeholder: 'Bundle ID, like com.example.app', enterkeyhint: 'go'}],
+      send: (name, identifier) => act('add_app_id', {name, identifier})})],
+    row: a => { const e = expiry(a.expires); return pageRow(a.name, a.expires ? h('span', {class: e.tone}, e.text) : null,
+      () => openSettings('portal/app_ids/' + a.id), {key: a.id, note: a.identifier, strong: true}); },
+  },
+  profiles: {
+    title: 'Profiles', none: 'No provisioning profiles.', by: 'name or App ID', other: 'identifier',
+    about: () => 'What lets an app run on your team’s devices. siboot gets the one an app needs as it installs or refreshes it.',
+    more: list => list.length > 1 && secondary('Delete all', () => localPopup({title: 'Delete all ' + list.length + ' profiles?', ok: 'Delete all',
+      danger: true, message: 'Those made by hand too. Installed apps keep opening until they expire, and Apple makes siboot a new ' +
+      'profile at the next install or refresh.', onok: () => act('delete_profiles')}), {danger: true, disabled: busy()}),
+    row: p => { const e = expiry(p.expires, true); return pageRow(p.name, null, () => entryPopup('file', p.name, [kv('App ID', p.identifier),
+      kv('Made', p.managed ? 'By Apple, for Xcode' : 'By hand'), kv('Expires', p.expires ? fmtDate(p.expires) : ''), kv('UUID', p.uuid)], [
+      p.id && primary('Save the file', () => askFile('profile', {id: p.id}), {icon: 'share'}),
+      p.id && secondary('Delete', () => localPopup({title: 'Delete this profile?', ok: 'Delete', danger: true,
+        message: '“' + p.name + '” goes from Apple’s portal. Installed apps keep opening until they expire.',
+        onok: () => act('delete_profile', {id: p.id})}), {danger: true})]),
+      {key: p.id || p.uuid, strong: true, note: [p.identifier && p.identifier + ' · ', h('span', {class: e.tone}, e.text)]}); },
+  },
+  groups: {
+    title: 'App groups', none: 'No app groups yet.', by: 'name or identifier', other: 'identifier',
+    about: () => 'Apps in the same group share files. Which ones an app may use is set on its App ID.',
+    add: ['Add an app group', () => formPopup('group', {title: 'Add an app group', ok: 'Add', fields: [
+      {placeholder: 'Name', autocapitalize: 'words', autocorrect: 'off', enterkeyhint: 'next'},
+      {placeholder: 'group.com.example.app', value: 'group.', enterkeyhint: 'go'}],
+      send: (name, identifier) => act('add_group', {name, identifier})})],
+    row: g => pageRow(g.name, null, () => entryPopup('shared', g.name, [kv('Identifier', g.identifier), kv('ID', g.id)], [
+      secondary('Rename', () => renamePopup(g.name, name => act('rename_group', {id: g.id, name}))),
+      secondary('Copy the identifier', () => copyText(g.identifier)),
+      secondary('Delete', () => localPopup({title: 'Delete this app group?', ok: 'Delete', danger: true,
+        message: 'Apps that share files through “' + g.identifier + '” can’t once they’re signed again.',
+        onok: () => act('delete_group', {id: g.id})}), {danger: true})]),
+      {key: g.id, note: g.identifier, strong: true}),
+  },
+  devices: {
+    title: 'Devices', none: 'No devices yet. siboot registers this iPhone at its first install.', by: 'name or UDID', other: 'udid',
+    about: () => 'Apps signed for your team run on these.',
+    add: ['Register a device', () => {
+      const d = S.device, here = d.udid && !(portalHas('devices') || []).some(x => sameUdid(x.udid, d.udid));
+      formPopup('device', {title: 'Register a device', ok: 'Register', message: here ? 'This iPhone isn’t registered yet: it’s filled in.' : '',
+        fields: [{placeholder: 'Name', value: here ? d.name : '', autocapitalize: 'words', autocorrect: 'off', enterkeyhint: 'next'},
+                 {placeholder: 'UDID', value: here ? d.udid : '', enterkeyhint: 'go'},
+                 {placeholder: 'Kind', options: [['ios', 'iPhone, iPad or Apple Watch'], ['tv', 'Apple TV']]}],
+        send: (name, udid, kind) => act('add_device', {name, udid, kind})});
+    }],
+    row: d => pageRow([d.name || 'Device', sameUdid(d.udid, S.device.udid) && h('span', {class: 'badge'}, 'This iPhone')],
+      d.disabled ? h('span', {class: 'warning'}, 'Disabled') : null,
+      () => entryPopup('phone', d.name || 'Device', [kv('Kind', KINDS[d.kind] || d.kind), kv('UDID', d.udid), d.disabled && kv('Status', 'Disabled')], [
+        secondary('Rename', () => renamePopup(d.name, name => act('rename_device', {udid: d.udid, name}))),
+        secondary('Copy the UDID', () => copyText(d.udid)),
+        !d.disabled && secondary('Remove', () => localPopup({title: 'Remove this device?', ok: 'Remove', danger: true,
+          message: 'Profiles made for “' + d.name + '” stop counting for it. Apple may keep it in the list as disabled, and on a ' +
+          'paid team it still takes its place this membership year.', onok: () => act('delete_device', {udid: d.udid})}), {danger: true})]),
+      {key: d.udid, note: d.udid, strong: true}),
+  },
+};
+const KINDS = {iphone: 'iPhone', ipad: 'iPad', ipod: 'iPod touch', watch: 'Apple Watch', tvos: 'Apple TV', mac: 'Mac'};
+const sameUdid = (a, b) => !!a && !!b && a.replace(/-/g, '').toLowerCase() === b.replace(/-/g, '').toLowerCase();
+
+function portalList(part) {
+  const p = PORTAL[part], list = portalHas(part), no = portalRefused(part);
+  return [
+    taskBox('portal'),
+    card(meta(p.about()), no && h('p', {class: 'error'}, 'Apple refused this list: ' + no),
+      h('div', {class: 'btns'},
+        p.add && secondary(p.add[0], p.add[1], {icon: 'plus', disabled: busy() || !list}),
+        !list && secondary('Load', () => act('portal'), {icon: 'refresh', disabled: busy()}),
+        list && p.more && p.more(list)),
+      searchField(ui.page, list, p.by),
+      list && (list.length ? foundRows(ui.page, list, p.row, p.other) : meta(p.none))),
+  ];
+}
+
+/** An App ID: what it is, its profile, its capabilities (added in Tools › Entitlements) and its app groups. Those it has
+ *  are only in its profile, so they're read there, on a tap, before others are set in their place. */
+function appIdBody(id) {
+  const a = appId(id), groups = portalHas('groups'), idle = !busy();
+  if (!a) return [taskBox('portal'), card(meta(S.app_ids ? 'This App ID isn’t in the list any more.' : 'The App IDs aren’t loaded.'))];
+  const now = a.grouped ? S.portal && S.portal.assigned[id] : [];
+  const picked = new Set(ui.groups && ui.groups.id === id ? ui.groups.picked : now || []);
+  const pick = g => e => {
+    if (e.target.checked) picked.add(g.identifier); else picked.delete(g.identifier);
+    ui.groups = {id, picked: [...picked]};
+    render();
+  };
+  const changed = now && (now.length !== picked.size || now.some(g => !picked.has(g)));
+  const until = a.expires ? fmtDate(a.expires) : '';
+  return [
+    taskBox('portal'),
+    card(h('div', {class: 'rows'}, kv('Bundle ID', a.identifier), kv('App ID', a.id), kv('Expires', a.expires ? fmtDate(a.expires) : '')),
+      h('div', {class: 'btns'},
+        secondary('Save its profile', () => askFile('app_profile', {id}), {icon: 'share', disabled: !idle}),
+        secondary('Delete', () => localPopup({title: 'Delete this App ID?', ok: 'Delete', danger: true,
+          message: S.account.free === false ? 'Its provisioning profiles go with it.'
+            : 'It doesn’t give back one of your 10: “' + a.identifier + '” stays taken' + (until ? ' until ' + until : '') + ', and an app ' +
+              'that uses it can’t be refreshed until then.',
+          onok: () => act('delete_app_id', {id}).then(j => { if (j.ok) upInSettings(); })}), {danger: true, disabled: !idle}))),
+    card(sectionTitle('seal', 'Capabilities'),
+      a.capabilities.length ? h('div', {class: 'rows'}, a.capabilities.map(c => h('div', {class: 'row', 'data-k': c}, c)))
+                            : meta('None on.'),
+      h('div', {class: 'btns'}, secondary('Add capabilities', () => { ui.appId = id; go('tools/entitlements'); }))),
+    card(sectionTitle('shared', 'App groups'),
+      !groups ? meta(portalRefused('groups') || 'Your team’s app groups aren’t loaded.')
+      : !groups.length ? meta('Your team has no app groups yet. Add one under App groups.')
+      : !now ? [meta('It has app groups on. Apple tells which only in its profile.'),
+                h('div', {class: 'btns'}, secondary('Read its app groups', () => act('read_groups', {id}), {disabled: !idle}))]
+      : [meta('Saving puts these in place of the ones it has.'),
+         h('div', {class: 'rows'}, groups.map(g => h('label', {class: 'row', 'data-k': g.id},
+           h('input', {type: 'checkbox', checked: picked.has(g.identifier), onchange: pick(g)}),
+           h('div', {class: 'grow text'}, h('div', null, g.name), h('div', {class: 'meta break'}, g.identifier))))),
+         primary('Save', () => act('set_groups', {id, groups: groups.map(g => g.identifier).filter(g => picked.has(g))}),
+                 {disabled: !changed || !idle})]),
+  ];
+}
+
+/** A popup on one entry of a list: what it is, and what can be done with it. */
+function entryPopup(ic, title, rows, actions) {
+  localPopup({build: () => popup({icon: ic, title, body: h('div', {class: 'rows'}, rows), actions: [actions, secondary('Close', closeLocal)]})});
+}
+function renamePopup(name, send) {
+  localPopup({icon: 'sliders', title: 'Rename', ok: 'Rename', input: {type: 'text', value: name, placeholder: 'Name', enterkeyhint: 'go'},
+              check: async typed => (await send(typed)).ok === true});
+}
+/** A popup with a few fields. What's typed is kept until Apple takes it, so a refused one opens with it. */
+function formPopup(key, {title, message, ok, fields, send}) {
+  const typed = ui.draft[key];
+  localPopup({icon: 'plus', title, message, ok, fields: fields.map((f, i) => typed ? Object.assign({}, f, {value: typed[i]}) : f),
+              check: async values => { ui.draft[key] = values; return (await send(...values)).ok === true; }});
+}
+/** A file siboot gets from Apple, then offered to be saved. */
+async function askFile(action, args) {
+  if (ui.local) closeLocal();
+  toast('Asking Apple for it…');
+  const j = await act(action, args);
+  if (j.ok && j.file) offerFile(j.file);
+}
+
 async function loadLog() {
   try {
     const r = await fetch('api/log', {cache: 'no-store'});
@@ -2146,7 +2523,7 @@ async function loadLog() {
 
 /** The page's own popups: confirmations, an export's password, a file to save. */
 function localPopup(p) {
-  ui.local = Object.assign({id: ++ui.localId}, p);
+  ui.local = Object.assign({id: ++ui.localId, at: location.hash}, p);
   render();
 }
 function closeLocal() { ui.local = null; render(); }
@@ -2155,8 +2532,8 @@ function offerFile(file) {
   localPopup({icon: 'file', title: 'Your file is ready', message: file.name, ok: 'Save', onok: () => saveFile(file)});
 }
 
-/** The share sheet when the browser has one; a-Shell's has none, so siboot saves the file in the Files app
- *  (On My iPhone › a-Shell › siboot). */
+/** The share sheet, which siboot's own view has. a-Shell's browser has none, so there siboot saves the file in the
+ *  Files app (On My iPhone › a-Shell › siboot). */
 async function saveFile(f) {
   const bin = atob(f.data);
   const bytes = new Uint8Array(bin.length);
@@ -2441,11 +2818,14 @@ function notePopup() {
 
 function localBuild(l) {
   if (l.build) return l.build();
-  let field = null;
-  if (l.input) field = h('input', Object.assign({class: 'field input', 'data-key': 'local'}, l.input));
+  const made = (l.fields || (l.input ? [l.input] : [])).map((f, i) => f.options
+    ? h('select', {'data-key': 'local' + i, 'aria-label': f.placeholder},
+        f.options.map(([value, label]) => h('option', {value, selected: f.value === value}, label)))
+    : h('input', Object.assign({class: 'field input', type: 'text', 'data-key': 'local' + i, 'aria-label': f.placeholder,
+                                autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false'}, f)));
   let checking = false;
   const ok = async () => {
-    const value = field ? field.value : undefined;
+    const value = l.fields ? made.map(f => f.value) : made[0] && made[0].value;
     if (l.check) {              // it stays open until what was typed is right
       if (checking) return;
       checking = true;
@@ -2456,9 +2836,15 @@ function localBuild(l) {
     if (ui.local === l) closeLocal();
     if (l.onok) await l.onok(value);
   };
-  if (field) field.addEventListener('keydown', e => { if (e.key === 'Enter') ok(); });
+  // Return goes to the next field to type in, and from the last one it's done.
+  made.forEach((f, i) => f.addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    const next = made.slice(i + 1).find(typable);
+    if (next) next.focus(); else ok();
+  }));
   return popup({art: l.art, icon: l.art ? null : l.icon || (l.danger ? 'warn' : 'about'), tone: l.danger ? 'negative' : null,
-                title: l.title, body: [l.message && h('p', {class: 'msg'}, l.message), field],
+                title: l.title, body: [l.message && h('p', {class: 'msg'}, l.message),
+                  made.map(f => f.matches('select') ? h('label', {class: 'field'}, f, icon('updown', 'muted')) : f)],
                 actions: [button(l.ok || 'OK', ok, {primary: !l.danger, danger: l.danger}), secondary('Cancel', closeLocal)]});
 }
 
@@ -2493,6 +2879,31 @@ function runGuideAction(what) {
   else if (what.startsWith('#')) { ui.runPopup = false; go(what.slice(1)); }
   else act(what);
 }
+
+// ------------------------------------------------------------------ typing
+
+const typable = el => !!el && el.matches('textarea, input:not([type=checkbox]):not([type=file]):not([type=color])');
+let behind = 0;        // where the page was, under Settings or a popup, as typing started there
+
+/** siboot's own view (bridge.py) ends where the keyboard starts, so the page gets lower as it comes: the field typed in
+ *  is brought back in sight. For one in Settings or a popup, iOS has moved the page under them by then: that goes back.
+ *  They get lower a moment after the page, and until then only where the field is in its own box is right. */
+function keepInSight() {
+  const el = document.activeElement;
+  if (!typable(el)) return;
+  const box = el.closest('.sheet, .popup');
+  if (!box) return el.scrollIntoView({block: 'nearest'});
+  window.scrollTo(0, behind);
+  const field = el.getBoundingClientRect(), top = box.getBoundingClientRect().top;
+  const below = field.bottom + 20 - top - box.clientHeight, above = field.top - 88 - top;
+  if (below > 0 || above < 0) box.scrollTop += below > 0 ? below : above;
+}
+const typing = () => document.body.classList.toggle('typing', typable(document.activeElement));
+document.addEventListener('focusin', () => { behind = window.scrollY; typing(); });
+document.addEventListener('focusout', () => setTimeout(typing));
+window.addEventListener('resize', () => requestAnimationFrame(keepInSight));
+const lower = new ResizeObserver(keepInSight);
+for (const id of ['sheet', 'overlay']) lower.observe(document.getElementById(id));
 
 // -------------------------------------------------------------------- start
 

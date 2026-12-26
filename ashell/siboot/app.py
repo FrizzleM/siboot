@@ -13,7 +13,7 @@ import threading
 import time
 import traceback
 
-from . import VERSION, ashell, catalog, handoff, held, http, install, lcapps, loopback, mobiledata, sources, state
+from . import VERSION, ashell, catalog, devportal, handoff, held, http, install, lcapps, loopback, mobiledata, sources, state
 from .apple import anisette, gsa, portal as portal_mod
 from .device import jit, services, session as session_mod, tcp, tls_psk, xpc
 from .log import line as log
@@ -69,6 +69,10 @@ AGAIN = "again"
 DIRECT_BOUND = 20
 # How this iPhone is reached (reach_of).
 DIRECT, BACKUP, NETWORK, LOOPBACK, FAILED_HERE = "direct", "backup", "network", "loopback", "failed"
+# How long a Shortcut's task waits for Loopback, which its Set VPN turned on
+# just before: the WireGuard app tries a server that didn't answer (siboot,
+# not running yet) again after 5 s.
+SHORTCUT_LOOPBACK_WAIT = 8
 
 
 def route_guide(why):
@@ -314,6 +318,7 @@ class App:
         self.facts = None           # the iPhone's model and iOS (RSD's ProductType, OSVersion), once connected
         self.listed = None          # `listing`'s last answer, and what it was made from
         self.mobile = mobiledata.Mode(self, Cancelled)
+        self.developer = devportal.Developer(self)
         self.i = {
             "device": unpaired_device(),
             "mobile": {"on": False, "connecting": False, "note": False},
@@ -321,7 +326,7 @@ class App:
             "choice": None, "custom": None, "run": self._run(catalog.SIDEINSTALLER), "task": None,
             "question": None, "next_id": 0, "pairing": None, "versions": None, "madeira_stable": None,
             "apps": None, "certs": None, "targets": None, "app_ids": None, "jit_apps": None, "jit_txm": False,
-            "lc_apps": None,
+            "lc_apps": None, "portal": None,
             "catalog": sources.cached_catalog(), "sources": sources.sources(), "refreshing": False,
         }
         record = flow.load_record()
@@ -384,12 +389,14 @@ class App:
                 "choice": dict(choice, version=choice["version"].json() if choice["version"] else None),
                 "builds": builds, "custom": i["custom"], "run": i["run"], "task": i["task"],
                 "question": i["question"], "pairing": i["pairing"], "versions": versions, "apps": i["apps"],
-                "certs": i["certs"], "targets": i["targets"], "app_ids": i["app_ids"], "jit_apps": i["jit_apps"],
+                "certs": i["certs"], "targets": i["targets"], "app_ids": i["app_ids"], "portal": i["portal"],
+                "jit_apps": i["jit_apps"],
                 "jit_txm": i["jit_txm"], "lc_apps": i["lc_apps"], "settings": state.settings(),
                 "sources": i["sources"], "suggested": sources.suggested(i["sources"]), "catalog": apps,
                 "catalog_at": apps_at, "refreshing": i["refreshing"], "updates": sources_updates(apps, entries),
                 "installed": [e.json() for e in entries], "downloads": downloads,
                 "anisette": anisette.chosen() or "", "anisette_servers": anisette.SERVERS,
+                "anisette_fields": {k: [h, anisette.OWN.get(k, "")] for k, h in anisette.CLIENT_FIELDS.items()},
                 "mobile": dict(i["mobile"]), "loopback": loopback.info(),
                 "self_pair": flow.can_self_pair(), "this_ios": ashell.ios_text(),
             }
@@ -584,12 +591,13 @@ class App:
             self.current.set()
             http.hang_up(self.worker)
 
-    def spawn_task(self, tool, title, job, quiet=False):
+    def spawn_task(self, tool, title, job, quiet=False, alone=False):
         """Runs `job(app)` as the one tool task; its message or error ends it.
         False when siboot is busy. `quiet`: the page's own load as a tool's
         page opens. Nobody asked for it, so it asks for nothing (a password,
         Mobile Data Mode), and when it fails only the log says so: the page
-        keeps its button to load the list (SideInstaller 2.7.0)."""
+        keeps its button to load the list (SideInstaller 2.7.0). `alone`: a
+        Shortcut's, with no one at the page: it asks for no connection."""
         started_job = self._start()
         if started_job is None:
             return False
@@ -602,7 +610,7 @@ class App:
             started = time.time()
             self.local.cancel, self.worker = cancel, threading.get_ident()
             self.local.quiet = quiet
-            mobile = self.mobile.begin(title, quiet)
+            mobile = self.mobile.begin(title, quiet, alone=alone)
             try:
                 log("task: %s" % title)
                 result, error = self._call(job)
@@ -659,9 +667,6 @@ class App:
         with self.lock:
             if self.i["task"] and not self.i["task"]["running"]:
                 self.i["task"] = None
-            r = self.i["run"]
-            if not r["running"] and (r["done"] or r["error"]):
-                self.i["run"] = self._run(catalog.from_key(r["build"]) or catalog.SIDEINSTALLER)
 
     # ------------------------------------------------------------ the device
 
@@ -808,14 +813,29 @@ class App:
 
     def ensure_loopback(self):
         """Before a new tunnel, in what the user started: the Turn on
-        Loopback popup while the loopback doesn't answer. Elsewhere (a page's
-        own load, `siboot refresh` without the page) the route check says
-        so instead."""
-        if session_mod.override_endpoint() or not self.mobile.can_ask():
+        Loopback popup while the loopback doesn't answer. A Shortcut's task
+        gives it a few seconds instead (`_alone_waits`). Elsewhere (a page's
+        own load, `siboot refresh` typed without the page) the route check
+        says so at once."""
+        if session_mod.override_endpoint() or self._alone_waits() is not None:
             return
-        if session_mod.vpn_up():
+        if not self.mobile.can_ask() or session_mod.vpn_up():
             return
         self.wait_for_loopback(self.mobile.action().cancelled)
+
+    def _alone_waits(self):
+        """A few seconds for the loopback in a Shortcut's task: its Set VPN
+        turned it on just before. Whether it's on; None in any other task."""
+        action = self.mobile.action()
+        if action is None or not action.alone:
+            return None
+        until = time.monotonic() + SHORTCUT_LOOPBACK_WAIT
+        while not session_mod.vpn_up(tries=1, quiet=True):
+            if time.monotonic() >= until:
+                return False
+            self.status("Waiting for Loopback")
+            time.sleep(0.5)
+        return True
 
     def device(self):
         """A live session (reused while it answers), or why there's none. On
@@ -899,7 +919,7 @@ class App:
                 return s
             if said is not None:
                 raise said
-            if backup and self.backup_on(tries=2):
+            if backup and (self.backup_on(tries=2) or (self._alone_waits() and self.backup_on())):
                 log("device: using the backup connection")
                 return self._dial_loopback(record, kept)
             ways = self.wait_for_way(record, ways)
@@ -1657,6 +1677,7 @@ class App:
             cert_serial=prepared.cert_serial, expires=prepared.expires, installed_at=install.now()))
         with self.lock:
             self.i["apps"] = self.i["targets"] = self.i["jit_apps"] = None
+            self._apple_changed()
         self.set_step("finish", DONE)
         if release is not None:
             log("install: %s %s installed as %s" % (catalog.NAMES[build], release.version, prepared.bundle_id))
@@ -1764,12 +1785,15 @@ class App:
                 break
             except Exception as e:
                 failed.append("%s: %s" % (entry.name, e))
+        with self.lock:
+            self._apple_changed()
         # Read again, so the list shows the new days.
-        try:
-            self.load_apps()
-        except Exception:
-            with self.lock:
-                self.i["apps"] = None
+        if not self.headless:
+            try:
+                self.load_apps()
+            except Exception:
+                with self.lock:
+                    self.i["apps"] = None
         if not failed:
             return "Refreshed %s." % (", ".join(done) if done else "nothing")
         raise Failure("Refreshed %d of %d. %s" % (len(done), len(entries), " ".join(failed)))
@@ -2019,11 +2043,7 @@ class App:
     def load_app_ids(self):
         """Tools › Entitlements: the team's App IDs."""
         apple = self.apple()
-        team = self.team(apple)
-        self.status("Reading the App IDs")
-        listed = [{"id": a.id, "identifier": a.identifier, "name": a.name, "expires": a.expires}
-                  for a in self.portal(apple).app_ids(team.id)]
-        self._keep(app_ids=listed)
+        self.developer.read("app_ids", self.portal(apple), self.team(apple))
         return ""
 
     def add_capabilities(self, app_id, capabilities):
@@ -2047,7 +2067,15 @@ class App:
             msg = (msg + " " + " ".join(refused)).strip()
         if not ok:
             raise Failure(msg)
+        with self.lock:
+            self.i["portal"] = None
         return msg
+
+    def _apple_changed(self):
+        """What's listed from Apple isn't so any more (an install registers an
+        App ID, another team has others): read again as its page opens. With
+        the lock."""
+        self.i["certs"] = self.i["app_ids"] = self.i["portal"] = None
 
     def load_jit_apps(self):
         """Tools › JIT: the apps that can be debugged (get-task-allow), with
@@ -2263,7 +2291,38 @@ class App:
                 except OSError:
                     pass
             self.i["account"] = {"email": "", "team": "", "team_name": "", "free": None}
-            self.i["certs"] = self.i["app_ids"] = None
+            self._apple_changed()
+
+    def set_anisette_client(self, fields):
+        """Settings › Anisette server › Client config. As another device to
+        Apple, siboot has to sign in again: the saved sign-in is the last
+        one's."""
+        with self.lock:
+            if self.working():
+                raise Failure(BUSY)
+            another = anisette.configure(fields)
+            self.apple_pair = None
+            again = another and gsa.saved_session() is not None
+            if another:
+                gsa.forget_session()
+        return "Saved. siboot signs in again with it, so it asks for your password next time." if again else "Saved."
+
+    def anisette_server_info(self):
+        """What the anisette server says it is, for the client config: the one
+        picked, else the one siboot signed in through, else Auto's first that
+        answers."""
+        picked, route = anisette.chosen(), gsa.saved_route()
+        servers = [picked] if picked else list(dict.fromkeys(([route[0]] if route else []) + anisette.SERVERS))[:3]
+        for server in servers:
+            try:
+                info = anisette.advertised(gsa.http_client(), server)
+            except anisette.AnisetteError as e:
+                log("anisette: %s" % e)
+                failed = e
+                continue
+            return {"server": gsa.host_of(server), "fields": {"clientInfo": info["client_info"].strip(),
+                                                              "userAgent": info["user_agent"].strip()}}
+        raise Failure("The anisette server didn't say: %s" % failed)
 
     def forget_team(self):
         """Another team is asked for the next time. Its certificates and App
@@ -2276,7 +2335,7 @@ class App:
             except OSError:
                 pass
             self.i["account"].update(team="", team_name="", free=None)
-            self.i["certs"] = self.i["app_ids"] = None
+            self._apple_changed()
 
     def forget_pairing(self):
         self.drop_session()

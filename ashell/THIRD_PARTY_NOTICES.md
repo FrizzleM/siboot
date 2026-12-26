@@ -9,8 +9,9 @@ its XPC included), `siboot/pairing` (the pairable host, its ways to
 mDNSResponder, the pairing flow), `siboot/sign` (the .p12 reader and writer
 included), `crypto.py`, `der.py`, `srp.py`, `http.py`, `log.py`, `state.py`,
 `held.py`, `ashell.py`, `launcher.py`, `certs/`, and the tests that came with
-it (`tests/` but `test_siboot.py` and `test_install.py`, with
-`tests/peers/`); `app.py`, `main.py`, `web.py` and the page's Picture in
+it (`tests/`'s `test_apple.py`, `test_device.py`, `test_engine.py`,
+`test_pairing.py`, `test_sign.py` and `test_tcp.py`, with `helpers.py`,
+`mock_pairing_device.py` and `peers/`); `app.py`, `main.py`, `web.py` and the page's Picture in
 Picture follow its `app.py`, `main.py`, `web.py` and `page.html`. siboot
 changed it where it differs from a store: its names, `~/Documents/.siboot`,
 the certificate's machine name ("siboot"), the anisette server chosen in a
@@ -40,6 +41,12 @@ inside LiveContainer (siboot X 2.9.0): `lcapps.py` and `siboot openjit lc`;
 with their tests in `tests/test_device.py` and `tests/test_siboot.py`.
 StikDebug's scripts (AGPL) are not copied: their behaviour is written again,
 as BariStore and iLoader X write it.
+
+From BariStore 1.6.9 (`2fd0900`), written again for siboot: its store in a view
+of its own over a-Shell (its `bridge.py`), which is `bridge.py`, `objc.py` and
+`web.py`'s `Web.watch` here; and what a Shortcut's command needs (its 1.4.1 and
+1.4.2), which is `main.py`'s `Shortcut` and `task_taker`, and `ashell.py`'s
+`context` and `progress`.
 
 ```
 MIT License
@@ -84,6 +91,14 @@ heartbeat and CoreDeviceProxy, and the personalized disk image below iOS 26.4
 (`pairing/imported.py`, `device/lockdown.py`, `device/jit.py`). siboot downloads
 SideInstaller's own releases from its GitHub releases when it installs them;
 it doesn't redistribute them.
+
+## SideStore
+
+Settings › Developer portal and the anisette server's Client config do what
+[SideStore](https://github.com/SideStore/SideStore)'s do (its develop branch at
+`0a83c78`). Its source was read for facts: which of Apple's requests the portal
+answers and what their fields are called, and the names in its config file and
+its settings, so that either app reads the other's. None of its code is copied.
 
 ## What it runs on
 

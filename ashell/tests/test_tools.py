@@ -82,7 +82,7 @@ class Apple(Case):
             certificate_with_key = lambda _, team, key: portal.Portal.certificate_with_key(_, team, key)
             revoke = lambda _, team, serial: self.revoked.append(serial)
             teams = lambda _: [TEAM]
-            app_ids = lambda _, team: [portal.AppId("A1", "com.example.app.TEAM123456", "App", {}, 0)]
+            app_ids_and_room = lambda _, team: ([portal.AppId("A1", "com.example.app.TEAM123456", "App", {}, 0)], 9)
 
         self.patch(app_mod.App, "portal", lambda a, apple: Portal())
         self.resumes = []
@@ -133,6 +133,18 @@ class QuietLoads(Apple):
         self.assertIsNone(app_mod.saved_team())
 
 
+class Messages(Apple):
+    def test_dismissing_a_tools_message_leaves_the_installs_card(self):
+        """Its × is the message's: what the install leaves to do stays."""
+        done = dict(self.siboot.i["run"], done={"title": "SideInstaller is installed", "trust": True})
+        self.siboot.i["run"] = done
+        self.act("certs")
+        self.assertEqual(self.ended()["error"], "")
+        self.assertEqual(self.act("dismiss"), {"ok": True})
+        s = self.siboot.snapshot()
+        self.assertEqual((s["task"], s["run"]["done"]), (None, done["done"]))
+
+
 class SignOut(Apple):
     def test_not_while_something_works_with_it(self):
         go = threading.Event()
@@ -171,7 +183,7 @@ class SignOut(Apple):
                                    lambda keep=None: (None, gsa.Account.load())), \
                     mock.patch.object(app_mod.App, "portal", lambda a, apple: mock.Mock(
                         teams=lambda: [TEAM], certificate_list=lambda team: wait(self.listed),
-                        app_ids=lambda team: wait([portal.AppId("A1", "a", "A", {}, 0)]))):
+                        app_ids_and_room=lambda team: wait(([portal.AppId("A1", "a", "A", {}, 0)], None)))):
                 self.assertEqual(self.act(load), {"ok": True})
                 self.assertTrue(began.wait(5))
                 self.siboot.cancel_task()
