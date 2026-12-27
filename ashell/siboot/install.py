@@ -28,6 +28,7 @@ import json
 import os
 import pkgutil
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -392,6 +393,9 @@ def sign(ctx, sh, ipa_path, build, record, kept=None, own=None):
             add_files.append(("%s/ALTPairingFile.dat" % main.dir, seal_pairing(record.handed_over(), machine_id)))
 
     common_name = der.name_value(der.cert_info(leaf).subject, "2.5.4.3") or ""
+    # Tells this install apart from an earlier one of the same app (confirm).
+    install_id = uuid.uuid4().hex
+    info_edits.setdefault(main.dir, {})["SibootInstallID"] = install_id
     plan = bundle.Plan(codesign.Identity(leaf, issuers, key, team, common_name), planned, info_edits, add_files)
     ctx.status("Signing")
     started = time.monotonic()
@@ -407,7 +411,7 @@ def sign(ctx, sh, ipa_path, build, record, kept=None, own=None):
     log("install: signed and packed in %.1f s (%.1f MB%s)" % (time.monotonic() - started, size / 1e6,
                                                              ", Increased Memory Limit" if increased_memory else ""))
     framework = next((b for b in bundles if b.kind == bundle.FRAMEWORK and b.id == "com.SideStore.SideStore"), None)
-    return Prepared(ipa=out, source=ipa_path, bundle_id=main_new, original_id=original.id, name=main.name,
+    return Prepared(install_id=install_id, ipa=out, source=ipa_path, bundle_id=main_new, original_id=original.id, name=main.name,
                     version=original.version, shown_version=main.version, build=build, expires=expires,
                     cert_serial=serial,
                     info=dict(main.info), executable="%s/%s" % (main.dir, main.executable),
@@ -430,14 +434,49 @@ def discard_signed():
         pass
 
 
+CONFIRM_WAIT, CONFIRM_EVERY = 180, 5
+
+
+def confirm(reconnect, prepared, status):
+    """Whether the app signed just now turns up on the iPhone, asked over a
+    new connection for a while, as iOS goes on installing without us.
+    The connection that answered, or None."""
+    end = time.monotonic() + CONFIRM_WAIT
+    while True:
+        status("Checking", 99)
+        try:
+            session = reconnect()
+            for app in services.installed_apps(session):
+                if (app.get("CFBundleIdentifier") == prepared.bundle_id
+                        and app.get("SibootInstallID") == prepared.install_id):
+                    return session
+        except Exception as e:
+            log("install: can't ask the iPhone yet: %s" % e)
+        if time.monotonic() >= end:
+            return None
+        time.sleep(CONFIRM_EVERY)
+
+
 def install(session, prepared, status):
-    """Installs the signed IPA, and removes it."""
+    """Installs the signed IPA, and removes it. The connection to go on with:
+    a new one, if the install outlived `session`."""
     try:
         services.install(session, prepared.ipa, status)
+    except services.Dropped as e:
+        log("install: the connection dropped (%s); asking the iPhone whether it installed" % e)
+        alive = confirm(getattr(prepared, 'reconnect', None) or (lambda: session), prepared, status)
+        if alive is not None:
+            log("install: it did")
+            return alive
+        raise InstallError("The connection to this iPhone dropped while installing, and siboot couldn't "
+                           "confirm the result. Check the Home Screen before trying again.")
     except (services.ServiceError, OSError, Exception) as e:
         m = str(e).lower()
         if "maximum number of installed apps" in m or "maximum number of apps for free" in m:
             raise TooManyApps()
+        if "0xe8008024" in m:
+            raise InstallError("iOS has banned this signing profile on this iPhone (0xe8008024). "
+                               "Trying again won't help: sign in with a different Apple ID.")
         if "applicationverificationfailed" in m:
             raise InstallError("iOS refused the app's signature (%s). Try again." % e)
         raise InstallError("iOS wouldn't install the app (%s)." % e)
@@ -446,6 +485,7 @@ def install(session, prepared, status):
             os.remove(prepared.ipa)
         except OSError:
             pass
+    return session
 
 
 # Installed: what siboot remembers about an app it installed, for a refresh

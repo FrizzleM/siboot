@@ -1865,8 +1865,9 @@ class App:
             except session_mod.OpenError as e:
                 raise Failure("The connection to this iPhone was lost before installing: %s" % e)
             try:
-                install.install(session, prepared, lambda stage, pct: self.progress(
-                    "%s %d%%" % ("Uploading" if stage == "Uploading" else "Installing", pct), pct))
+                prepared.reconnect = self.device
+                session = install.install(session, prepared, lambda stage, pct: self.progress(
+                    "%s %d%%" % ("Uploading" if stage == "Uploading" else "Installing", pct), pct)) or session
             except install.TooManyApps as e:
                 raise Failure(str(e), TOO_MANY_APPS)
             except install.InstallError as e:
@@ -2075,8 +2076,9 @@ class App:
                         if prepared.bundle_id != entry.bundle_id:
                             raise Failure("what signs it now would install it as another app (%s). Install it again "
                                           "from the Install tab" % prepared.bundle_id)
-                        install.install(session, prepared, lambda stage, pct: self.progress(
-                            "%s %d%%" % (stage, pct), pct))
+                        prepared.reconnect = self.device
+                        session = install.install(session, prepared, lambda stage, pct: self.progress(
+                            "%s %d%%" % (stage, pct), pct)) or session
                     finally:
                         install.discard_signed()
                     entry.cert_serial, entry.signed_by = prepared.cert_serial, own.id if own else ""
