@@ -465,6 +465,8 @@
 "iOS only allows this without a passcode (%@). Show it in Settings instead.": "iOS lo permette solo senza codice (%@). Mostrala invece in Impostazioni.",
 "iOS only lets siboot connect to this iPhone through a loopback VPN. You set it up once.": "iOS permette a siboot di connettersi a questo iPhone solo attraverso una VPN di loopback. La configuri una volta sola.",
 "iOS refused the app's signature (%@). Try again.": "iOS ha rifiutato la firma dell'app (%@). Riprova.",
+"The connection to this iPhone dropped while installing, and siboot couldn't confirm the result. Check the Home Screen before trying again.": "La connessione a questo iPhone si è interrotta durante l'installazione e siboot non ha potuto confermare il risultato. Controlla la schermata Home prima di riprovare.",
+"iOS has banned this signing profile on this iPhone (0xe8008024). Trying again won't help: sign in with a different Apple ID.": "iOS ha bandito questo profilo di firma su questo iPhone (0xe8008024). Riprovare non serve: accedi con un altro Apple ID.",
 "iOS runs one VPN at a time, so turning on Loopback turns off any other.": "iOS esegue una sola VPN alla volta, quindi attivare Loopback disattiva le altre.",
 "iOS stopped %@ for %@ s meanwhile.": "Nel frattempo iOS ha fermato %@ per %@ s.",
 "iOS stopped %@ for %@ while you were away, so Settings couldn't find siboot. Keep the Picture in Picture open, then open Developer Mode again.": "iOS ha fermato %@ per %@ mentre eri altrove, quindi Impostazioni non ha trovato siboot. Tieni aperto il Picture in Picture, poi apri di nuovo Modalità sviluppatore.",

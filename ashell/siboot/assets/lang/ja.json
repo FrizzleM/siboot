@@ -465,6 +465,8 @@
 "iOS only allows this without a passcode (%@). Show it in Settings instead.": "iOS ではパスコードがない場合にだけ許可されます（%@）。代わりに「設定」に表示してください。",
 "iOS only lets siboot connect to this iPhone through a loopback VPN. You set it up once.": "iOS では、siboot はループバック VPN を通してのみこの iPhone に接続できます。設定は一度だけです。",
 "iOS refused the app's signature (%@). Try again.": "iOS がアプリの署名を拒否しました（%@）。もう一度お試しください。",
+"The connection to this iPhone dropped while installing, and siboot couldn't confirm the result. Check the Home Screen before trying again.": "インストール中にこのiPhoneとの接続が切れたため、sibootは結果を確認できませんでした。もう一度試す前にホーム画面を確認してください。",
+"iOS has banned this signing profile on this iPhone (0xe8008024). Trying again won't help: sign in with a different Apple ID.": "iOSがこのiPhoneでこの署名プロファイルを禁止しました（0xe8008024）。再試行しても解決しません。別のApple IDでサインインしてください。",
 "iOS runs one VPN at a time, so turning on Loopback turns off any other.": "iOS では一度に 1 つの VPN しか動作しないため、Loopback をオンにすると他の VPN はオフになります。",
 "iOS stopped %@ for %@ s meanwhile.": "そのあいだに iOS が %@ を%@秒停止しました。",
 "iOS stopped %@ for %@ while you were away, so Settings couldn't find siboot. Keep the Picture in Picture open, then open Developer Mode again.": "離れているあいだに iOS が %@ を%@停止したため、「設定」から siboot が見つかりませんでした。ピクチャ・イン・ピクチャを開いたまま、「デベロッパモード」を開き直してください。",

@@ -443,7 +443,7 @@ def confirm(reconnect, prepared, status):
     The connection that answered, or None."""
     end = time.monotonic() + CONFIRM_WAIT
     while True:
-        status("Checking", 99)
+        status("Installing", 99)
         try:
             session = reconnect()
             for app in services.installed_apps(session):

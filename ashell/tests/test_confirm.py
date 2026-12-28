@@ -30,6 +30,15 @@ class Confirm(unittest.TestCase):
         with self.assertRaisesRegex(install.InstallError, "couldn't confirm"):
             self.run_it(lambda s: listing("old"))
 
+    def test_cancel_ends_the_wait(self, _):
+        def status(*a):
+            raise KeyboardInterrupt
+
+        with mock.patch.object(install.services, "installed_apps") as apps:
+            with self.assertRaises(KeyboardInterrupt):
+                install.install("link", APP, status)
+        apps.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

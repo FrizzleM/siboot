@@ -465,6 +465,8 @@
 "iOS only allows this without a passcode (%@). Show it in Settings instead.": "iOS 仅在未设置密码时允许此操作（%@）。请改为在“设置”中显示。",
 "iOS only lets siboot connect to this iPhone through a loopback VPN. You set it up once.": "iOS 只允许 siboot 通过回环 VPN 连接这台 iPhone。只需设置一次。",
 "iOS refused the app's signature (%@). Try again.": "iOS 拒绝了 App 的签名（%@）。请重试。",
+"The connection to this iPhone dropped while installing, and siboot couldn't confirm the result. Check the Home Screen before trying again.": "安装过程中与此 iPhone 的连接中断，siboot 无法确认结果。请先查看主屏幕，再重试。",
+"iOS has banned this signing profile on this iPhone (0xe8008024). Trying again won't help: sign in with a different Apple ID.": "iOS 已在此 iPhone 上封禁此签名描述文件（0xe8008024）。重试无济于事：请使用其他 Apple ID 登录。",
 "iOS runs one VPN at a time, so turning on Loopback turns off any other.": "iOS 一次只能运行一个 VPN，所以打开 Loopback 会关闭其他 VPN。",
 "iOS stopped %@ for %@ s meanwhile.": "在此期间，iOS 让 %@ 停止了 %@ 秒。",
 "iOS stopped %@ for %@ while you were away, so Settings couldn't find siboot. Keep the Picture in Picture open, then open Developer Mode again.": "你离开期间，iOS 让 %@ 停止了 %@，因此“设置”找不到 siboot。请保持画中画打开，然后重新打开“开发者模式”。",
