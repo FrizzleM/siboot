@@ -510,6 +510,22 @@ class SerialNumber(Case):
         with open(path, "rb") as f:
             self.assertEqual(plistlib.load(f)["serial_number"], anisette.SERIAL)
 
+    def test_one_apple_refuses_set_by_hand_is_said_to_be_the_client_configs(self):
+        apple = self.start()
+        for serial, said in ((anisette.RETIRED_SERIALS[0], True), (anisette.SERIAL, False)):
+            anisette.configure({"customSerialNumber": serial})
+            apple.refused_serials = (serial,)
+            with self.assertRaises(gsa.LoginError) as caught:
+                self.login()
+            self.assertIn("-20970", str(caught.exception))
+            self.assertEqual("Reset it in Settings › Client config" in str(caught.exception), said)
+            self.assertEqual(self.signed_in_with(), {serial}, "sent as it is, and one server asked")
+        # Without one of them, it's the address.
+        anisette.configure({})
+        apple.refused_serials = (anisette.SERIAL,)
+        with self.assertRaises(gsa.WrongPassword):
+            self.login()
+
     def test_an_identity_signs_in_with_the_one_it_was_made_with(self):
         apple = self.start()
         gs, account = self.login()

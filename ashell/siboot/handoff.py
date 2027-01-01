@@ -217,8 +217,10 @@ def sidestore_anisette(prefs, sign_in=None):
         prefs["customAnisetteUserAgent"] = SIDESTORE_USER_AGENT
         if not mine:
             changes.append("client info macOS 26.6, spelled “Mac OS X”")
-    if sign_in and prefs.get("customAnisetteSerialNumber") in anisette.RETIRED_SERIALS:
-        # Apple refuses it, and the identity handed over has its own.
+    retired = prefs.get("customAnisetteSerialNumber") in anisette.RETIRED_SERIALS
+    if retired:
+        # What siboot 2.6.1 set. Every sign-in that sends it is refused, and an
+        # identity made with it signs in with another, so it's never kept.
         del prefs["customAnisetteSerialNumber"]
     if not prefs.get("customAnisetteSerialNumber") and "customSerialNumber" not in mine:
         # SideStore has to sign in with the serial number its identity was made
@@ -226,7 +228,10 @@ def sidestore_anisette(prefs, sign_in=None):
         # `anisette.SERIAL`; but one opened before (`firstLaunch`) may be signed
         # in with an identity made without, so it's left alone. A new one signs
         # out when it first starts.
-        serial = sign_in.anisette_serial if sign_in else "" if "firstLaunch" in prefs else anisette.SERIAL
+        opened = "firstLaunch" in prefs and not retired
+        serial = sign_in.anisette_serial if sign_in else "" if opened else anisette.SERIAL
+        if serial in anisette.RETIRED_SERIALS:
+            serial = anisette.SERIAL        # that of a sign-in from 2.6.1
         if serial:
             prefs["customAnisetteSerialNumber"] = serial
             changes.append("serial number %s" % serial)
