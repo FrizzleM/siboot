@@ -626,12 +626,18 @@ incorrectly", without looking at the account. siboot says it's siboot.
 Since about 20 December 2026 Apple refuses most new identities made without a
 serial number before it looks at the account (error -29004, "possible
 environment mismatch"), and never takes one it has refused. So siboot makes them
-with one, `C02000000000`, as iLoader and SideInstaller 2.7.3 do and SideStore's
-users do by hand: on 28 December Apple took 55 of 55 made with it, and 6 of 116
-made without. It's no real Mac's (the fourth character of such a number is
-always a letter). An identity signs in with the number it was made with. One
-from siboot 2.6.0 or older has none and goes on without, so whoever is signed in
-stays signed in.
+with one, `C02000010000`, as iLoader 2.4.9 does: on 28 December Apple took 55 of
+55 made with one, and 6 of 116 made without. It's no real Mac's (the fourth
+character of such a number is always a letter). An identity signs in with the
+number it was made with. One from siboot 2.6.0 or older has none and goes on
+without, so whoever is signed in stays signed in.
+
+Up to 2.6.1 the number was `C02000000000`. Since about 1 January 2027 Apple
+answers a sign-in that sends that one with -20970, whatever the address, as it
+does one that names no app. It's the number that's refused, not the identity
+made with it, so siboot makes another identity before it signs in with one of
+those. One typed by hand in **Client config** is sent as it is: siboot then says
+the error may come from there, and resetting it gets you the new number.
 
 Every sideloader sends the same number, so Apple may stop taking it. After two
 refusals siboot makes the next ones without, up to 20 on each of two servers,
@@ -644,10 +650,12 @@ Account, and what to try.
 SideStore's own sign-in can stop at -29004 too. A new one that siboot installs
 gets the serial number with its other settings: that of siboot's identity where
 it's handed that, else the one above. One you've opened before is left alone,
-since it may be signed in with an identity made without. If its sign-in stops
-there, open SideStore's Settings › User Customizations, enter `C02000000000` as
-the serial number under Client Configuration and tap Save Overrides, then use
-Reset adi.pb with "Keep header customizations" on, and sign in.
+since it may be signed in with an identity made without, unless it has the old
+`C02000000000`: that's replaced when siboot installs SideStore again or gives it
+a pairing file. If its sign-in still stops there, open SideStore's Settings ›
+User Customizations, enter `C02000010000` as the serial number under Client
+Configuration and tap Save Overrides, then use Reset adi.pb with "Keep header
+customizations" on, and sign in.
 
 Settings › Anisette server › **Client config** has what siboot tells Apple
 about the device it signs in from, as SideStore's anisette client configuration

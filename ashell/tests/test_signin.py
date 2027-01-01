@@ -42,7 +42,8 @@ SERIAL = "X-Apple-I-SRL-NO"
 class GrandSlam:
     """Apple's side, one for every server of a test. `refuse(n)`: whether the
     `n`th identity Apple sees (from 1) gets -29004, each time it's offered. An
-    `init` that names no app gets -20970 before that, whoever it's for."""
+    `init` that names no app, or sends one of `refused_serials`, gets -20970
+    before that, whoever it's for."""
 
     def __init__(self, refuse=lambda n: False, password="right"):
         self.refuse, self.password, self.down = refuse, password, None
@@ -52,6 +53,7 @@ class GrandSlam:
         self.bad_client = "<macOS;"         # Apple's edge answers these with HTTP 503
         self.turned_down = None             # (HTTP status, error number) for a provisioning request with a serial number
         self.asked_with = []                # the serial number of each provisioning request, or None
+        self.refused_serials = ("C02000000000",)
 
     def provisioning(self, serial):
         """(HTTP status, error number) for one of the two requests."""
@@ -62,7 +64,7 @@ class GrandSlam:
         device = r["cpd"]["X-Mme-Device-Id"]
         self.apps.add((r["o"], app))
         self.cpds.append(r["cpd"])
-        if r["o"] == "init" and not app:
+        if r["o"] == "init" and (not app or r["cpd"].get(SERIAL) in self.refused_serials):
             return {"Status": {"ec": -20970, "hsc": 200, "em": "Your account information was entered incorrectly."}}
         with self.lock:
             if device not in self.identities:
@@ -463,19 +465,66 @@ class SerialNumber(Case):
         self.apple.cpds.clear()
         return out
 
-    def earlier(self):
-        """An identity as siboot 2.6.0 left it: its file, and what's in it."""
+    def earlier(self, serial=None):
+        """An identity as siboot 2.6.0 left it, or 2.6.1 with `serial`: its file, and what's in it."""
         a = anisette.Anisette.for_claim(self.servers[0].url, {"client_info": SIERRA, "user_agent": ""},
                                         anisette.CURRENT_MAC)
-        data = plistlib.dumps({"keychain_identifier": a.keychain_id, "adi_pb": b"adi"}, fmt=plistlib.FMT_XML)
+        d = {"keychain_identifier": a.keychain_id, "adi_pb": b"adi"}
+        data = plistlib.dumps(dict(d, serial_number=serial) if serial else d, fmt=plistlib.FMT_XML)
         with open(a.state_path(), "wb") as f:
             f.write(data)
         self.servers[0].minted.append(a.keychain_id)
         return a.state_path(), data
 
     def test_it_is_no_real_macs(self):
-        self.assertEqual((anisette.SERIAL, len(anisette.SERIAL)), ("C02000000000", 12))
+        self.assertEqual((anisette.SERIAL, len(anisette.SERIAL)), ("C02000010000", 12))
         self.assertFalse(anisette.SERIAL[3].isalpha())
+
+    def test_one_made_with_a_number_apple_refuses_makes_way_for_another(self):
+        old, = anisette.RETIRED_SERIALS
+        self.assertNotEqual(old, anisette.SERIAL)
+        apple = self.start()
+        path, _ = self.earlier(old)
+        self.login()
+        self.assertEqual(self.signed_in_with(), {anisette.SERIAL}, "the old one wasn't offered")
+        self.assertEqual(apple.asked_with, [anisette.SERIAL] * 2)
+        with open(path, "rb") as f:
+            self.assertEqual(plistlib.load(f)["serial_number"], anisette.SERIAL)
+
+    def test_which_isnt_a_refusal_of_the_number_now_in_use(self):
+        self.start(refuse=lambda n: n <= 1)
+        self.earlier(anisette.RETIRED_SERIALS[0])
+        self.login()
+        self.assertEqual(self.made(), [anisette.SERIAL] * 2)
+
+    def test_the_saved_sign_in_keeps_its_own_until_another_has_signed_in(self):
+        apple = self.start()
+        _, account = self.login()
+        account.save()
+        path, data = self.earlier(anisette.RETIRED_SERIALS[0])
+        with self.assertRaises(gsa.LoginError):
+            self.login(password="wrong")
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), data)
+        self.login()
+        with open(path, "rb") as f:
+            self.assertEqual(plistlib.load(f)["serial_number"], anisette.SERIAL)
+
+    def test_one_apple_refuses_set_by_hand_is_said_to_be_the_client_configs(self):
+        apple = self.start()
+        for serial, said in ((anisette.RETIRED_SERIALS[0], True), (anisette.SERIAL, False)):
+            anisette.configure({"customSerialNumber": serial})
+            apple.refused_serials = (serial,)
+            with self.assertRaises(gsa.LoginError) as caught:
+                self.login()
+            self.assertIn("-20970", str(caught.exception))
+            self.assertEqual("Reset it in Settings › Client config" in str(caught.exception), said)
+            self.assertEqual(self.signed_in_with(), {serial}, "sent as it is, and one server asked")
+        # Without one of them, it's the address.
+        anisette.configure({})
+        apple.refused_serials = (anisette.SERIAL,)
+        with self.assertRaises(gsa.WrongPassword):
+            self.login()
 
     def test_an_identity_signs_in_with_the_one_it_was_made_with(self):
         apple = self.start()

@@ -48,13 +48,20 @@ CURRENT_MAC_USER_AGENT = "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.akd/1.0)"
 XCODE_VERSION = "14.2 (14C18)"
 # The serial number a new identity is made with (X-Apple-I-SRL-NO in both
 # provisioning requests), unless one is set by hand. On 2026-12-28 Apple took
-# 55 of 55 made with it and 6 of 116 made without; sent at sign-in only, it
-# changes nothing. An identity signs in with the one it was made with
+# 55 of 55 made with one and 6 of 116 made without; sent at sign-in only, it
+# changed nothing. An identity signs in with the one it was made with
 # (`Anisette.serial`), as in iLoader and SideStore, since Apple can refuse one
 # that signs in as another device than it was made as (-22410): one from siboot
 # 2.6.0 or older has none and goes on without. It's no real Mac's: the fourth
-# character of a 12-character one is always a letter.
-SERIAL = "C02000000000"
+# character of a 12-character one is always a letter. isideload 1.0.4 (iloader
+# 2.4.9) makes them with the same.
+SERIAL = "C02000010000"
+# Those siboot made identities with before. Since about 2027-01-01 Apple answers
+# a sign-in that sends one with -20970, "Your account information was entered
+# incorrectly", whatever the address, an empty one included: it's the number
+# sent, not the identity, and it doesn't look the account up. So a sign-in
+# starts with another identity (`Anisette.retire`).
+RETIRED_SERIALS = ("C02000000000",)
 # How many identities with it Apple may refuse in one sign-in through a server,
 # or refuse to make, before the next are made without: every sideloader sends
 # the same one, so Apple can stop taking it, and the old odds are better then.
@@ -346,13 +353,22 @@ class Anisette:
         except OSError:
             pass
 
+    def retire(self, keep):
+        """Another identity in place of one made with a serial number Apple no
+        longer takes (`RETIRED_SERIALS`), before it's offered: the answer,
+        -20970, reads like a wrong address, and stops the sign-in. `keep` as in
+        `replace`."""
+        if self.serial in RETIRED_SERIALS:
+            log("anisette: the saved identity's serial number is one Apple refuses; making another")
+            self.replace(keep)
+
     def replace(self, keep):
         """Another identity in place of the one in use, which Apple refused
         (-29004): asked again it gets the same answer, through any server. With
         `keep`, one from an earlier sign-in stays on the disk, since the token
         saved with that sign-in belongs to it, until the new one has signed in
         (`signed_in`)."""
-        if self.serial:
+        if self.serial == SERIAL:
             self.serial_refusals += 1
         if self.earlier and keep:
             self.held = True

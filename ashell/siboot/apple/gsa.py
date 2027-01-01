@@ -50,8 +50,8 @@ class LoginError(Exception):
 class WrongPassword(LoginError):
     """-20101 / -20970 / -22406, with Apple's own words. -20970 comes before
     the password is sent: Apple knows no such address, or refuses siboot
-    itself (`APP_NAME`). -22406 can also mean Apple is throttling, or did not
-    believe the anisette identity."""
+    itself (`APP_NAME`, `anisette.RETIRED_SERIALS`). -22406 can also mean
+    Apple is throttling, or did not believe the anisette identity."""
 
     def __str__(self):
         if self.args[0].startswith("-20970"):
@@ -798,6 +798,8 @@ def login_through(gs, email, password, ask, trying, keep):
         asked.append(prompt)
         return ask(prompt)
 
+    with gs.anisette_lock:
+        gs.anisette.retire(keep)
     for n in range(1, IDENTITIES + 1):
         trying()
         try:
@@ -912,7 +914,13 @@ def login(email, password, ask, status, store_client, home=""):
             except Unreachable:
                 log("gsa: stopping: the anisette server isn't the problem, so another wouldn't help")
                 raise
-            except (WrongPassword, Stop, Cancelled):
+            except WrongPassword as e:
+                # Not the address, with a serial number Apple refuses set by hand.
+                if (e.args[0].startswith("-20970") and
+                        anisette.client_config().get("customSerialNumber") in anisette.RETIRED_SERIALS):
+                    raise blame_config(e) from e
+                raise
+            except (Stop, Cancelled):
                 raise
             except Other as e:
                 log("gsa: %s as %s: %s" % (host, claim, e))
@@ -925,9 +933,13 @@ def login(email, password, ask, status, store_client, home=""):
             % (host_of(anisette.chosen()), shown) if anisette.chosen() else
             "No anisette server worked, and sign-in needs one (%s). Try again later." % shown)
     if _says(shown) == 1 and anisette.client_config():
-        raise Other("%s. It may be the client config: it isn't siboot's own. Reset it in Settings › Client config, "
-                    "then try again." % str(shown).rstrip("."))
+        raise blame_config(shown)
     raise shown
+
+
+def blame_config(e):
+    return Other("%s. It may be the client config: it isn't siboot's own. Reset it in Settings › Client config, "
+                 "then try again." % str(e).rstrip("."))
 
 
 def host_of(server):

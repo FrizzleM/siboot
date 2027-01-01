@@ -482,6 +482,15 @@ class Handoff(unittest.TestCase):
         # One saved in SideStore stays.
         for made_with in (None, "", "MADE"):
             self.assertEqual(after(saved="THEIRS", made_with=made_with), "THEIRS")
+        # Not one Apple refuses: it gets its identity's, or the one siboot uses now.
+        old, = handoff.anisette.RETIRED_SERIALS
+        for opened in (False, True):
+            self.assertEqual(after(saved=old, opened=opened, made_with="MADE"), "MADE")
+            self.assertIsNone(after(saved=old, opened=opened, made_with=""))
+            self.assertEqual(after(opened=opened, made_with=old), handoff.anisette.SERIAL, "a sign-in from 2.6.1")
+            for made_with, asks in ((None, False), ("MADE", True), ("", True)):
+                self.assertEqual(after(saved=old, opened=opened, made_with=made_with, asks=asks),
+                                 handoff.anisette.SERIAL)
 
     def test_madeira_gets_only_https_servers(self):
         d = handoff.madeira_signing(sign_in())
