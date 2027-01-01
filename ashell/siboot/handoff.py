@@ -217,6 +217,9 @@ def sidestore_anisette(prefs, sign_in=None):
         prefs["customAnisetteUserAgent"] = SIDESTORE_USER_AGENT
         if not mine:
             changes.append("client info macOS 26.6, spelled “Mac OS X”")
+    if sign_in and prefs.get("customAnisetteSerialNumber") in anisette.RETIRED_SERIALS:
+        # Apple refuses it, and the identity handed over has its own.
+        del prefs["customAnisetteSerialNumber"]
     if not prefs.get("customAnisetteSerialNumber") and "customSerialNumber" not in mine:
         # SideStore has to sign in with the serial number its identity was made
         # with. One that's given none makes its own, which needs

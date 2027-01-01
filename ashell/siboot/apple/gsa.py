@@ -798,6 +798,8 @@ def login_through(gs, email, password, ask, trying, keep):
         asked.append(prompt)
         return ask(prompt)
 
+    with gs.anisette_lock:
+        gs.anisette.retire(keep)
     for n in range(1, IDENTITIES + 1):
         trying()
         try:
