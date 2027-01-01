@@ -24,14 +24,20 @@ from .sign import bundle, codesign, macho
 # own rather than wear the old one. `removed`: paths in the app
 # ("Frameworks/Foo.framework"); `removed_dylibs`: what its executable no
 # longer loads. `entitlements`: the picked file's name; `tweaks`: theirs, in
-# the order they load.
+# the order they load. The last four are how it's signed (SIGNING): `app_id`,
+# the App ID it takes ("" its own); `own_ids`, one for each extension;
+# `watch`, its Apple Watch app too; `copy`, LiveContainer made into
+# LiveContainer2 or 3 (bundle.livecontainer_copy).
 FIELDS = {"name": "", "bundle_id": "", "version": "", "version_of": "", "icon": False, "removed": [],
           "removed_dylibs": [], "appearance": "", "minimum_os": "", "files_access": False, "document_browser": False,
           "promotion": False, "game_mode": False, "full_screen": False, "no_url_schemes": False,
-          "rename_translations": True, "liquid_glass": "", "tweaks": [], "into_extensions": False, "entitlements": ""}
+          "rename_translations": True, "liquid_glass": "", "tweaks": [], "into_extensions": False, "entitlements": "",
+          "app_id": "", "own_ids": False, "watch": False, "copy": ""}
 # The ones that say how others are done, and change nothing themselves.
 HOW = ("version_of", "rename_translations", "into_extensions")
-VALUES = {"appearance": ("", "Light", "Dark"), "liquid_glass": ("", "off", "on"),
+# The ones that say how the app is signed, and change nothing in it.
+SIGNING = ("app_id", "own_ids", "watch", "copy")
+VALUES = {"appearance": ("", "Light", "Dark"), "liquid_glass": ("", "off", "on"), "copy": ("",) + bundle.COPIES,
           "minimum_os": ("", "18.0", "17.0", "16.0", "15.0", "14.0")}
 # Info.plist keys a switch turns on, and what the log calls it.
 SWITCHES = [("files_access", ("LSSupportsOpeningDocumentsInPlace", "UIFileSharingEnabled"), "shown in Files"),
@@ -65,14 +71,16 @@ def clean(raw):
             continue
         out[k] = list(dict.fromkeys(x for x in v if isinstance(x, str))) if isinstance(v, list) else \
             v.strip() if isinstance(v, str) else v
-    if out["bundle_id"] and not is_bundle_id(out["bundle_id"]):
-        out["bundle_id"] = ""
+    for k in ("bundle_id", "app_id"):
+        if out[k] and not is_bundle_id(out[k]):
+            out[k] = ""
     return out
 
 
-def plain(choices):
-    """Whether an app signed with these comes out as it is."""
-    return all(choices[k] == v for k, v in FIELDS.items() if k not in HOW)
+def plain(choices, but=()):
+    """Whether an app signed with these comes out as it is (`but`: whatever
+    these ones say)."""
+    return all(choices[k] == v for k, v in FIELDS.items() if k not in HOW + tuple(but))
 
 
 def resolved(choices, name, bundle_id, version):
@@ -97,7 +105,10 @@ def in_words(choices):
     words = [w for w, on in (("name", choices["name"]), ("identifier", choices["bundle_id"]),
                              ("version", choices["version"]), ("icon", choices["icon"]),
                              (n("tweak", len(choices["tweaks"])), choices["tweaks"]),
-                             ("%d left out" % left_out, left_out), ("entitlements", choices["entitlements"])) if on]
+                             ("%d left out" % left_out, left_out), ("entitlements", choices["entitlements"]),
+                             ("App ID", choices["app_id"]), ("App IDs for its extensions", choices["own_ids"]),
+                             ("Apple Watch app", choices["watch"]),
+                             (choices["copy"], choices["copy"])) if on]
     switched = sum(1 for k in ("appearance", "minimum_os", "no_url_schemes", "liquid_glass") if choices[k]) + \
         sum(1 for k, _, _ in SWITCHES if choices[k])
     return ", ".join(words + ([n("setting", switched)] if switched else []))
@@ -222,9 +233,10 @@ def of_app(bundle_id, build=None):
     return Kept("build-" + build if build else "app-" + _safe(bundle_id))
 
 
-def of_installed(bundle_id):
-    """What the app installed as `bundle_id` was signed with."""
-    return Kept("installed-" + _safe(bundle_id))
+def of_installed(bundle_id, where="installed"):
+    """What the app installed as `bundle_id` was signed with. `where`: on
+    another device than this iPhone (appletv.py)."""
+    return Kept("%s-%s" % (where, _safe(bundle_id)))
 
 
 def _entitlements(data):
@@ -269,8 +281,11 @@ def _picture(z, files, base, loose=False):
 def contents(path):
     """What the Customize page shows of the IPA at `path`, read without
     unpacking it: the app's own values, its icon and the other icons it has
-    as PNGs, what's in Frameworks/, PlugIns/ and Extensions/, and the
-    libraries its executable loads from inside the app."""
+    as PNGs, what's in Frameworks/, PlugIns/ and Extensions/, the libraries
+    its executable loads from inside the app, whether it has an Apple Watch
+    app, the copies of it that can be made (`copies`), whether it keeps its
+    own App ID whatever is picked (`renews`), and whether it's an Apple TV
+    app (`tv`), whose icon isn't a picture that can be swapped."""
     peek = bundle.peek(path)
     with bundle.archive(path) as z:
         names = z.namelist()
@@ -310,18 +325,24 @@ def contents(path):
             "icon": icon, "icons": others, "frameworks": items("Frameworks"),
             "plugins": items("PlugIns") + items("Extensions", ".appex"),
             "dylibs": [p for p in loads if not p.startswith("/")],
-            "system": sum(1 for p in loads if p.startswith("/")), "url_schemes": bool(info.get("CFBundleURLTypes"))}
+            "system": sum(1 for p in loads if p.startswith("/")), "url_schemes": bool(info.get("CFBundleURLTypes")),
+            "watch": peek.watch, "copies": list(bundle.COPIES) if peek.id == catalog.BUNDLE_IDS[catalog.LIVECONTAINER] else [],
+            "renews": catalog.renews_itself(peek.id, catalog.holds_sidestore(names)), "tv": peek.tv}
 
 
 # ------------------------------------------------------ Changing the app
 
-def apply(ipa, kept):
+def apply(ipa, kept, copy=""):
     """Changes the app in `ipa` (a bundle.Ipa) as `kept` says, before it's
     signed: (what it changed, for the log; the entitlements to sign it with
-    as well, or None). Nothing is asked of Apple before this has gone well."""
+    as well, or None). Nothing is asked of Apple before this has gone well.
+    `copy`: the copy of LiveContainer it was made into, whose name,
+    identifier, icon and link are its own."""
     main = ipa.main_app()
     c = resolved(kept.choices(), main.name, main.id, main.version)
-    if plain(c):
+    if copy:
+        c.update({k: FIELDS[k] for k in ("name", "bundle_id", "icon", "no_url_schemes")})
+    if plain(c, SIGNING):
         return [], None
     info, done = dict(main.info), []
     for path in c["removed"]:       # first, so nothing below changes what goes

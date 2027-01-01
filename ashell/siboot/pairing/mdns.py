@@ -30,6 +30,21 @@ def header(answers, additional=0, flags=0x8400, questions=0):
     return struct.pack(">HHHHHH", 0, flags, questions, answers, 0, additional)
 
 
+def question(owner, kind):
+    """A query for `owner`'s records of `kind`."""
+    return header(0, flags=0, questions=1) + name(owner) + struct.pack(">HH", kind, 1)
+
+
+def txt(rdata):
+    """A TXT record's keys and values."""
+    out, i = {}, 0
+    while i < len(rdata):
+        k, _, v = rdata[i + 1:i + 1 + rdata[i]].decode("utf-8", "replace").partition("=")
+        out.setdefault(k, v)
+        i += 1 + rdata[i]
+    return out
+
+
 class Announcement:
     def __init__(self, service, instance, host, addresses, port, txt, addresses6=()):
         self.service = service            # _remotepairing-pairable-host._tcp.local

@@ -2,6 +2,72 @@
 
 About › Release notes shows them, newest first.
 
+## 2.7.0 (work in progress)
+
+- **Sources has a tab of its own**, between Tools and About, instead of a tile in Tools. The number of updates shows
+  on the tab.
+- **Developer portal has an icon** in Settings, in the main color.
+- **Side by Side's icon takes the main color** picked in Settings. It stayed blue.
+- JIT's icon no longer turns purple when the main color is white or grey.
+
+Most of the rest comes from [BariStore](https://github.com/barismd/BariStore), which had it first.
+
+- **Apple TV** (Tools): pair with an Apple TV on the same Wi-Fi, install apps made for tvOS on it and refresh them.
+  `siboot refresh tv` does the refresh from a Shortcut.
+- **Apple Watch apps.** With **Install on Apple Watch** on, under Customize, an app's Watch app goes to the Watch paired
+  with this iPhone, and refreshes keep it going. It needs App IDs of its own.
+- **An app can take over an App ID no app uses any more.** A free Apple ID gets 10 App IDs a week, and deleting an app
+  gives none back. When none is left, siboot offers those of apps that are gone. You can also pick one under Customize.
+  Updates and refreshes keep it.
+- **Developer portal and Entitlements say which app uses each App ID**, and which are free.
+- **An App ID for each extension**, for the few apps iOS refuses without. siboot offers it then, and Customize has a
+  switch for it.
+- **Update all**, in My apps and Sources, installs every update your sources have in one go.
+- **Install in LiveContainer**, for an app of a source or your own IPA. It takes no App ID there, and isn't one of a free
+  Apple ID's three apps.
+- **LiveContainer2 and LiveContainer3.** Customize installs LiveContainer as a second and a third copy that share its
+  apps, so two of them can be open at once.
+- **Home Screen icons that open an app with JIT**, from Tools › JIT.
+- **Your own JIT scripts**: Tools › JIT takes .js files made for StikDebug, and so does `siboot openjit`. A script set in
+  LiveContainer for an app inside it is used too.
+- **Sources shows its sources' news**, and can import and export the list, put it in another order, and leave a source out
+  for a while.
+- **Links** can add a source to siboot, get an IPA or open an app's page. siboot asks before it adds or downloads anything.
+- **Settings › Proxy**, HTTP or SOCKS5, for a network that blocks Apple or GitHub.
+- **Dutch, Russian, Arabic and Traditional Chinese.**
+- **Sign again**, on an app's page, for one that doesn't open any more. Its data stays.
+- **An app keeps all of its app groups.** One group took their place, so an app that shares data through several, or looks
+  for its own, didn't find it.
+- **A refresh downloads an app's IPA again when it's gone**, from a source that still has that version.
+- **Old provisioning profiles are removed** once a newer one does their work. Dozens of them make Settings › General ›
+  VPN & Device Management slow to open.
+
+### Fixed
+
+- **A long install no longer looks failed when it worked.** iOS checks now and then that the connection is alive. siboot
+  didn't answer, so iOS hung up after about 30 seconds. siboot answers now, and when iOS's last word gets lost it looks
+  whether the app is there, with Side by Side on their iPhone. It looks for longer the bigger the app is: an iPhone 11 Pro
+  took 83 seconds to install 200 MB. Thanks to [gablilli](https://github.com/gablilli) (#30), who measured it.
+- **An install iOS refuses because its provisioning profile is banned (0xe8008024) says so**, and to use another Apple ID
+  or, with a certificate of your own, to import another. It said to try again, or offered to spend more App IDs on the
+  app's extensions. Also by gablilli (#30).
+- IPAs with a library whose old signature is damaged, with an old library's 32-bit code, or with a Java file in them are
+  signed now. siboot refused them.
+- A refresh looks at the app first. If another tool installed it again since, siboot signs it anew; a new profile alone
+  left it unable to open.
+- **An install iOS refuses for its certificate (0xe8008018) says so**, and siboot offers to revoke the certificate and
+  make a new one. With a certificate of your own, it says to import another. It only said to try again.
+- A certificate that has run out or was revoked is no longer picked to sign with when Apple still lists it. Of several
+  that would do, siboot takes the one that lasts longest.
+- **Sound effects play.** They never did: siboot refused its own page's requests for them, as WebKit didn't say they
+  came from that page. Its page's word that another app came in front was refused too, so siboot could say that an app
+  it opened hadn't.
+- **Sound effects can play in Silent Mode too**: Settings › Sounds has a switch, and says when Silent Mode is why
+  nothing plays. They play at the volume of media then, over your music. siboot also stays quiet when iOS doesn't tell
+  it whether Silent Mode is on.
+- In the nine languages besides English, a route's stops were numbered with the verb "stop", and in four "None" said
+  "Deselect" where it's a value.
+
 ## 2.6.2 (January 2027)
 
 - **Sign-in gets past Apple's error -20970**, "Your account information was entered incorrectly". Since 1 January Apple

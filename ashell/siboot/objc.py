@@ -41,6 +41,10 @@ class ObjC:
         self.lib.class_getInstanceVariable.argtypes = [ID, ctypes.c_char_p]
         self.lib.object_getIvar.restype = ID
         self.lib.object_getIvar.argtypes = [ID, ID]
+        self.lib.class_getInstanceMethod.restype = self.lib.method_getImplementation.restype = ID
+        self.lib.class_getInstanceMethod.argtypes = self.lib.method_setImplementation.argtypes = [ID, ID]
+        self.lib.method_getImplementation.argtypes = [ID]
+        self.lib.method_setImplementation.restype = ID
         self.lib.objc_autoreleasePoolPush.restype = ID
         self.lib.objc_autoreleasePoolPop.argtypes = [ID]
         self.send = ctypes.cast(self.lib.objc_msgSend, ID).value
@@ -87,6 +91,20 @@ class ObjC:
         there is none."""
         v = self.lib.class_getInstanceVariable(self.lib.object_getClass(obj), name.encode())
         return self.lib.object_getIvar(obj, v) if v else None
+
+    def replace(self, obj, selector, types, made):
+        """Has `selector` of `obj`'s class run `made(own)`: a function of
+        (self, _cmd, arguments of these `types`) that answers nothing, given
+        the method's own, to call the same way. What puts that one back.
+        OSError when the class has no such method."""
+        method = self.lib.class_getInstanceMethod(self.lib.object_getClass(obj), self.sel(selector))
+        if not method:
+            raise OSError("no method %s" % selector)
+        kind, own = ctypes.CFUNCTYPE(None, ID, ID, *types), self.lib.method_getImplementation(method)
+        ours = kind(made(kind(own)))
+        _kept.append(ours)      # one may be running as it's put back
+        self.lib.method_setImplementation(method, ctypes.cast(ours, ID))
+        return lambda: self.lib.method_setImplementation(method, own)
 
     def pool(self):
         return self.lib.objc_autoreleasePoolPush()

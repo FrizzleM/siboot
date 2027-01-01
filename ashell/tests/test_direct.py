@@ -550,7 +550,7 @@ class Way(unittest.TestCase):
                 (app_mod.App, "get_build", lambda a, build, c, ios: (ipa, None)),
                 (install, "shared", lambda ctx: install.Shared(portal.DevCert(b"der", None, "SERIAL", "MID"), [])),
                 (install, "sign", self.sign),
-                (install, "install", lambda s, prepared, status: self.on.append(s.where)),
+                (install, "install", lambda s, prepared, status, landed=None: self.on.append(s.where)),
                 (handoff, "hand_over", lambda *a: handoff.Handed())):
             self.patch(owner, name, value)
         install.save([])
@@ -561,7 +561,7 @@ class Way(unittest.TestCase):
 
     meanwhile = None        # what happens to the network while the app is signed
 
-    def sign(self, ctx, sh, ipa, build, rec, kept=None, own=None):
+    def sign(self, ctx, sh, ipa, build, rec, kept=None, own=None, entry=None):
         if self.meanwhile:
             self.meanwhile()
         return install.Prepared(

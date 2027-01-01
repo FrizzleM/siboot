@@ -78,7 +78,7 @@ class Case(unittest.TestCase):
 
     def refreshes(self, job):
         """Has App.refresh be `job(app, only)`."""
-        self.patch(app_mod.App, "refresh", job)
+        self.patch(app_mod.App, "refresh", lambda app, only=None, again=False: job(app, only))
 
 
 class FromShortcuts(Case):
@@ -342,6 +342,9 @@ class View:
 
     def load(self, url):
         self.log.append(("load", url))
+
+    def catch_links(self, take):
+        self.take = take
 
     def stop(self):
         if self.on:

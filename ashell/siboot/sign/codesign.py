@@ -13,11 +13,22 @@ from .. import crypto, der
 
 PAGE_SHIFT = 14
 PAGE = 1 << PAGE_SHIFT
+# An Apple Watch's arm64_32 code is hashed by 4 KiB, as Apple's codesign hashes it: a page every kernel takes.
+WATCH_PAGE_SHIFT = 12
 
+LC_SEGMENT = 0x1
 LC_SEGMENT_64 = 0x19
 LC_CODE_SIGNATURE = 0x1D
 LC_UUID = 0x1B
-MH_EXECUTE = 2
+LC_SYMTAB, LC_DYSYMTAB, LC_DYLD_INFO, LC_NOTE = 0x2, 0xB, 0x22, 0x31
+# The commands that name one piece of __LINKEDIT (linkedit_data_command), the signature's left out: split info, function
+# starts, data in code, the libraries' requirements, the linker's hints, exports, fixups, atoms.
+LINKEDIT_DATA = (0x1E, 0x26, 0x29, 0x2B, 0x2E, 0x33, 0x34, 0x36)
+LC_BUILD_VERSION = 0x32
+VERSION_MIN = {0x24: 1, 0x25: 2, 0x2F: 3, 0x30: 4}      # the older commands: macOS, iOS, tvOS, watchOS
+MH_EXECUTE, MH_DYLIB, MH_BUNDLE = 2, 6, 8
+CPU_ARCH_ABI64 = 0x01000000     # in a slice's CPU type: 64-bit code (arm64, x86_64)
+CPU_ARM64_32 = 0x0200000C       # an Apple Watch's code: Series 4 to 8 and SE run no other, newer ones both
 
 CSMAGIC_REQUIREMENT = 0xFADE0C00
 CSMAGIC_REQUIREMENTS = 0xFADE0C01
@@ -46,7 +57,8 @@ ZERO_FILL = (0x1, 0xC, 0x12)        # kinds of section that take no room in the 
 JIT_REQUESTS = ((b"\xa0\x01\x3e\xd4", "universal"), (b"\x20\x0d\x20\xd4", "legacy"))
 
 THIN = b"\xcf\xfa\xed\xfe"
-MACHO_MAGICS = (THIN, b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xce", b"\xca\xfe\xba\xbe",
+THIN_32 = b"\xce\xfa\xed\xfe"
+MACHO_MAGICS = (THIN, b"\xfe\xed\xfa\xcf", THIN_32, b"\xfe\xed\xfa\xce", b"\xca\xfe\xba\xbe",
                 b"\xca\xfe\xba\xbf")
 
 
@@ -89,7 +101,27 @@ def is_thin(data):
 
 
 def is_macho(data):
-    return data[:4] in MACHO_MAGICS
+    """Code iOS loads: a program, a library or a bundle, thin or fat, by its
+    first 16 bytes. Not a Java class, which starts as a fat one does (its
+    version is where the number of slices would be), an object file or a
+    dSYM's: those are sealed as any other file."""
+    magic = bytes(data[:4])
+    if magic not in MACHO_MAGICS or len(data) < 16:
+        return False
+    if magic[:2] == b"\xca\xfe":
+        return 0 < struct.unpack_from(">I", data, 4)[0] <= 16
+    return struct.unpack_from("<I" if magic[1:] == b"\xfa\xed\xfe" else ">I", data, 12)[0] in (
+        MH_EXECUTE, MH_DYLIB, MH_BUNDLE)
+
+
+def is_32bit(data):
+    """A thin 32-bit Mach-O (armv7, armv7s, armv7k, arm64_32, i386)."""
+    return bytes(data[:4]) in (THIN_32, b"\xfe\xed\xfa\xce")
+
+
+def is_arm64_32(data):
+    """A thin Mach-O of an Apple Watch's arm64_32 code."""
+    return bytes(data[:4]) == THIN_32 and len(data) >= 8 and _le32(data, 4) == CPU_ARM64_32
 
 
 def _le32(d, o):
@@ -106,42 +138,53 @@ class _Segment:
 
 
 class Thin:
-    """A thin Mach-O's header: its first bytes (`read_head`) and its size."""
+    """A thin Mach-O's header: its first bytes (`read_head`) and its size.
+    64-bit code, or an Apple Watch's arm64_32, whose header and segments are
+    the 32-bit ones."""
 
     def __init__(self, head, length):
         if len(head) < 32:
             raise SignError("truncated Mach-O")
-        if head[:4] in (b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xce"):
+        self.watch = is_arm64_32(head)
+        if is_32bit(head) and not self.watch:
             raise SignError("this IPA contains a 32-bit binary; iOS 27 cannot run it")
-        if head[:4] != THIN:
+        if head[:4] != THIN and not self.watch:
             raise SignError("not a little-endian 64-bit Mach-O")
         self.head, self.len = head, length
         self.filetype, self.ncmds, self.sizeofcmds = _le32(head, 12), _le32(head, 16), _le32(head, 20)
-        end = 32 + self.sizeofcmds
+        self.start = 28 if self.watch else 32       # where its load commands start
+        # Of a segment's command: how its numbers are read, where its vmsize, fileoff, filesize and count of sections
+        # are, where the sections start, how long each is, and where its offset and its flags are in it.
+        number, at_vmsize, at_fileoff, at_filesize, at_count, at_sections, section, at_offset, at_flags = \
+            (_le32, 28, 32, 36, 48, 56, 68, 40, 56) if self.watch else (_le64, 32, 40, 48, 64, 72, 80, 48, 64)
+        self.sizes = ("<I" if self.watch else "<Q", at_vmsize, at_filesize)
+        end = self.start + self.sizeofcmds
         if end > len(head):
             raise SignError("Mach-O load commands run past the file")
         text = linkedit = None
         last, first_section, self.signature, self.uuid = 0, None, None, None
-        off = 32
+        self.named = 0      # where the last piece of the file a command names ends, the signature left out
+        off = self.start
         for _ in range(self.ncmds):
             if off + 8 > end:
                 raise SignError("truncated load command")
             cmd, size = _le32(head, off), _le32(head, off + 4)
             if size < 8 or off + size > end:
                 raise SignError("bad load command size")
-            if cmd == LC_SEGMENT_64:
+            if cmd == (LC_SEGMENT if self.watch else LC_SEGMENT_64) and size >= at_sections:
                 name = bytes(head[off + 8:off + 24])
-                seg = _Segment(_le64(head, off + 32), _le64(head, off + 40), _le64(head, off + 48), off)
+                seg = _Segment(number(head, off + at_vmsize), number(head, off + at_fileoff),
+                               number(head, off + at_filesize), off)
                 if seg.filesize > 0:
                     last = max(last, seg.fileoff)
-                sections = _le32(head, off + 64)
+                sections = _le32(head, off + at_count)
                 starts = [seg.fileoff] if not sections and seg.filesize else []
                 for i in range(sections):
-                    s = off + 72 + i * 80
-                    if s + 80 > off + size:
+                    s = off + at_sections + i * section
+                    if s + section > off + size:
                         break
-                    if _le32(head, s + 64) & 0xFF not in ZERO_FILL:
-                        starts.append(_le32(head, s + 48))
+                    if _le32(head, s + at_flags) & 0xFF not in ZERO_FILL:
+                        starts.append(_le32(head, s + at_offset))
                 first_section = min([o for o in starts + [first_section] if o], default=None)
                 if name.startswith(b"__TEXT\0"):
                     text = seg
@@ -151,6 +194,8 @@ class Thin:
                 self.signature = (off, _le32(head, off + 8), _le32(head, off + 12))
             elif cmd == LC_UUID and size >= 24:
                 self.uuid = bytes(head[off + 8:off + 24]).hex().upper()
+            else:
+                self.named = max([self.named] + [at + n for at, n in self._pieces(off, cmd, size) if at and n])
             off += size
         if text is None:
             raise SignError("no __TEXT segment")
@@ -158,18 +203,55 @@ class Thin:
             raise SignError("no __LINKEDIT segment")
         self.text, self.linkedit, self.last_fileoff, self.first_section = text, linkedit, last, first_section
 
+    def _pieces(self, off, cmd, size):
+        """[(where, how long)] of what a load command names in __LINKEDIT."""
+        n = lambda i: _le32(self.head, off + i)
+        if cmd in LINKEDIT_DATA and size >= 16:
+            return [(n(8), n(12))]
+        if cmd == LC_SYMTAB and size >= 24:
+            return [(n(8), n(12) * (12 if self.watch else 16)), (n(16), n(20))]
+        if cmd == LC_DYSYMTAB and size >= 80:
+            # Contents, modules, references, indirect symbols, relocations.
+            return [(n(at), n(at + 4) * each) for at, each in (
+                (32, 8), (40, 52 if self.watch else 56), (48, 4), (56, 4), (64, 8), (72, 8))]
+        if cmd & 0x7FFFFFFF == LC_DYLD_INFO and size >= 48:
+            return [(n(at), n(at + 4)) for at in range(8, 48, 8)]
+        if cmd == LC_NOTE and size >= 40:
+            return [(_le64(self.head, off + 24), _le64(self.head, off + 32))]
+        return []
+
+    def platform(self):
+        """The system it was made for (2 iOS, 3 tvOS, 4 watchOS, 7 iOS's
+        simulator…); None when it doesn't say."""
+        off = self.start
+        for _ in range(self.ncmds):
+            cmd, size = _le32(self.head, off), _le32(self.head, off + 4)
+            if cmd == LC_BUILD_VERSION and size >= 24:
+                return _le32(self.head, off + 8)
+            if cmd in VERSION_MIN:
+                return VERSION_MIN[cmd]
+            off += size
+        return None
+
     def code_end(self):
+        """Where the code to sign ends and its signature goes: over the one it
+        has. Tools that change a library often leave that one badly: with bytes
+        after it, shorter than the file, empty, or cut off (BariStore's issue
+        133, a WeChat plugin). It's replaced all the same when nothing a load
+        command names is behind it, as ldid and SideStore do; bytes after
+        __LINKEDIT, which nothing loads, are left out."""
         if self.linkedit.fileoff != self.last_fileoff:
             raise SignError("__LINKEDIT is not the last segment; this binary cannot be re-signed safely")
-        linkedit_end = self.linkedit.fileoff + self.linkedit.filesize
+        end = self.linkedit.fileoff + self.linkedit.filesize
         if self.signature:
             _, dataoff, datasize = self.signature
-            if dataoff + datasize != self.len or linkedit_end != self.len:
-                raise SignError("the existing signature is not at the end of the binary")
-            return dataoff
-        if linkedit_end != self.len:
-            raise SignError("the binary has data after __LINKEDIT")
-        return self.len
+            if dataoff + datasize == self.len == end:
+                return dataoff
+            if self.linkedit.fileoff <= dataoff <= self.len and self.named <= dataoff:
+                return dataoff
+        if max(end, self.named) > self.len:
+            raise SignError("the binary ends early")
+        return max(end, self.named)
 
     def patched(self, dataoff, datasize):
         """The head with the load commands announcing a signature of
@@ -179,17 +261,34 @@ class Thin:
             off = self.signature[0]
             struct.pack_into("<II", d, off + 8, dataoff, datasize)
         else:
-            at = 32 + self.sizeofcmds
+            at = self.start + self.sizeofcmds
             if self.first_section is None or self.first_section < at + 16 or len(d) < at + 16:
                 raise SignError("no room for a signature load command")
             struct.pack_into("<II", d, 16, self.ncmds + 1, self.sizeofcmds + 16)
             struct.pack_into("<IIII", d, at, LC_CODE_SIGNATURE, 16, dataoff, datasize)
         size = (dataoff - self.linkedit.fileoff) + datasize
         vmsize = max(self.linkedit.vmsize, (size + 16383) & ~16383)
-        c = self.linkedit.cmd_offset
-        struct.pack_into("<Q", d, c + 32, vmsize)
-        struct.pack_into("<Q", d, c + 48, size)
+        number, at_vmsize, at_filesize = self.sizes
+        struct.pack_into(number, d, self.linkedit.cmd_offset + at_vmsize, vmsize)
+        struct.pack_into(number, d, self.linkedit.cmd_offset + at_filesize, size)
         return bytes(d)
+
+
+def entitlements_in(signature):
+    """The entitlements plist (bytes) in a code signature's SuperBlob, or
+    None."""
+    try:
+        magic, _, count = struct.unpack_from(">III", signature, 0)
+        if magic != CSMAGIC_EMBEDDED_SIGNATURE:
+            return None
+        for i in range(min(count, 64)):
+            slot, off = struct.unpack_from(">II", signature, 12 + i * 8)
+            if slot == SLOT_ENTITLEMENTS:
+                magic, length = struct.unpack_from(">II", signature, off)
+                return signature[off + 8:off + length] if magic == CSMAGIC_ENTITLEMENTS else None
+    except struct.error:
+        pass
+    return None
 
 
 def macho_uuid(data):
@@ -233,15 +332,22 @@ def head_of(data):
 
 
 def first_head(f, length):
-    """A Mach-O's first architecture, from `f` at its start: (its first
-    bytes, as `read_head` gives them, and its size)."""
+    """A Mach-O's first 64-bit architecture, from `f` at its start: (its first
+    bytes, as `read_head` gives them, and its size). An old library's 32-bit
+    ones come first, and nothing here runs them."""
     first = read_exact(f, 4)
     if first in (b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf"):
         wide = first[3] == 0xBF
-        fat = first + read_exact(f, 36)
-        if len(fat) < 40:
+        fat = first + read_exact(f, 4)
+        count = struct.unpack_from(">I", fat, 4)[0] if len(fat) == 8 else 0
+        step = 32 if wide else 20
+        if not 0 < count <= 16:
+            raise SignError("bad fat header")
+        fat += read_exact(f, step * count)
+        if len(fat) < 8 + step * count:
             raise SignError("the binary is cut short")
-        at, length = struct.unpack_from(">QQ" if wide else ">II", fat, 16)
+        listed = [struct.unpack_from(">IIQQ" if wide else ">IIII", fat, 8 + i * step) for i in range(count)]
+        _, _, at, length = next((s for s in listed if s[0] & CPU_ARCH_ABI64), listed[0])
         if at < len(fat):
             raise SignError("bad fat header")
         for skipped in range(len(fat), at, 1 << 20):
@@ -308,7 +414,8 @@ def der_entitlements(d):
     return der.tlv(0x70, der.integer(1) + der.tlv(0xB0, _der_entries(d)))
 
 
-def code_directory(identifier, team, code_limit, specials, pages, exec_base, exec_limit, exec_flags):
+def code_directory(identifier, team, code_limit, specials, pages, exec_base, exec_limit, exec_flags,
+                   page_shift=PAGE_SHIFT):
     ident = identifier.encode() + b"\0"
     team_bytes = team.encode() + b"\0" if team else b""
     highest = max(specials) if specials else 0
@@ -318,7 +425,7 @@ def code_directory(identifier, team, code_limit, specials, pages, exec_base, exe
     total = hash_offset + len(pages) * 32
     d = struct.pack(">9I", CSMAGIC_CODEDIRECTORY, total, 0x20400, 0, hash_offset, header, highest, len(pages),
                     code_limit)
-    d += bytes((32, 2, 0, PAGE_SHIFT)) + struct.pack(">4I", 0, 0, team_offset, 0)
+    d += bytes((32, 2, 0, page_shift)) + struct.pack(">4I", 0, 0, team_offset, 0)
     d += struct.pack(">4Q", 0, exec_base, exec_limit, exec_flags)
     d += ident + team_bytes
     d += b"".join(specials.get(slot, b"\0" * 32) for slot in range(highest, 0, -1))
@@ -413,9 +520,10 @@ def sign_thin(f, length, target, identity, out, first=b"", changed=None):
     team = identity.team
 
     def directory(pages):
-        return code_directory(target.identifier, team, dataoff, specials, pages, exec_base, exec_limit, flags)
+        return code_directory(target.identifier, team, dataoff, specials, pages, exec_base, exec_limit, flags, shift)
 
-    pages = (dataoff + PAGE - 1) // PAGE
+    shift = WATCH_PAGE_SHIFT if mach.watch else PAGE_SHIFT
+    pages = (dataoff + (1 << shift) - 1) >> shift
     blank = directory([b"\0" * 32] * pages)
     wrapper_len = 8 + len(cms(blank, identity, False))
     size = (12 + 8 * (len(blobs) + 2) + len(blank) + wrapper_len + sum(len(b) for _, b in blobs) + 15) & ~15
@@ -426,7 +534,7 @@ def sign_thin(f, length, target, identity, out, first=b"", changed=None):
     body = max(0, code_end - len(patched))
     hashes = []
     for i in range(pages):
-        want = min(dataoff - i * PAGE, PAGE)
+        want = min(dataoff - (i << shift), 1 << shift)
         n = min(want, len(head))
         page = bytes(head[:n])
         head = head[n:]
@@ -477,7 +585,11 @@ def _sign_in_memory(data, target, identity):
 
 
 def sign_macho(data, target, identity):
-    """Signs a thin or fat (32-bit header) Mach-O in memory."""
+    """Signs a thin or fat (32-bit header) Mach-O in memory. A fat one's 32-bit
+    slices are left out, as `lipo -remove` would: iOS has run no 32-bit code
+    since iOS 11, and old tweak libraries carry an armv7 slice beside their
+    arm64 one (BariStore's issue 31). An Apple Watch's arm64_32 one is signed
+    beside the arm64 one."""
     if len(data) < 4:
         raise SignError("empty binary")
     magic = struct.unpack_from(">I", data, 0)[0]
@@ -486,14 +598,18 @@ def sign_macho(data, target, identity):
     if magic != 0xCAFEBABE:
         return _sign_in_memory(data, target, identity)
     count = struct.unpack_from(">I", data, 4)[0]
-    if count > 16 or len(data) < 8 + count * 20:
+    if not 0 < count <= 16 or len(data) < 8 + count * 20:
         raise SignError("bad fat header")
     slices = []
     for i in range(count):
         cpu, sub, off, size, align = struct.unpack_from(">5I", data, 8 + i * 20)
         if off + size > len(data):
             raise SignError("fat slice runs past the file")
-        slices.append((cpu, sub, max(align, 4), _sign_in_memory(data[off:off + size], target, identity)))
+        if not is_32bit(data[off:off + 4]) or is_arm64_32(data[off:off + 8]):
+            slices.append((cpu, sub, max(align, 4), _sign_in_memory(data[off:off + size], target, identity)))
+    if not slices:
+        raise SignError("this IPA contains a 32-bit binary; iOS 27 cannot run it")
+    count = len(slices)
     pos = 8 + count * 20
     placed = []
     for _, _, align, d in slices:

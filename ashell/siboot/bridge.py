@@ -10,16 +10,22 @@ edges, the lower one to the top of the keyboard. UIKit then sizes and turns it
 as in any app. These are public UIKit and WebKit calls, all on the main
 thread, in one go (objc.py).
 
+siboot's links (links.py) come through here too, on an iPhone: a-Shell would
+run one's command once siboot quits, so while it runs, a-Shell's own handler
+of links is replaced by one that knows siboot's (`catch_links`). It's put back
+before anything else ends.
+
 The view closes as siboot ends, whatever the reason, and the terminal comes
 back; an update hands it to the next build (`hand_over`, launcher.py). When a
 step fails nothing stays of it, and a-Shell's browser shows the page
 (main.serve). Outside a-Shell there is no UIKit, and that's what happens."""
 
 import ctypes
+import queue
 import threading
 import time
 
-from . import ashell
+from . import ashell, links
 from .log import line as log
 from .objc import ID, ObjC
 
@@ -53,6 +59,7 @@ class Bridge:
     def __init__(self, objc=None, own=None):
         self.o, self.own = objc, own
         self.lock = threading.Lock()
+        self.caught = None      # what gives a-Shell its links back, and where siboot's come in
 
     @classmethod
     def make(cls, handed=None):
@@ -134,8 +141,72 @@ class Bridge:
             log("page: %s (%s)" % (failing, e))
             return None
 
+    # ------------------------------------------------------------ links
+
+    def catch_links(self, take):
+        """On an iPhone, siboot's links opened while it runs go to
+        `take(words)` (`links.from_url`'s), on a thread of their own. Anything
+        else a-Shell is opened with goes to its own handler, as it came. An
+        iPad opens each link in a window of its own. Whether they're caught;
+        when a step fails, a link waits until siboot quits."""
+        if self.o is None or self.caught is not None:
+            return False
+        found = queue.Queue()
+        try:
+            back = self.o.main(lambda: self._catch(found), undo=lambda back: back and back())
+        except Exception as e:
+            log("page: links wait until siboot quits (%s)" % e)
+            return False
+        if back is None:
+            return False
+        self.caught = back, found
+
+        def deliver():
+            for words in iter(found.get, None):
+                try:
+                    log("page: a link came while siboot runs")
+                    if words:       # `siboot` alone: it's in front already
+                        take(words)
+                except Exception as e:
+                    log("page: the link couldn't be opened (%s)" % e)
+        threading.Thread(target=deliver, daemon=True, name="links").start()
+        return True
+
+    def _catch(self, found):
+        o, call = self.o, self.o.call
+        if o.text(call(ID, call(ID, o.cls("UIDevice"), "currentDevice"), "model")).startswith("iPad"):
+            return None
+        delegate = next((d for _, d in self._windows() if d), None)
+        if delegate is None:
+            raise OSError("no window")
+
+        def made(own):
+            def opened(this, cmd, scene, contexts):
+                """a-Shell's scene:openURLContexts:, on its main thread.
+                Nothing is raised into it."""
+                try:
+                    came = [links.from_url(o.text(call(ID, call(ID, c, "URL"), "absoluteString")))
+                            for c in o.items(contexts)]
+                except Exception:
+                    came = []
+                if came and None not in came:
+                    for words in came:
+                        found.put(words)
+                else:
+                    own(this, cmd, scene, contexts)
+            return opened
+        return o.replace(delegate, "scene:openURLContexts:", (ID, ID), made)
+
+    def _let_links_go(self):
+        with self.lock:
+            caught, self.caught = self.caught, None
+        if caught is not None:
+            caught[0]()     # no message is sent: any thread may
+            caught[1].put(None)
+
     def stop(self):
         """Closes the view, the terminal back."""
+        self._let_links_go()
         own = self._take()
         if own is not None:
             self._close(own)
@@ -144,6 +215,7 @@ class Bridge:
         """The view for the next build of an update, as plain values, and
         `close`, for when there's none; forgotten here. None when siboot has
         no view of its own."""
+        self._let_links_go()
         own = self._take()
         if own is None:
             return None

@@ -15,6 +15,7 @@ first), so the app opens at once, with no LiveContainer screen in between. An
 app LiveContainer never ran gets its data container first, as LiveContainer's
 own run does (`give_container`)."""
 
+import base64
 import io
 import json
 import plistlib
@@ -54,7 +55,7 @@ def entry(folder, info, lc):
     return {"folder": folder, "bundle_id": bundle_id,
             "name": s(info, "CFBundleDisplayName") or s(info, "CFBundleName") or s(info, "CFBundleExecutable") or folder,
             "version": s(info, "CFBundleShortVersionString") or s(info, "CFBundleVersion"),
-            "jit": lc.get("isJITNeeded") is True}
+            "jit": lc.get("isJITNeeded") is True, "script": bool(s(lc, "jitLaunchScriptJs"))}
 
 
 def shown(lc):
@@ -110,6 +111,39 @@ def _one(afc, folder, want):
         return None
     a = entry(folder, info, lc)
     return a if a["bundle_id"].lower() == want else None
+
+
+def script(afc, folder):
+    """The JIT script the user gave an app in LiveContainer's own settings,
+    which keep it in Base64 (LCAppSettingsView.swift); "" without one."""
+    lc = _plist(afc, "%s/%s/LCAppInfo.plist" % (APPS, folder)) or {}
+    try:
+        return base64.b64decode(lc.get("jitLaunchScriptJs") or "").decode("utf-8")
+    except (ValueError, TypeError):
+        log("livecontainer: the JIT script of %s can't be read" % folder)
+        return ""
+
+
+def icon(afc, folder):
+    """An app's icon, the biggest file its Info.plist names; b"" for one that
+    has it only in its Assets.car."""
+    from .device import services
+    base = "%s/%s" % (APPS, folder)
+    info = _plist(afc, base + "/Info.plist") or {}
+    icons = info.get("CFBundleIcons") if isinstance(info.get("CFBundleIcons"), dict) else {}
+    first = icons.get("CFBundlePrimaryIcon") if isinstance(icons.get("CFBundlePrimaryIcon"), dict) else {}
+    names = first.get("CFBundleIconFiles") or info.get("CFBundleIconFiles") or []
+    names = [n.removesuffix(".png") for n in names if isinstance(n, str)] if isinstance(names, list) else []
+    try:
+        there = [f for f in afc.read_dir(base) if f.endswith(".png") and "~ipad" not in f]
+        for name in reversed(names):        # the biggest is named last
+            for end in ("@3x.png", "@2x.png", ".png"):
+                file = next((f for f in there if f == name + end), None)
+                if file:
+                    return afc.read_file("%s/%s" % (base, file), MOST)
+    except services.ServiceError as e:
+        log("livecontainer: no icon for %s: %s" % (folder, e))
+    return b""
 
 
 def give_container(afc, folder, bundle_id):

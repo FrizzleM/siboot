@@ -6,9 +6,9 @@ runs on, signed with your own Apple Account, from
 [a-Shell](https://apps.apple.com/app/id1473805438) or
 [a-Shell mini](https://apps.apple.com/app/id1543537943) (free, App Store): no
 computer, no certificate, no other app to pair with. It also has SideInstaller's
-tools, in SideInstaller's design and its ten languages: sideloaded apps and
+tools, in SideInstaller's design and its fourteen languages: sideloaded apps and
 their refresh, pairing, JIT, the iPhone's location, installs on someone else's
-iPhone, certificates, entitlements and sources.
+iPhone or on an Apple TV, certificates, entitlements and sources.
 
 It's a Python program that a-Shell's own Python runs, on
 [BariStore](https://github.com/barismd/BariStore)'s engine for a-Shell
@@ -79,8 +79,10 @@ imports from as it is.
 |---|---|
 | `siboot` | Opens siboot. Typed in another a-Shell window while siboot runs, it opens that one's page. |
 | `siboot refresh` | Refreshes every app siboot installed (`siboot refresh <bundle ID>`: one of them) and answers in one line. With siboot open, that one refreshes; otherwise it refreshes in this window, without the page. For a Shortcut: [below](#refreshing-from-shortcuts). |
-| `siboot openjit <bundle ID> [script]` | Opens an app with JIT ([below](#jit)), as Tools › JIT does: through siboot when it runs, else here, serving the app until it lets go or quits. The bundle ID as **My apps** shows it, or as published. |
+| `siboot refresh tv` | Refreshes the apps siboot installed on your [Apple TV](#apple-tv). |
+| `siboot openjit <bundle ID> [script]` | Opens an app with JIT ([below](#jit)), as Tools › JIT does: through siboot when it runs, else here, serving the app until it lets go or quits. The bundle ID as **My apps** shows it, or as published. The script is `universal`, `legacy`, `geode`, `macios` or the name of one of your own. |
 | `siboot openjit lc <identifier> [script]` | Opens an app inside LiveContainer with JIT, by the identifier Tools › JIT › **In LiveContainer** shows. |
+| `siboot open …` | What siboot's [links](#links) run. |
 | `siboot apps` | Lists the sideloaded apps and the days each has left, the first to expire on top. |
 | `siboot install <app> [nightly]` | Installs `sidestore`, `livecontainer`, `madeira`, `altstore` or `sideinstaller`, as the Install tab does. |
 | `siboot install <file or link>` | Installs an IPA. |
@@ -132,6 +134,9 @@ iPhone and every entitlement. Any other app is signed and installed again. What
 only you can answer (a sign-in Apple asks for again, which team signs) stops
 it, and it says so: open siboot and refresh from **My apps**. With siboot
 already open, that one refreshes, and its page shows it.
+
+An Apple TV's apps aren't among them. `siboot refresh tv`, as an action of its
+own, does those.
 
 To have it run by itself, make that Shortcut, then Shortcuts › Automation ›
 New Automation: **Time of Day**, Daily (or **When Charger Is Connected**),
@@ -190,6 +195,18 @@ screen comes in between. An app LiveContainer never ran gets its data
 container first. For a Shortcut on the Home Screen: **Execute Command**
 (a-Shell) with `siboot openjit lc` and the identifier shown there.
 
+**Your own scripts** takes JIT scripts made for StikDebug (.js), to pick under an
+app's name instead of the four above. siboot runs them in iOS's own
+JavaScriptCore, with the functions StikDebug gives them
+([`siboot/device/jsjit.py`](siboot/device/jsjit.py)). A script set in
+LiveContainer for an app inside it is what **Auto** uses there.
+
+**Add to the Home Screen**, under an app's name, makes an icon that opens the app
+with JIT ([`siboot/home.py`](siboot/home.py)). iOS takes one only in a
+configuration profile: tap **Allow** in Safari, then install the profile in
+Settings. The icon opens a-Shell, where siboot turns JIT on and opens the app.
+Deleting the icon removes it.
+
 From eight apps on, either list can be searched, by name or bundle ID. While
 siboot keeps JIT on for an app, a card at the top says so, with how much memory
 the app was given and a button that quits it.
@@ -234,11 +251,12 @@ Each app is signed as SideInstaller signs it, and handed what SideInstaller
 hands it ([`siboot/install.py`](siboot/install.py),
 [`siboot/handoff.py`](siboot/handoff.py)), as in the rootshell build. A custom
 IPA, once installed, is kept under its own name, so a later refresh that signs
-it again still has it. Signing leaves out an IPA's Apple Watch app, which
-still names the app's old identifier, as installd checks (IPAs with one
-installed only once it was deleted by hand), and what macOS added to it,
-`__MACOSX/` and `._` (AppleDouble) files: Nightflix's newest IPA has one beside
-its app, and the install failed on it.
+it again still has it. When it's gone all the same, siboot downloads it from a
+source that still has that version. Signing leaves out an IPA's Apple Watch app
+(installd refuses one that names the app's old identifier), unless it's
+[wanted on the Watch](#apple-watch), and what macOS added to the IPA, `__MACOSX/`
+and `._` (AppleDouble) files: Nightflix's newest IPA has one beside its app, and
+the install failed on it.
 
 An app made for a newer iOS than this iPhone's stops before anything is asked
 or signed, and says which iOS it needs. When iOS refuses a fourth app (it
@@ -250,8 +268,15 @@ to do, such as trusting your Apple Account the first time; with nothing left,
 only the button that opens the app.
 
 Tools › **Sideloaded apps** opens each app to its provisioning profile: when it
-expires, its team and what it can use. Profiles that no app on the iPhone runs
-on any more are listed below.
+expires, its team and what it can use. **Sign again** there signs an app that
+doesn't open any more, or that should get what you changed on its App ID, and
+keeps its data. Profiles that no app on the iPhone runs on any more are listed
+below. A refresh removes those a newer one replaced: iOS keeps each until it runs
+out, and dozens of them make Settings › General › VPN & Device Management slow to
+open.
+
+**Update all**, in My apps and in Sources, installs every update your sources have,
+one app after the other. Each keeps its data.
 
 ### When you leave a-Shell
 
@@ -285,6 +310,62 @@ in SideInstaller 2.6.0 ([`siboot/customize.py`](siboot/customize.py)):
 siboot keeps the choices with the app, so its next version is signed the same way,
 and keeps what each installed app was signed with, so a refresh gives the same app
 back.
+
+### App IDs
+
+Every app is signed under an App ID, and a free Apple Account gets 10 of them a
+week. Deleting an app gives none back until its App ID expires, so an install can
+find none left with only three apps on the iPhone. siboot then lists the App IDs
+of apps that are gone, to give one of them to the new app; **Customize › App ID**
+picks one before an install. The app is installed under that App ID's bundle ID, so
+iOS takes it for another app than a copy installed the usual way. siboot remembers
+which app it really is, and its updates and refreshes keep the App ID
+([`siboot/install.py`](siboot/install.py)). Developer portal and Entitlements say
+which app uses each App ID, and which are free. SideStore and AltStore can't take
+one: they'd register their own at their next refresh.
+
+An app's extensions share its App ID. iOS refuses a few apps signed that way, and
+siboot then offers an App ID for each extension; Customize has a switch for it.
+
+An app keeps every app group it was made with, each with your team's ID after it.
+
+### Apple Watch
+
+With **Customize › Install on Apple Watch** on, an app's Watch app goes to the
+Watch paired with this iPhone ([`siboot/device/watch.py`](siboot/device/watch.py)).
+watchOS turns down a free team's Watch app when the iPhone hands it over, so siboot
+sends it to the Watch's own installer, as BariStore and WatchBridge do. The Watch
+has to be unlocked and near, and asks once whether to trust siboot. The Watch app
+takes App IDs of its own, one for itself and one for each of its extensions, and on
+a free Apple Account it lasts 7 days. watchOS takes no new profile without the app,
+so a refresh signs and sends it again when it has less than 4 days left.
+
+### Apple TV
+
+Tools › **Apple TV** installs apps made for tvOS on an Apple TV on the same Wi-Fi
+([`siboot/appletv.py`](siboot/appletv.py)):
+
+1. On the Apple TV, open Settings › Remotes and Devices › Remote App and Devices,
+   and stay on that page.
+2. In siboot tap **Pair**, and type the code the Apple TV shows.
+3. Choose a tvOS `.ipa` and tap **Install**.
+
+siboot talks to the Apple TV directly, with no VPN in between. The apps are signed
+with your Apple Account, count towards its App IDs, and last 7 days on a free one.
+**My apps** shows how long they have left; refresh them on Tools › Apple TV, or
+with `siboot refresh tv` in a Shortcut, with the Apple TV on.
+
+### LiveContainer
+
+With LiveContainer on the iPhone, **Install in LiveContainer** puts an app into it
+instead: your own `.ipa` on the Install tab, or a source's app. LiveContainer
+downloads it from siboot ([`siboot/share.py`](siboot/share.py)). It takes no App ID
+there, and isn't one of the three apps iOS allows on a free Apple Account.
+
+**Customize › Install as** makes LiveContainer2 or LiveContainer3 from
+LiveContainer's IPA: extra copies that open the apps you convert to shared apps in
+LiveContainer, so two of those can be open at once. Install LiveContainer itself
+first. Each copy counts as one of the three apps.
 
 ### Signing with your own certificate
 
@@ -321,9 +402,9 @@ Settings › **Developer portal** shows what Apple has for your team and changes
 it, as SideStore's does, with the sign-in siboot keeps
 ([`siboot/devportal.py`](siboot/devportal.py)):
 
-- **App IDs**, with the days each has left and how many you can still register:
-  register one, save its provisioning profile, set its app groups, or delete
-  it.
+- **App IDs**, with the days each has left, the app that uses it and how many you
+  can still register: register one, save its provisioning profile, set its app
+  groups, or delete it.
 - **Provisioning profiles**: save one as a file, delete one or all.
 - **App groups**: add, rename, delete.
 - **Devices**: register one (this iPhone is filled in when it isn't there yet),
@@ -340,7 +421,7 @@ Apple's own words.
 
 ### Sources
 
-Tools › Sources lists the apps of AltStore-format sources: SideInstaller's own,
+The Sources tab lists the apps of AltStore-format sources: SideInstaller's own,
 SideStore's, AltStore's and LiveContainer's, which it suggests, and any other
 you add by its link. An app offers the newest version this iPhone's iOS runs,
 going by the oldest and newest iOS its source gives, from each source and beta
@@ -350,6 +431,29 @@ with an update, and an app's page has its screenshots and what's new in each
 version. A source that can't be fetched says why, keeps the apps it had, and is
 fetched again the next time Sources opens
 ([`siboot/sources.py`](siboot/sources.py)).
+
+What the sources announce is at the top, under **News**. Tap a source to leave it
+out for a while (**Read this source**), to hide its news, or to copy a
+[link](#links) that adds it; the arrow beside it moves it up. **Export** gives the
+links of all of them, one under the other, and **Import** takes such a list, from
+siboot, SideInstaller or another store.
+
+### Links
+
+A link opens a-Shell, which runs what follows in it as a command. siboot's run
+`siboot open` ([`siboot/links.py`](siboot/links.py)):
+
+| Link | |
+|---|---|
+| `ashell://siboot%20open%20source%20<link>` | Adds the source at that `https://` link. **Copy a link that adds it**, in a source's popup, makes one. |
+| `ashell://siboot%20open%20ipa%20<link>` | Downloads an IPA, to install from the Install tab. |
+| `ashell://siboot%20open%20app%20<bundle ID>` | Opens the page of an app of your sources. |
+| `ashell://siboot%20open%20sourceapp%20<link>%20<bundle ID>` | The same, for an app of the source at that link, which siboot offers to add. |
+| `ashell://siboot%20open%20jit%20<bundle ID>` | Opens an app with JIT, as the Home Screen icons do (`lcjit` for one in LiveContainer). |
+
+`<link>` is percent-encoded, and a-Shell mini's links start with `ashellmini://`.
+siboot asks before it adds or downloads anything. Opening an app with JIT is the
+one thing a link does without a question.
 
 ### Location
 
@@ -413,10 +517,11 @@ main color too dark or too light to read is changed only where it has to be.
 ### Languages
 
 siboot's page speaks English, Spanish, Italian, French, Portuguese (Brazil),
-Turkish, Vietnamese, Simplified Chinese, Japanese and Korean, as SideInstaller
-does. It goes by the iPhone's language, or the one picked in Settings ›
-**Language**. The texts are in English in the code, and the page looks each one up
-in its language's table as it draws it
+Dutch, Turkish, Russian, Arabic, Vietnamese, Simplified and Traditional Chinese,
+Japanese and Korean, as SideInstaller does. It goes by the iPhone's language, or
+the one picked in Settings › **Language**. In Arabic the page runs from right to
+left; codes, the map and the log don't. The texts are in English in the code, and
+the page looks each one up in its language's table as it draws it
 ([`siboot/language.py`](siboot/language.py),
 [`siboot/assets/lang`](siboot/assets/lang)); one that isn't there stays English. So
 do the log, the reports, the release notes, the terminal and what Shortcuts gets.
@@ -424,8 +529,10 @@ do the log, the reports, the release notes, the terminal and what Shortcuts gets
 ### Sounds
 
 Taps, switches, a finished install and an error have SideInstaller's sounds, drawn
-in code ([`siboot/sounds.py`](siboot/sounds.py)). Silent Mode mutes them, and
-Settings › **Sounds** turns them off.
+in code ([`siboot/sounds.py`](siboot/sounds.py)). Silent Mode mutes them, as
+does iOS not saying whether it's on. Settings › **Sounds** says when that's why
+nothing plays, and can have them play in Silent Mode too, or turn them off. In
+Silent Mode they play as media, at its volume, and other apps' sound plays on.
 
 ### Report a problem
 
@@ -447,9 +554,11 @@ report** gives you the same as a file, and **Preview** shows it first.
 - The listener is on 127.0.0.1 alone, and the Host header must name the
   loopback and the port: no DNS rebinding.
 - What's tapped is POSTed as JSON, from the page's own origin when the browser
-  names one, so a form on another site can't send it. The one link others open
-  is the one SideStore opens with its certificate: it only starts a check, and
-  nothing changes until you say yes.
+  names one, so a form on another site can't send it. Others open two kinds of
+  address without the key. SideStore's, with its certificate, only starts a
+  check, and nothing changes until you say yes. A file siboot hands to
+  LiveContainer or Safari (an IPA, a Home Screen icon's profile) has 128 random
+  bits of its own, and is gone once it's been taken.
 - The page loads no script from anywhere else, can't be framed, and sends no
   referrer: its address carries the key. Pictures may come from the sources'
   own https addresses (their apps' icons and screenshots).
@@ -764,6 +873,15 @@ in, downloads and signs, and asks for Loopback again when there's an app to
 install. It isn't needed with a pairing file that needs no VPN, and it covers
 installs, not refreshes.
 
+### Proxy
+
+Settings › **Proxy** takes an HTTP or SOCKS5 proxy, for a network that blocks Apple
+or GitHub ([`siboot/http.py`](siboot/http.py)). Signing in, the sources, updates and
+downloads go through it. What goes to the iPhone, a Watch or an Apple TV doesn't,
+nor do the pictures the page loads by itself. siboot tries the proxy before it
+keeps it. The connection to Apple stays encrypted, so a proxy sees which servers
+siboot talks to, not your password.
+
 ## Building
 
 ```sh
@@ -832,11 +950,28 @@ cd ashell && python3 -c "import sys; sys.path.insert(0, '.'); from siboot import
 
 ## What's been tested
 
+- **2.7.0** (work in progress), what BariStore 1.7.5 had and siboot didn't:
+  [App IDs](#app-ids) taken over, the [Apple Watch](#apple-watch), the
+  [Apple TV](#apple-tv), [LiveContainer](#livecontainer)'s installs and copies,
+  Home Screen icons and [your own JIT scripts](#jit), [links](#links), Update all,
+  [Sources](#sources)' news, import, export and order, and the [proxy](#proxy).
+  Whole installs and refreshes ran against stand-ins: Apple's portal, the iPhone, a
+  Watch, an Apple TV that pairs by a code, HTTP and SOCKS5 proxies. A Watch app
+  signed here passes `codesign --verify --strict` on a Mac, and the page's new
+  screens were looked at in a browser. **None of it has run on an iPhone, an Apple
+  Watch or an Apple TV, or with a real Apple Account.**
+  Looking for the app when iOS's answer to an install is lost, and the message for
+  a banned profile (0xe8008024), ran against stand-ins too.
+  [#30](https://github.com/FrizzleM/siboot/pull/30) did the first its own way on
+  2.6.0, and answered iOS's keepalive probes: on an iPhone 11 Pro with iOS 18.7.8
+  three of three installs of a 200 MB app then worked.
 - **2.6.2** (January 2027): [sign-in](#signing-in-to-apple) gets past error
   -20970 with another serial number, as iLoader 2.4.9 does. Run from a Mac with
   an empty address, through ani.iloader.app: the old number got -20970, and the
-  new one was read, also where 2.6.1's identity was saved. A real account, an
-  iPhone, and SideStore's sign-in after an install are still to be tried.
+  new one was read, also where 2.6.1's identity was saved. Two people then signed
+  in on their iPhones ([#38](https://github.com/FrizzleM/siboot/issues/38),
+  [#39](https://github.com/FrizzleM/siboot/issues/39)). SideStore's own sign-in
+  after an install is still to be tried.
 - **2.6.1** (December 2026): [sign-in](#signing-in-to-apple) gets past error
   -29004 with a serial number, as SideInstaller 2.7.3 does. Run from a Mac with
   made-up addresses, through five anisette servers: 25 of 25 sign-ins got to

@@ -9,6 +9,7 @@ PROOF = 4
 ENCRYPTED_DATA = 5
 STATE = 6
 ERROR = 7
+RETRY_DELAY = 8         # seconds, little-endian
 SIGNATURE = 10
 INFO = 17
 

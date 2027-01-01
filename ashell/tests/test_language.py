@@ -24,15 +24,16 @@ OTHERS = [code for code in language.NAMES if code != "en"]
 MARK = re.compile(r"%(?:(\d)\$)?([@#])")
 
 # What the page has that no language changes: names, of Apple's capabilities too, and what a-Shell's own actions say.
-NAMES = set("""a-Shell AltStore Apple BariStore iOS iPhone iPod LiveContainer Loopback Madeira Portal SideInstaller SideStore
+NAMES = set("""a-Shell AltStore Apple BariStore Cyberfilo iOS iPhone iPod LiveContainer Loopback Madeira Portal SideInstaller SideStore
     siboot Store TV touch Watch App Accessory Addressing Audio Center Configuration Data Debugging Extended Game Groups
     In-App Increased Inter-App Limit Memory Personal Protection Purchase Virtual VPN Wireless Command Execute
     Long""".split())
-AS_THEY_ARE = set(language.NAMES.values()) | {"siboot refresh", "Open the app to execute the commands?"}
+AS_THEY_ARE = set(language.NAMES.values()) | {"siboot refresh", "siboot refresh tv",
+                                              "Open the app to execute the commands?"}
 # What says a text the page shows, in siboot's Python: these calls and errors, and what a task's function returns.
 SAYS = {"status", "note", "confirm", "ask", "choose", "guide", "hold", "CodePrompt", "Failure", "Refused",
-        "CertificateError", "LocationError", "CustomizeError"}
-RETURNS = {"app.py", "devportal.py", "location.py", "sidebyside.py"}
+        "CertificateError", "LocationError", "CustomizeError", "LinkError", "TVError"}
+RETURNS = {"app.py", "appletv.py", "devportal.py", "location.py", "sidebyside.py"}
 ENGLISH = {"Not a file siboot exports."}     # for whoever asks by hand: the page asks for none that isn't one
 
 
@@ -186,12 +187,28 @@ class Tables(unittest.TestCase):
         self.assertEqual([k for k in KEYS if "’" in k], [])
 
     def test_each_is_in_its_own_script(self):
-        for code, letters in (("ja", "\u3040-\u30ff"), ("ko", "\uac00-\ud7a3"), ("zh-Hans", "\u4e00-\u9fff")):
+        kana, hangul, han, cyrillic, arabic = "\u3040-\u30ff", "\uac00-\ud7a3", "\u4e00-\u9fff", "\u0400-\u04ff", "\u0600-\u06ff"
+        every = (kana, hangul, han, cyrillic, arabic)
+        for code, letters in (("ja", kana), ("ko", hangul), ("zh-Hans", han), ("zh-Hant", han), ("ru", cyrillic), ("ar", arabic)):
             texts = "".join(table(code).values())
-            others = {"ja": "\uac00-\ud7a3", "ko": "\u3040-\u30ff\u4e00-\u9fff", "zh-Hans": "\u3040-\u30ff\uac00-\ud7a3"}[code]
+            others = "".join(s for s in every if s != letters and not (code == "ja" and s == han))
             with self.subTest(code):
                 self.assertGreater(len(re.findall("[%s]" % letters, texts)), 5000)
                 self.assertEqual(re.findall("[%s]" % others, texts.replace("・", "")), [])
+
+    def test_traditional_chinese_isnt_simplified(self):
+        # Forms that only one of the two writes.
+        simplified, traditional = "设证签装连应图标识码个开关请选择从这没将会为来发现无与对时间网络页", "設證簽裝連應圖標識碼個開關請選擇從這沒將會為來發現無與對時間網絡頁"
+        self.assertEqual(re.findall("[%s]" % simplified, "".join(table("zh-Hant").values())), [])
+        self.assertEqual(re.findall("[%s]" % traditional, "".join(table("zh-Hans").values())), [])
+
+    def test_arabic_says_which_way_a_line_runs(self):
+        """A line takes its direction from its first letter where the page doesn't give it one (a notice, a file's name)."""
+        for key, to in table("ar").items():
+            first = re.search("[A-Za-z\u0600-\u06ff\u200f%]", to)
+            if first and re.search("[\u0600-\u06ff]", to):
+                with self.subTest(key[:60]):
+                    self.assertRegex(first.group(), "[\u0600-\u06ff\u200f]")
 
     def test_the_page_offers_these_languages(self):
         listed = re.search(r"const LANGUAGES = (\[\[.*?\]\]);", page(), re.S).group(1)
@@ -199,7 +216,7 @@ class Tables(unittest.TestCase):
 
 
 class Texts(unittest.TestCase):
-    """The rest of these are what goes stale: a text changed in the sources needs its key and nine translations."""
+    """The rest of these are what goes stale: a text changed in the sources needs its key and thirteen translations."""
 
     def test_the_pages_are_in_the_tables(self):
         html = page()
@@ -263,7 +280,9 @@ class Page(unittest.TestCase):
 
     def test_the_language_asked_for(self):
         for accept, code in (("it-IT,it;q=0.9,en;q=0.8", "it"), ("en-GB,it;q=0.9", "en"), ("de-DE,fr-CH;q=0.9", "fr"),
-                             ("zh-Hant-TW", "zh-Hans"), ("zh-CN", "zh-Hans"), ("pt-PT", "pt-BR"), ("ko", "ko"),
+                             ("zh-Hant-TW", "zh-Hant"), ("zh-TW,zh;q=0.9", "zh-Hant"), ("zh-HK", "zh-Hant"), ("zh-Hans-HK", "zh-Hans"),
+                             ("zh-CN", "zh-Hans"), ("zh", "zh-Hans"), ("pt-PT", "pt-BR"), ("ko", "ko"), ("nl-BE", "nl"), ("ru", "ru"),
+                             ("ar-EG", "ar"), ("arn-CL", "en"),
                              ("de-DE, tr ;q=0.5", "tr"), ("de", "en"), ("*", "en"), ("", "en"), ("item", "en")):
             with self.subTest(accept):
                 self.assertEqual(language.asked(accept), code)
@@ -276,6 +295,8 @@ class Page(unittest.TestCase):
         words = re.search(rb"const WORDS = (\{.*?\});\n", its).group(1)
         self.assertEqual(json.loads(words), table("it"))
         self.assertNotIn(b"<", words)               # nothing in it can end the script
+        self.assertNotIn(b' dir="', its.split(b">", 2)[1])
+        self.assertIn(b'<html lang="ar" dir="rtl" ', web.page("ar"))
         self.assertEqual(its.count(b"</script>"), web.page().count(b"</script>"))
 
     def test_settings_choice_comes_first(self):
@@ -291,6 +312,8 @@ class Page(unittest.TestCase):
         english, italian = web.certificate_page("", "KEY"), web.certificate_page("it", "KEY")
         self.assertIn("<h1>siboot has SideStore's certificate</h1>", english)
         self.assertIn("<h1>siboot ha il certificato di SideStore</h1>", italian)
+        self.assertIn('<html lang="it">', italian)
+        self.assertIn('<html lang="ar" dir="rtl">', web.certificate_page("ar", "KEY"))
         for text in (english, italian):
             self.assertIn('href="/KEY/#certs"', text)
             self.assertNotIn("%", text)
@@ -300,20 +323,20 @@ class Page(unittest.TestCase):
 class Lookup(unittest.TestCase):
     """The page's own code that finds a text in the table."""
 
-    def tr(self, words, texts, lang="it"):
+    def tr(self, words, texts, lang="it", way=""):
         html = page()
         code = html[html.index("const LANG = "):html.index("const SAID = ")]
         run = subprocess.run(["node", "-e", """
-            const {words, texts, lang, code} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
-            const tr = new Function('WORDS', 'document', code + '; return tr;')(words, {documentElement: {lang}});
+            const {words, texts, lang, dir, code} = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+            const tr = new Function('WORDS', 'document', code + '; return tr;')(words, {documentElement: {lang, dir}});
             console.log(JSON.stringify(texts.map(tr)));"""],
-                             input=json.dumps({"words": words, "texts": texts, "lang": lang, "code": code}).encode(),
+                             input=json.dumps({"words": words, "texts": texts, "lang": lang, "dir": way, "code": code}).encode(),
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
         self.assertEqual(run.returncode, 0, run.stderr.decode())
         return json.loads(run.stdout)
 
-    def check(self, words, cases, lang="it"):
-        for (text, to), got in zip(cases, self.tr(words, [text for text, _ in cases], lang)):
+    def check(self, words, cases, lang="it", way=""):
+        for (text, to), got in zip(cases, self.tr(words, [text for text, _ in cases], lang, way)):
             with self.subTest(text):
                 self.assertEqual(got, to)
 
@@ -330,12 +353,20 @@ class Lookup(unittest.TestCase):
                     "icon": "icona", "%@ tweaks": "%@ tweak", "Changed: %#": "Modifiche: %#", "Wi-Fi is on": "Wi-Fi attivo"}, [
             ("No answer. Try again.", "Nessuna risposta. Riprova."), ("One. Two. Try again.", "Uno e due. Riprova."),
             ("Unknown thing. Try again.", "Unknown thing. Riprova."), ("No answer.\nTry again.", "Nessuna risposta.\nRiprova."),
-            ("Wi-Fi is on · name", "Wi-Fi attivo · nome"), ("Changed: name, icon, 2 tweaks", "Modifiche: nome, icona, 2 tweak"),
+            ("Wi-Fi is on · name", "Wi-Fi attivo · nome"), ("Wi-Fi is on · 3 tweaks", "Wi-Fi attivo · 3 tweak"), ("Changed: name, icon, 2 tweaks", "Modifiche: nome, icona, 2 tweak"),
             ("name, other", "name, other")])
 
     def test_japanese_and_chinese_have_no_spaces_between_sentences(self):
         words = {"Try again.": "もう一度お試しください。", "No answer.": "応答なし。", "name": "名前", "icon": "アイコン"}
         self.check(words, [("No answer. Try again.", "応答なし。もう一度お試しください。"), ("name, icon", "名前、アイコン")], "ja")
+
+    def test_arabic_has_its_own_comma(self):
+        self.check({"name": "الاسم", "icon": "الأيقونة"}, [("name, icon", "الاسم، الأيقونة")], "ar", "rtl")
+
+    def test_from_the_right_what_is_put_in_keeps_to_itself(self):
+        self.check({"Call %@": "اتصال بـ %@", "%@ apps": "%@ تطبيقات"}, [
+            ("Call +39 ••• ••12", "اتصال بـ \u2068+39 ••• ••12\u2069"),
+            ("Example Source · 3 apps", "\u2068Example Source\u2069 · \u2068\u20683\u2069 تطبيقات\u2069")], "ar", "rtl")
 
     def test_every_language_says_its_own_texts(self):
         """Each key, with names for its marks, gives its translation: no other key takes it first."""

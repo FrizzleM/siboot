@@ -1,14 +1,18 @@
-"""Tools › Sources, as SideInstaller has it: AltStore-format sources (an
+"""The Sources tab, as SideInstaller has it: AltStore-format sources (an
 AltSource, or SideStore's with beta tracks), FrizzleM's own first (with
 SideInstaller in it; it can't be removed), any other the user adds by its
 link, and SideStore's, AltStore's and LiveContainer's suggested. Their apps
 and versions show there, and an app installs as a custom IPA does. Of an app's
 versions the newest one this iPhone's iOS runs is offered, and the rest are
-its history (SideInstaller 2.7.0). Parsing and fetching from BariStore's
-store."""
+its history (SideInstaller 2.7.0). The list can be put in another order, a
+source turned off (kept, but not read), and all of them exported as links and
+imported again; their news show there too. Parsing and fetching from
+BariStore's store."""
 
 import json
 import os
+import re
+import threading
 import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
@@ -47,28 +51,60 @@ def link_of(text):
     return text.rstrip("/") if link.scheme.lower() in ("https", "http") and link.netloc else None
 
 
+# A link in a text, up to what can't be in one.
+LINK = re.compile(r"(?:https?|%s)://[^\s\"'<>|]+" % "|".join(APP_LINKS), re.I)
+# Sources read at the same time, and imported at most in one go.
+AT_ONCE, MOST = 8, 200
+
+
+def links_in(text):
+    """The sources a text names, in its order: links one after another, as
+    siboot exports them, or a JSON list of them."""
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        found = [l.rstrip(".,;)") for l in LINK.findall(text)]
+    else:
+        found = []
+
+        def walk(v):
+            if isinstance(v, str):
+                found.append(v)
+            for x in v if isinstance(v, list) else [v.get(k) for k in ("sources", "url", "sourceURL")] \
+                    if isinstance(v, dict) else []:
+                walk(x)
+
+        walk(doc)
+    return list(dict.fromkeys(l for l in map(link_of, found) if l))
+
+
 def client():
     return http.Client(timeout=30, user_agent="siboot/%s" % VERSION)
 
 
-def _source(url, name, error=""):
-    return {"url": url, "name": name, "error": error}
+def _source(url, name, error="", off=False, quiet=False):
+    """`off`: kept in the list and not read; `quiet`: its news aren't shown."""
+    return {"url": url, "name": name, "error": error, "off": off, "quiet": quiet}
 
 
 def sources():
-    """The user's sources, FrizzleM's first. A saved error is never read back:
-    one an earlier run saved showed as soon as the page opened, before the
-    new fetch had even started (BariStore 1.1.0)."""
+    """The user's sources, in their order. FrizzleM's comes first until it's
+    moved, and can't be turned off. A saved error is never read back: one an
+    earlier run saved showed as soon as the page opened, before the new fetch
+    had even started (BariStore 1.1.0)."""
     try:
         with open(state.path("sources.json"), "rb") as f:
             saved = json.load(f)
     except (OSError, ValueError):
         saved = []
-    out = [_source(BUILT_IN, "FrizzleM's Source")]
+    out = []
     for s in saved if isinstance(saved, list) else []:
-        if isinstance(s, dict) and isinstance(s.get("url"), str) and s["url"] != BUILT_IN and \
-                not any(o["url"] == s["url"] for o in out):
-            out.append(_source(s["url"], s.get("name") if isinstance(s.get("name"), str) else s["url"]))
+        if isinstance(s, dict) and isinstance(s.get("url"), str) and not any(o["url"] == s["url"] for o in out):
+            own = s["url"] == BUILT_IN
+            out.append(_source(s["url"], s["name"] if isinstance(s.get("name"), str) else s["url"],
+                               off=s.get("off") is True and not own, quiet=s.get("quiet") is True))
+    if not any(s["url"] == BUILT_IN for s in out):
+        out.insert(0, _source(BUILT_IN, "FrizzleM's Source"))
     return out
 
 
@@ -78,11 +114,31 @@ def suggested(listed):
 
 
 def save_sources(listed):
-    kept = [{"url": s["url"], "name": s["name"]} for s in listed if s["url"] != BUILT_IN]
+    kept = [dict({"url": s["url"], "name": s["name"]}, **{k: True for k in ("off", "quiet") if s.get(k)}) for s in listed]
     try:
         state.write_private(state.path("sources.json"), json.dumps(kept, indent=2))
     except OSError:
         pass
+
+
+_changing = threading.Lock()
+
+
+def change(how):
+    """The saved list, changed by `how(listed)` and saved, one change at a
+    time: a refresh that ends doesn't undo what was changed meanwhile."""
+    with _changing:
+        listed = sources()
+        how(listed)
+        save_sources(listed)
+        return listed
+
+
+def move(listed, url, by):
+    """Moves a source `by` places in the list."""
+    at = next((i for i, s in enumerate(listed) if s["url"] == url), None)
+    if at is not None:
+        listed.insert(max(at + by, 0), listed.pop(at))
 
 
 def get(c, url, accept):
@@ -198,6 +254,42 @@ def parse_source(doc, source):
     return name, apps
 
 
+# What a source's news may fill at most, the newest first.
+NEWS = 10
+
+
+def parse_news(doc, source):
+    """A source's news as AltStore and SideStore show it in their News tab:
+    title, caption, day, picture, link, and the app it's about."""
+    out = []
+    for n in doc.get("news") if isinstance(doc.get("news"), list) else []:
+        title = _text(n, "title").strip()
+        if not title:
+            continue
+        link, picture = _text(n, "url").strip(), _text(n, "imageURL").strip()
+        out.append({"id": _text(n, "identifier") or title, "source": source["name"], "source_url": source["url"],
+                    "title": title, "caption": _text(n, "caption").strip(), "date": _text(n, "date")[:40],
+                    "image": picture if picture.startswith("https://") else "",
+                    "url": link if link.startswith("https://") else "", "app": _text(n, "appID").strip()})
+    return sorted(out, key=lambda n: n["date"], reverse=True)[:NEWS]
+
+
+def cached_news():
+    try:
+        with open(state.path("news.json"), "rb") as f:
+            n = json.load(f)
+        return [x for x in n if isinstance(x, dict) and isinstance(x.get("title"), str)] if isinstance(n, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+def news(found, listed):
+    """The news to show: those of the sources that are on and may show theirs,
+    the newest first."""
+    of = {s["url"] for s in listed if not s["off"] and not s["quiet"]}
+    return [n for n in sorted(found, key=lambda n: str(n.get("date")), reverse=True) if n.get("source_url") in of]
+
+
 def ios_range(v):
     """The iOS versions a listed version takes, as its source says: "iOS
     18.0+"; "" for all."""
@@ -254,34 +346,38 @@ def is_from(bundle_id, original):
                                      all(c.isdigit() or "A" <= c <= "Z" for c in team))
 
 
-def refresh():
-    """Fetches every source (at the same time); the cached catalog stands in
-    for sources that don't answer. (catalog, sources)"""
-    listed = sources()
-    c = client()
+def read(url, c):
+    """What the source at `url` says now, or why it can't be read, in words."""
+    try:
+        r = get(c, url, "application/json")
+        if not r.ok:
+            r.read()
+            return "the source answered HTTP %d" % r.status
+        doc = r.json()
+        return doc if isinstance(doc, dict) else "not an AltSource"
+    except http.HttpError as e:
+        return "could not reach the source (%s)" % e
 
-    def fetch(s):
-        try:
-            r = get(c, s["url"], "application/json")
-            if not r.ok:
-                r.read()
-                return "the source answered HTTP %d" % r.status
-            doc = r.json()
-            return doc if isinstance(doc, dict) else "not an AltSource"
-        except http.HttpError as e:
-            return "could not reach the source (%s)" % e
 
-    with ThreadPoolExecutor(max(1, min(len(listed), 8))) as pool:
-        results = list(pool.map(fetch, listed))
-    cached = cached_catalog()
-    merged = {}
+def refresh(said=None):
+    """Fetches every source that's on (at the same time); the cached catalog
+    stands in for sources that don't answer. `said`: what some of them just
+    said, by their link. (catalog, sources); the news are kept
+    (`cached_news`)."""
+    listed, c, said = [s for s in sources() if not s["off"]], client(), said or {}
+    with ThreadPoolExecutor(max(1, min(len(listed), AT_ONCE))) as pool:
+        results = list(pool.map(lambda s: said.get(s["url"]) or read(s["url"], c), listed))
+    cached, told, stories = cached_catalog(), cached_news(), []
+    merged, names, errors = {}, {}, {}
     for s, doc in zip(listed, results):
         if isinstance(doc, dict):
             s["name"], apps = parse_source(doc, s)
-            s["error"] = ""
+            names[s["url"]] = s["name"]
+            stories += parse_news(doc, s)
         else:
             log("sources: %s: %s" % (s["url"], doc))
-            s["error"] = doc
+            errors[s["url"]] = doc
+            stories += [n for n in told if n.get("source_url") == s["url"]]
             apps = [dict(a, versions=its) for a, its in (
                 (a, [v for v in a["versions"] if v.get("source_url") == s["url"]]) for a in cached) if its]
         for app in apps:
@@ -298,12 +394,14 @@ def refresh():
     found = [merged[k] for k in sorted(merged)]
     try:
         os.makedirs(state.home(), exist_ok=True)
-        with open(state.path("catalog.json"), "w", encoding="utf-8") as f:
-            json.dump(found, f)
+        for name, what in (("catalog.json", found), ("news.json", stories)):
+            with open(state.path(name), "w", encoding="utf-8") as f:
+                json.dump(what, f)
     except OSError:
         pass
-    save_sources(listed)
-    return found, listed
+    # Others may have been added, moved or removed meanwhile: only the names are this round's.
+    listed = change(lambda now: [s.update(name=names[s["url"]]) for s in now if s["url"] in names])
+    return found, [dict(s, error="" if s["off"] else errors.get(s["url"], "")) for s in listed]
 
 
 def cached_catalog():

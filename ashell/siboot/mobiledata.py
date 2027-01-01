@@ -28,10 +28,10 @@ works for. The loopback has to keep running in Airplane Mode: LocalDevVPN
 does, WireGuard doesn't (it pauses without a network), so through WireGuard
 it isn't offered."""
 
-import socket
 import threading
 import time
 
+from . import http
 from .ashell import app_name
 from .device import session as session_mod
 from .log import line as log
@@ -76,9 +76,9 @@ def internet(timeout=2):
     """Whether a request gets through now: mobile data has an address a
     moment before it does."""
     try:
-        socket.create_connection(INTERNET, timeout=timeout).close()
+        http.dial(*INTERNET, timeout, http.proxy_for("https", INTERNET[0])).close()
         return True
-    except OSError:
+    except (OSError, http.HttpError):
         return False
 
 

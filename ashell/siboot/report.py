@@ -34,7 +34,7 @@ def details(app):
         mobile, account = app.i["mobile"]["on"], dict(app.i["account"])
     failed = next((s["title"] for s in run["steps"] if s["state"] == "failed"), "") if run["error"] else ""
     build = run["build"] or (choice or {}).get("build") or catalog.SIDEINSTALLER
-    links, server = netinfo.links(), anisette.chosen()
+    links, server, settings = netinfo.links(), anisette.chosen(), state.settings()
     on = lambda v: "on" if v else "off"
     reach = {"direct": "with no VPN", "backup": "through the backup connection" if d.get("direct") else "through Loopback",
              "network": "no Wi-Fi or hotspot", "loopback": "Loopback is off", "failed": "couldn't connect"}
@@ -54,7 +54,8 @@ def details(app):
         ("Wi-Fi", on(links.wifi) if links.known else "unknown"),
         ("Mobile data", on(links.mobile) if links.known else "unknown"),
         ("Mobile Data Mode", on(mobile)),
-        ("Device IP", state.settings()["device_ip"] or netinfo.VPN_PEER),
+        ("Device IP", settings["device_ip"] or netinfo.VPN_PEER),
+        ("Proxy", settings["proxy_on"] and "on"),
         ("Pairing file", "none" if not d.get("paired") else "imported" if d.get("imported") else "made on this iPhone"),
         ("Developer Mode", "unknown" if d.get("devmode") is None else on(d["devmode"])),
         ("Signs with", "an imported certificate" if owncert.chosen() else "a free Apple ID" if account["free"] else

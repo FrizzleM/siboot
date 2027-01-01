@@ -904,11 +904,11 @@ class LostConnection(unittest.TestCase):
         p = self.context("assignApplicationGroupToAppId").portal
         app = portal.AppId("1", "com.example", "App", {"APG3427HIY": True}, 0)
         with self.assertRaises(portal.Lost):
-            p.assign_group("TEAM", app, "G")
+            p.assign_groups("TEAM", app, ["G"])
         with self.assertRaises(portal.Lost):
-            self.context("addApplicationGroup").portal.group_id("TEAM", "group.com.example")
+            self.context("addApplicationGroup").portal.group_ids("TEAM", ["group.com.example"])
         refused = {"assignApplicationGroupToAppId": {"resultCode": 1, "userString": "no"}}
-        self.assertFalse(self.context("none", refused).portal.assign_group("TEAM", app, "G"))
+        self.assertFalse(self.context("none", refused).portal.assign_groups("TEAM", app, ["G"]))
 
 
 if __name__ == "__main__":

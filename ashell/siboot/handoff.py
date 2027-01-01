@@ -446,19 +446,21 @@ TARGETS = [
 ]
 
 
-def match_targets(apps):
+def match_targets(apps, known=None):
     """The installed apps the table names: (target, bundle id, display name),
-    by display name, sideloaded StikDebug by its bundle id. In table order."""
+    by display name, sideloaded StikDebug by its bundle id. In table order.
+    `known`: what an app is, by its bundle id, where that's another app's."""
     text = lambda d, k: d.get(k) if isinstance(d.get(k), str) else ""
     out = []
     for target in TARGETS:
         for app in apps:
             bid = text(app, "CFBundleIdentifier")
             shown = text(app, "CFBundleDisplayName") or text(app, "CFBundleName")
+            its = (known or {}).get(bid, bid)
             if target.bundle_contains:
-                hit = target.bundle_contains in bid.lower()
+                hit = target.bundle_contains in its.lower()
             else:
-                hit = shown == target.name and not (target.name == "StikDebug" and "com.stik.stikdebug" in bid)
+                hit = shown == target.name and not (target.name == "StikDebug" and "com.stik.stikdebug" in its)
             if hit and not any(b == bid for _, b, _ in out):
                 out.append((target, bid, shown))
     return out

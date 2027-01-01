@@ -9,14 +9,19 @@ thread stops at its next step, question or download piece."""
 
 import base64
 import os
+import pkgutil
+import re
 import threading
 import time
 import traceback
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
 
-from . import (VERSION, ashell, awake, catalog, customize, devportal, handoff, held, http, install, lcapps, location,
-               loopback, maps, mobiledata, owncert, planner, report, routes, sidebyside, sources, state, update)
+from . import (VERSION, appletv, ashell, awake, catalog, customize, devportal, handoff, held, home, http, install, lcapps,
+               location, loopback, maps, mobiledata, owncert, planner, report, routes, share, sidebyside, sounds, sources,
+               state, update)
 from .apple import accounts, anisette, gsa, portal as portal_mod
-from .device import dvt, jit, services, session as session_mod, tcp, tls_psk, xpc
+from .device import dvt, jit, jsjit, services, session as session_mod, tcp, tls_psk, xpc
 from .log import line as log
 from .pairing import flow, imported, netinfo
 from .sign import bundle, p12
@@ -58,8 +63,20 @@ SIGNING_GUIDE = {"title": "Your certificate can't sign this", "action": ["Open S
     "Then tap Install again."]}
 SIDESTORE_NEEDS_GROUP = ("SideStore can't be signed with your certificate: its profile has no SideStore app group, and "
                          "SideStore won't start without one.")
-# An IPA picked in Files or got from a link, until it's known to be an app (App.set_custom).
-CUSTOM_PART = "Custom.part"
+# An IPA picked in Files or got from a link, until it's known to be an app (App.set_custom); one downloaded for an app
+# that's here already, until it's known to be that app (App.ipa_of, App.update_apps).
+CUSTOM_PART, AGAIN_PART = "Custom.part", "Again.part"
+# When iOS's answer to an install was lost: the app is looked for this long (seconds), longer for a big one (bytes a
+# second), up to a limit, and this often. An iPhone 11 Pro took 83 s to install 200 MB (#30).
+CONFIRM_FOR, CONFIRM_RATE, CONFIRM_MOST, CONFIRM_EVERY = 60, 2e6, 600, 3
+# An Apple Watch app is signed and sent to the Watch again once it has less than this left (seconds).
+WATCH_EARLY = 4 * 86400
+OWN_IDS = "Give each an App ID"
+NEW_CERTIFICATE = "Make a new certificate"
+OWN_REFUSED = ("iOS says your certificate is no longer valid: it was revoked or has run out. In Settings, under Signing, import "
+               "another certificate and profile, or pick your Apple ID.")
+OWN_BANNED = ("iOS says your provisioning profile is banned (0xe8008024). In Settings, under Signing, import another "
+              "certificate and profile, or pick your Apple ID.")
 BUSY = "siboot is busy. Try again when it’s done."
 PAIRING_NEEDS_WIFI = ("Pairing needs Wi-Fi: siboot shows itself to Settings over Wi-Fi. Join Wi-Fi and pair once; "
                       "after that, Mobile Data Mode (beta) works on mobile data.")
@@ -190,6 +207,13 @@ def jit_requests_of(bundle_id):
     return e.jit_requests if e is not None else []
 
 
+def known_as(bundle_id):
+    """What an installed app is, for what goes by its bundle ID: an app that
+    took another one's App ID by its own (`Installed.reused`)."""
+    e = next((x for x in install.installed() if x.bundle_id == bundle_id), None)
+    return e.original_id if e is not None and e.reused else bundle_id
+
+
 def jit_target(name):
     """`siboot openjit APP`: the app named by its bundle id as installed (with
     the team) or as published, in any case, among the apps siboot
@@ -208,12 +232,18 @@ def words(e):
     known = (Failure, NotPairedYet, gsa.LoginError, portal_mod.PortalError, install.InstallError,
              catalog.CatalogError, session_mod.OpenError, bundle.BundleError, p12.P12Error, jit.JitError,
              services.ServiceError, tcp.TcpError, xpc.XpcError, tls_psk.TlsError, owncert.CertificateError,
-             location.LocationError, sidebyside.SideError, dvt.DvtError, routes.RouteError, planner.PlanError, maps.MapError,
-             RuntimeError, ValueError, OSError, TimeoutError)
+             location.LocationError, sidebyside.SideError, appletv.TVError, dvt.DvtError, routes.RouteError,
+             planner.PlanError, maps.MapError, RuntimeError, ValueError, OSError, TimeoutError)
     if isinstance(e, known):
         return str(e) or type(e).__name__
     log("crashed:\n%s" % "".join(traceback.format_exception(type(e), e, e.__traceback__)))
     return "siboot failed: %s: %s" % (type(e).__name__, e)
+
+
+def confirm_for(size):
+    """How long an app of `size` bytes is looked for when iOS's answer to its
+    install was lost, in seconds."""
+    return min(CONFIRM_FOR + size / CONFIRM_RATE, CONFIRM_MOST)
 
 
 BOOT = os.urandom(6).hex()
@@ -265,6 +295,10 @@ def sign_failure(e):
     if "app id" in m and ("all 10" in m or "no app id left" in m):
         guide = {"title": "Out of App IDs", "action": None, "steps": [
             "A free Apple ID gets 10 App IDs a week, one per app.", "Wait for one to expire, or use another Apple ID."]}
+    elif "app ids, and" in m:
+        guide = {"title": "Not enough App IDs", "action": None, "steps": [
+            "Each extension and Apple Watch app that has its own App ID takes one of the 10 a free Apple ID gets a week.",
+            "Wait for some to expire, or leave extensions or the Apple Watch app out under Customize."]}
     elif "1102" in m:
         guide = {"title": "Apple won't sign for this Apple ID", "action": None, "steps": [
             "Apple's developer services aren't available to this Apple ID.", "Use another Apple ID."]}
@@ -293,32 +327,35 @@ def saved_team(home=""):
 
 
 def on_iphone(listed, entries, apps):
-    """The sources' apps this iPhone has: {key: (bundle ID, version)}. Those
+    """The sources' apps this iPhone has: {key: [(bundle ID, version)]}, more
+    than one for an app that's there twice (LiveContainer's copies). Those
     siboot installed, and once Sideloaded apps or My apps was read, any other
-    app too, however it got there. `listed`: sources.shown's."""
-    out = {}
+    app too, however it got there. What siboot installed is told by what it
+    is, not by its bundle ID, which may be another app's (a reused App ID).
+    `listed`: sources.shown's."""
+    ours, out = {e.bundle_id: e.source_id() for e in entries}, {}
     for app in listed:
-        its = [(e.bundle_id, e.version) for e in entries if e.original_id == app["bundle_id"]]
+        its = [(e.bundle_id, e.version) for e in entries if ours[e.bundle_id] == app["bundle_id"]]
         its = [(a["bundle_id"], a["own_version"]) for a in apps or []
-               if sources.is_from(a["bundle_id"], app["bundle_id"]) or any(a["bundle_id"] == b for b, _ in its)] or its
+               if (ours[a["bundle_id"]] == app["bundle_id"] if a["bundle_id"] in ours else
+                   sources.is_from(a["bundle_id"], app["bundle_id"]))] or its
         if its:
-            out[app["key"]] = its[0]
+            out[app["key"]] = its
     return out
 
 
-def sources_updates(listed, have):
+def sources_updates(listed, have, ours=()):
     """Updates the sources offer for apps on this iPhone (`on_iphone`'s), on
-    its iOS."""
+    its iOS. `ours`: the bundle IDs siboot installed, which it can update in
+    one go (`mine`)."""
     out = []
     for app in listed:
-        bundle_id, version = have.get(app["key"], (None, ""))
         newest = next((v for v in app["versions"] if not v["channel"] and not v["why"]), None)
-        if bundle_id is None or newest is None:
-            continue
-        offered = catalog.version_numbers(newest["version"])
-        if offered and offered > catalog.version_numbers(version):
-            out.append({"bundle_id": bundle_id, "key": app["key"], "name": app["name"], "have": version,
-                        "version": newest["version"], "url": newest["url"]})
+        offered = catalog.version_numbers(newest["version"]) if newest is not None and app["key"] in have else None
+        for bundle_id, version in have.get(app["key"], ()) if offered else ():
+            if offered > catalog.version_numbers(version):
+                out.append({"bundle_id": bundle_id, "key": app["key"], "name": app["name"], "have": version,
+                            "version": newest["version"], "url": newest["url"], "mine": bundle_id in ours})
     return out
 
 
@@ -356,11 +393,14 @@ class App:
         self.facts = None           # the iPhone's model and iOS (RSD's ProductType, OSVersion), once connected
         self.listed = None          # `listing`'s last answer, and what it was made from
         self.crashes = []           # crash logs read from the iPhone (report.crash)
+        self.read_sources = None    # the sources' list changed while they were read: read again, with what's here
+        self.links = 0              # links opened (`open_link`)
         self.mobile = mobiledata.Mode(self, Cancelled)
         self.developer = devportal.Developer(self)
         self.customizer = customize.Editor(self)
         self.location = location.Location(self)
         self.side = sidebyside.SideBySide(self)
+        self.tv = appletv.AppleTV(self)
         self.i = {
             "device": unpaired_device(),
             "mobile": {"on": False, "connecting": False, "note": False},
@@ -368,8 +408,10 @@ class App:
             "choice": None, "custom": None, "run": self._run(catalog.SIDEINSTALLER), "task": None,
             "question": None, "next_id": 0, "pairing": None, "versions": None, "madeira_stable": None,
             "apps": None, "unused": [], "certs": None, "targets": None, "app_ids": None, "jit_apps": None, "jit_txm": False,
+            "scripts": jsjit.listed(),
             "lc_apps": None, "portal": None, "update": None, "crashes": None,
-            "catalog": sources.cached_catalog(), "sources": sources.sources(), "refreshing": False,
+            "catalog": sources.cached_catalog(), "sources": sources.sources(), "news": sources.cached_news(),
+            "refreshing": False, "link": None,
         }
         record = flow.load_record()
         if record is not None:
@@ -420,7 +462,7 @@ class App:
                 versions = {"key": key, "list": [r.json() for r in listed]} if isinstance(listed, list) else \
                     {"key": key, "error": listed}
             apps, apps_at = self.listing()
-            have = on_iphone(apps, entries, i["apps"])
+            have, settings = on_iphone(apps, entries, i["apps"]), state.settings()
             return {
                 "version": VERSION, "app_name": ashell.app_name(), "boot": boot_id(), "device": dict(i["device"]),
                 "account": dict(i["account"]), "accounts": i["accounts"],
@@ -431,11 +473,15 @@ class App:
                 "unused": i["unused"],
                 "certs": i["certs"], "targets": i["targets"], "app_ids": i["app_ids"], "portal": i["portal"],
                 "jit_apps": i["jit_apps"],
-                "jit_txm": i["jit_txm"], "lc_apps": i["lc_apps"], "settings": state.settings(),
+                "jit_txm": i["jit_txm"], "scripts": i["scripts"], "lc_apps": i["lc_apps"],
+                "settings": {k: v for k, v in settings.items() if k != "proxy"}, "proxy": http.proxy_shown(settings),
+                "silent": sounds.silent(),
                 "jit_on": [{"bundle_id": a.bundle_id, "name": a.name, "prepared": a.prepared} for a in jit.sessions()],
                 "sources": i["sources"], "suggested": sources.suggested(i["sources"]), "catalog": apps,
-                "catalog_at": apps_at, "refreshing": i["refreshing"], "updates": sources_updates(apps, have),
-                "on_iphone": {k: version for k, (_, version) in have.items()},
+                "catalog_at": apps_at, "refreshing": i["refreshing"], "news": sources.news(i["news"], i["sources"]),
+                "link": self._link_shown(),
+                "updates": sources_updates(apps, have, {e.bundle_id for e in entries}),
+                "on_iphone": {k: its[0][1] for k, its in have.items()},
                 "installed": [e.json() for e in entries], "downloads": downloads,
                 "signing": owncert.listed(i["device"]["udid"]),
                 "anisette": anisette.chosen() or "", "anisette_servers": anisette.SERVERS,
@@ -443,6 +489,7 @@ class App:
                 "mobile": dict(i["mobile"]), "loopback": loopback.info(), "update": i["update"],
                 "self_pair": flow.can_self_pair(), "this_ios": ashell.ios_text(), "to_27": ashell.updates_to_27(),
                 "crashes": i["crashes"], "location": self.location.shown(), "side": self.side.shown(),
+                "tvs": self.tv.shown(),
             }
 
     # ------------------------------------------------------------ popups
@@ -597,27 +644,28 @@ class App:
             if self.i["run"]["running"]:
                 self.i["run"].update(status=text, progress=None)
             elif self.i["task"] is not None:
-                self.i["task"].update(status=text, progress=None)
+                self.i["task"].update(status=text, progress=None, stops=False)
 
     def status(self, text):
         """The status line; a cancelled run's or task's thread stops here."""
         self.check_cancel()
         self.show(text)
 
-    def progress(self, text, pct=None):
-        """The status line, with how far it is in percent (None: not known)."""
+    def progress(self, text, pct=None, stops=False):
+        """The status line, with how far it is in percent (None: not known).
+        `stops`: a task that may be cancelled at this point (a download)."""
         self.check_cancel()
         pct = None if pct is None else min(int(pct), 100)
         with self.lock:
             if self.i["run"]["running"]:
                 self.i["run"].update(status=text, progress=pct)
             elif self.i["task"] is not None:
-                self.i["task"].update(status=text, progress=pct)
+                self.i["task"].update(status=text, progress=pct, stops=stops)
 
     def downloading(self, what=""):
         """How far a download is (catalog.fetch), on the status line."""
         return lambda done, total: self.progress("Downloading %s%s" % (what, catalog.amount(done, total)),
-                                                 done * 100 // total if total > 0 else None)
+                                                 done * 100 // total if total > 0 else None, stops=True)
 
     def _start(self):
         """Takes the busy lock for a new install or task: (its number, its
@@ -758,6 +806,35 @@ class App:
         state.save_settings({"device_ip": "" if ip == session_mod.LOOPBACK else ip})
         with self.lock:
             self.i["device"].update(vpn=None, via=None)
+
+    def set_proxy(self, address):
+        """Settings › Proxy: an HTTP or SOCKS5 one for what siboot asks of the
+        internet (`http.proxy_typed`). Nothing changes unless the internet is
+        reached through it."""
+        try:
+            github, apple = http.try_proxy(address)
+        except http.ProxyError as e:
+            log("proxy: %s" % e)
+            raise Failure({http.GONE: "The proxy can't be reached. Check its address and port.",
+                           http.OTHER: "That isn't a proxy of this kind.",
+                           http.USER: "The proxy refused the user name or password.",
+                           http.CLOSED: "The proxy answers, but the internet can't be reached through it.",
+                           http.LATE: "The proxy didn't answer in time."}.get(e.why)) from e
+        state.save_settings({"proxy": address, "proxy_on": True})
+        log("proxy: connected; GitHub %s, Apple %s" % tuple("answers" if x else "doesn't" for x in (github, apple)))
+        self.refresh_catalog({})
+        if github and apple:
+            return "The proxy is connected."
+        return "The proxy is connected, but %s doesn't answer through it." % ("Apple" if github else "GitHub")
+
+    def turn_proxy(self, on, forget=False):
+        """Off at once, and kept unless `forget`; on once it connects."""
+        kept = state.settings()["proxy"]
+        if on and kept:
+            return self.set_proxy(kept)
+        state.save_settings({"proxy": "" if forget else kept, "proxy_on": False})
+        self.refresh_catalog({})
+        return ""
 
     def check_network(self, backup=False):
         """The header's dot: how this iPhone is reached (`reach_of`), looked at
@@ -1330,11 +1407,35 @@ class App:
                               account.xcode_expiry_ms // 1000, data, cert.machine_id, identifier, adi_pb, servers,
                               serial)
 
-    def context(self, apple, team):
+    def context(self, apple, team, apps=None, watches=()):
+        """`apps`, `watches`: what's on the iPhone and paired with it, read
+        before (`apps_on`, `watches_of`): while an install signs, the iPhone
+        may be out of reach (Pause to switch VPNs). An Apple TV's apps use
+        App IDs too."""
         with self.lock:
             udid, name = self.i["device"]["udid"], self.i["device"]["name"] or "iPhone"
         return install.Context(self.portal(apple) if apple else None, team, udid, name, self.choose, self.status,
-                               self.progress)
+                               self.progress, watches=lambda: watches,
+                               apps=lambda: None if apps is None else apps + install.as_apps(self.tv.apps()))
+
+    def apps_on(self, s):
+        """The apps on the iPhone (services.installed_apps), or None when it
+        doesn't say."""
+        try:
+            return bounded(lambda: services.installed_apps(s), 20, session_mod.NO_ANSWER)
+        except Exception as e:
+            log("device: its apps weren't read: %s" % e)
+            return None
+
+    def watches_of(self, s):
+        """The UDIDs of the Apple Watches paired with the iPhone."""
+        try:
+            found = bounded(lambda: services.paired_watches(s), 20, session_mod.NO_ANSWER)
+        except Exception as e:
+            log("device: its Apple Watches weren't read: %s" % e)
+            return []
+        log("device: %d paired Apple Watch%s" % (len(found), "" if len(found) == 1 else "es"))
+        return found
 
     # ------------------------------------------------------------ Signing with a certificate of the user's own
 
@@ -1456,31 +1557,38 @@ class App:
         if arrived:
             part, path = path, os.path.join(os.path.dirname(path), "Custom.ipa")
             os.replace(part, path)
-        sidestore_inside = any("/Frameworks/SideStoreApp.framework/" in n or "/Frameworks/SideStore.framework/" in n
-                               for n in names)
         custom = {"path": path, "name": peek.name, "bundle_id": peek.id, "version": peek.version,
-                  "minimum_os": peek.minimum_os,
-                  "size": os.path.getsize(path), "recognized": catalog.recognize(peek.id, sidestore_inside)}
+                  "minimum_os": peek.minimum_os, "watch": peek.watch, "tv": peek.tv, "url": "", "sha256": "",
+                  "size": os.path.getsize(path), "recognized": catalog.recognize(peek.id, catalog.holds_sidestore(names))}
         with self.lock:
             self.i["custom"] = custom
             self.i["choice"] = {"build": catalog.CUSTOM, "channel": catalog.STABLE, "version": None}
         return custom
 
-    def _downloaded_custom(self, url, sha256=""):
-        """`url` downloaded, checked to be an IPA (and against `sha256` when
-        given), and kept as Custom (`set_custom`)."""
+    def _get_ipa(self, url, sha256="", name=CUSTOM_PART, what=""):
+        """`url` downloaded to downloads/`name` and checked to be an IPA (and
+        against `sha256` when given): its path. `what`: what the status line
+        calls it."""
         self.mobile.require_internet("download")
         d = catalog.downloads_dir()
         os.makedirs(d, exist_ok=True)
-        part = os.path.join(d, CUSTOM_PART)
-        _, sha = catalog.fetch(url, part, self.downloading())
+        part = os.path.join(d, name)
+        _, sha = catalog.fetch(url, part, self.downloading("%s · " % what if what else ""))
         if sha256 and sha256.lower() != sha:
             os.remove(part)
             raise Failure("The download doesn't match its source's checksum.")
         if not catalog.is_zip(part):
             os.remove(part)
             raise Failure("That link isn't an IPA.")
-        return self.set_custom(part)
+        return part
+
+    def _downloaded_custom(self, url, sha256=""):
+        """The IPA at `url`, kept as Custom (`set_custom`) with where it came
+        from."""
+        custom = self.set_custom(self._get_ipa(url, sha256))
+        with self.lock:
+            custom.update(url=url, sha256=sha256)
+        return custom
 
     def custom_from_link(self, url):
         if not url.startswith(("https://", "http://")):
@@ -1503,27 +1611,82 @@ class App:
                 to.write(piece)
         return "%s is ready to install." % (self.set_custom(part)["name"] or "The IPA")
 
-    def keep_custom(self, prepared):
-        """A custom IPA once installed, kept under a name of its own: the next
-        one picked would take downloads/Custom.ipa's place, and a refresh that
-        signs the app again needs this one. Listed with the other downloads."""
+    def keep_custom(self, prepared, tv=False):
+        """A custom IPA once installed (`tv`: on an Apple TV), kept under a
+        name of its own: the next one picked would take downloads/Custom.ipa's
+        place, and a refresh that signs the app again needs this one. Listed
+        with the other downloads."""
         with self.lock:
             src = self.i["custom"]["path"] if self.i["custom"] else ""
-        dest = os.path.join(catalog.downloads_dir(), "Custom (%s).ipa" % prepared.original_id.replace("/", "-"))
         if not src or not os.path.isfile(src):
             return src
+        copied = install.LIVECONTAINER_ID if prepared.copy else ""      # LiveContainer's own IPA, which its copies share
+        dest = self._keep_ipa(src, copied or prepared.original_id, "LiveContainer" if copied else prepared.name,
+                              prepared.version, tv)
+        with self.lock:
+            if self.i["custom"] and self.i["custom"]["path"] == src:
+                self.i["custom"]["path"] = dest
+        return dest
+
+    def _keep_ipa(self, src, original_id, name, version, tv=False):
+        """The IPA at `src` kept as the one of the app `original_id`, in place
+        of the last one of it: where it is then. An Apple TV app can have the
+        identifier of the iPhone's."""
+        dest = os.path.join(catalog.downloads_dir(), "%s (%s).ipa" % ("Apple TV" if tv else "Custom",
+                                                                      original_id.replace("/", "-")))
         if os.path.abspath(src) != os.path.abspath(dest):
             try:
                 os.replace(src, dest)
             except OSError as e:
-                log("install: %s stays at %s (%s)" % (prepared.name, src, e))
+                log("install: %s stays at %s (%s)" % (name, src, e))
                 return src
-            with self.lock:
-                if self.i["custom"] and self.i["custom"]["path"] == src:
-                    self.i["custom"]["path"] = dest
-        catalog.keep_info(dest, {"build": catalog.CUSTOM, "channel": catalog.STABLE, "version": prepared.version,
-                                 "key": "", "size": os.path.getsize(dest), "sha256": "", "name": prepared.name})
+        catalog.keep_info(dest, {"build": catalog.CUSTOM, "channel": catalog.STABLE, "version": version,
+                                 "key": "", "size": os.path.getsize(dest), "sha256": "",
+                                 "name": "%s (Apple TV)" % name if tv else name})
         return dest
+
+    def ipa_of(self, entry, tv=False):
+        """The IPA `entry` was signed from (`tv`: for an Apple TV). One that's
+        gone (Downloads lets the user delete it to make room) is downloaded
+        again where its source, or its release, still has that version
+        (BariStore's)."""
+        if os.path.isfile(entry.ipa):
+            return entry.ipa
+        log("refresh: the IPA of %s is gone; looking for %s again" % (entry.name, entry.version))
+        app, build = entry.source_id(), catalog.from_key(entry.build)
+        with self.lock:
+            listed = [v for a in self.i["catalog"] if a["bundle_id"] == app for v in a["versions"]]
+        places = [(entry.url, entry.sha256)] + [(v["url"], v.get("sha256") or "") for v in listed
+                                                if v["version"] == entry.version]
+        if build and build != catalog.CUSTOM:
+            try:
+                places += [(r.url, r.sha256 or "") for r in catalog.versions(
+                    build, entry.channel or catalog.STABLE, self.this_ios()[0] or "27.0")
+                    if r.version == entry.version and not r.zipped]
+            except catalog.CatalogError as e:
+                log("refresh: its releases weren't read: %s" % e)
+        tried = [""]
+        for url, sha256 in places:
+            if url in tried:
+                continue
+            tried.append(url)
+            try:
+                part = self._get_ipa(url, sha256, AGAIN_PART, entry.name)
+                its = bundle.peek(part)
+            except Cancelled:
+                raise
+            except Exception as e:
+                log("refresh: not from %s: %s" % (catalog.host_of(url), e))
+                continue
+            if (its.id, its.version, its.tv) == (app, entry.version, tv):
+                entry.ipa = self._keep_ipa(part, app, entry.name, entry.version, tv)
+                return entry.ipa
+            log("refresh: %s has %s %s now" % (catalog.host_of(url), its.id, its.version))
+            os.remove(part)
+        if not entry.version:
+            raise Failure("its IPA is gone. Install it again from the Install tab")
+        raise Failure("its IPA is gone, and siboot found version %s nowhere. Install it again from the Install tab" %
+                      entry.version)
 
     def set_step(self, key, st):
         with self.lock:
@@ -1537,6 +1700,8 @@ class App:
             custom = self.i["custom"]
         if c["build"] == catalog.CUSTOM and custom is None:
             raise Failure("Choose an IPA first.")
+        if c["build"] == catalog.CUSTOM and custom.get("tv"):
+            raise Failure(appletv.FOR_TV % custom["name"])
         started_job = self._start()
         if started_job is None:
             raise Failure(BUSY)
@@ -1796,6 +1961,9 @@ class App:
             raise Failure(why)
         if own is not None:
             own = self.own_certificate()        # now that it's known which iPhone this is
+        # Now, while it's connected: signing may ask which App IDs are free, and a lost answer whether it's here.
+        there = self.apps_on(session)
+        watches = self.watches_of(session) if choices["watch"] and own is None else []
         self.set_step("connect", DONE)
 
         # 4 · Sign in to Apple ID.
@@ -1828,52 +1996,82 @@ class App:
         # 6 · Sign the app.
         self.set_step("sign", ACTIVE)
         record = flow.load_record()
-        ctx = self.context(apple, team)
+        ctx = self.context(apple, team, there, watches)
+        entry = self._place_of(custom["bundle_id"] if build == catalog.CUSTOM else catalog.BUNDLE_IDS[build],
+                               made_for[0], choices, team, there) if own is None else None
         try:
             sh = install.shared(ctx) if own is None else None
         except (install.InstallError, portal_mod.PortalError) as e:
             raise sign_failure(e)
         known = (custom or {}).get("recognized") if build == catalog.CUSTOM else build
         if build == catalog.CUSTOM and own is None:
-            cost = install.app_id_cost(sh, choices["bundle_id"] or custom["bundle_id"], team)
-            if cost:
-                new, left, nxt = cost
-                self.set_step("sign", WAITING)
-                when = " Another frees up on %s." % day(nxt) if nxt else ""
-                if not self.confirm("Use an App ID?", "%s uses %d of your %d App IDs left this week.%s" % (
-                        custom["name"], new, left, when), "Install"):
-                    raise Cancelled("Install cancelled.")
-                self.set_step("sign", ACTIVE)
-        try:
-            prepared = install.sign(ctx, sh, ipa, known, record, kept, own)
-        except (install.InstallError, portal_mod.PortalError, bundle.BundleError, p12.P12Error) as e:
-            raise sign_failure(e)
-        self.set_step("sign", DONE)
+            cost = install.app_id_cost(
+                sh, "com.kdt." + choices["copy"] if choices["copy"] else choices["bundle_id"] or custom["bundle_id"], team,
+                entry.bundle_id if entry else choices["app_id"], [] if choices["copy"] else bundle.part_ids(
+                    ipa, choices["own_ids"], bool(watches), choices["removed"]))
+            self.set_step("sign", WAITING)
+            self.ask_app_id(custom["name"], cost)
+            self.set_step("sign", ACTIVE)
+        no_watch, installed_now, renewed = "", False, False
+        while not installed_now:
+            try:
+                prepared = install.sign(ctx, sh, ipa, known, record, kept, own, entry)
+            except (install.InstallError, portal_mod.PortalError, bundle.BundleError, p12.P12Error) as e:
+                raise sign_failure(e)
+            self.set_step("sign", DONE)
 
-        # 7 · Install.
-        self.set_step("install", ACTIVE)
-        try:
-            self.check_cancel()
-            if switched:
-                log("install: Pause to switch VPNs: Apple's part is done; on to the install")
-                self.status("Opening the device link")
-                if not session_mod.vpn_up(tries=1, quiet=True):
-                    self.drop_session()     # it went with Loopback
-            # The tunnel may have closed since step 3 (another Wi-Fi, a-Shell stopped):
-            # reused while it answers, else opened again, waiting for a connection if need be.
+            # 7 · Install.
+            self.set_step("install", ACTIVE)
             try:
-                session = self.device()
-            except session_mod.OpenError as e:
-                raise Failure("The connection to this iPhone was lost before installing: %s" % e)
-            try:
-                install.install(session, prepared, lambda stage, pct: self.progress(
-                    "%s %d%%" % ("Uploading" if stage == "Uploading" else "Installing", pct), pct))
-            except install.TooManyApps as e:
-                raise Failure(str(e), TOO_MANY_APPS)
-            except install.InstallError as e:
-                raise Failure(str(e))
-        finally:
-            install.discard_signed()
+                self.check_cancel()
+                if switched:
+                    log("install: Pause to switch VPNs: Apple's part is done; on to the install")
+                    self.status("Opening the device link")
+                    if not session_mod.vpn_up(tries=1, quiet=True):
+                        self.drop_session()     # it went with Loopback
+                # The tunnel may have closed since step 3 (another Wi-Fi, a-Shell stopped):
+                # reused while it answers, else opened again, waiting for a connection if need be.
+                try:
+                    session = self.device()
+                except session_mod.OpenError as e:
+                    raise Failure("The connection to this iPhone was lost before installing: %s" % e)
+                try:
+                    session = self._install(session, prepared, there, lambda stage, pct: self.progress(
+                        "%s %d%%" % ("Uploading" if stage == "Uploading" else "Installing", pct), pct))
+                    installed_now = True
+                except install.TooManyApps as e:
+                    raise Failure(str(e), TOO_MANY_APPS)
+                except install.SharedProfileRefused as e:
+                    self.set_step("install", WAITING)
+                    self._own_ids_instead(prepared, e)
+                    kept.change({"own_ids": True})
+                    self.set_step("install", PENDING)
+                    if switched:
+                        self.wait_for_own_vpn()
+                    self.set_step("sign", ACTIVE)
+                    continue
+                except install.CertificateRefused as e:
+                    if renewed:
+                        raise Failure(str(e))
+                    self.set_step("install", WAITING)
+                    self._certificate_refused(own, e)
+                    self.set_step("install", PENDING)
+                    if switched:
+                        self.wait_for_own_vpn()
+                    self.set_step("sign", ACTIVE)
+                    try:
+                        install.renew_certificate(ctx, sh)
+                    except (install.InstallError, portal_mod.PortalError) as why:
+                        raise sign_failure(why)
+                    renewed = True
+                    continue
+                except install.ProfileBanned as e:
+                    raise Failure(str(e) if own is None else OWN_BANNED)
+                except install.InstallError as e:
+                    raise Failure(str(e))
+                no_watch = self._onto_watch(session, prepared, team)
+            finally:
+                install.discard_signed()
         self.set_step("install", DONE)
 
         # 8 · Finish setup.
@@ -1900,8 +2098,13 @@ class App:
                     raise Failure("%s is installed, but couldn't be given the pairing file (%s). Write it from "
                                   "Tools › Pairing." % (prepared.name, e))
                 notes.append("Couldn't give %s the pairing file (%s)." % (prepared.name, e))
-        if prepared.watch_apps:
-            notes.append("Its Apple Watch app was left out: a sideloaded app can't put one on the Watch.")
+        if no_watch:
+            notes.append(no_watch)
+        elif prepared.watch_apps and choices["watch"] and own is None:
+            notes.append("Its Apple Watch app was left out: no paired Apple Watch was found.")
+        elif prepared.watch_apps:
+            notes.append("Its Apple Watch app was left out. To have it on your Watch too, turn on Install on Apple Watch "
+                         "under Customize and install it again.")
         if build == catalog.CUSTOM:
             ipa = self.keep_custom(prepared)
         signed_by = own.id if own is not None else ""
@@ -1914,11 +2117,21 @@ class App:
             version=prepared.version, build=prepared.build or "",
             shown_version=prepared.shown_version if prepared.shown_version != prepared.version else "",
             channel=c["channel"], ipa=ipa, team=own.team if own else team.id, cert_serial=prepared.cert_serial,
-            signed_by=signed_by, expires=prepared.expires, installed_at=install.now()))
+            signed_by=signed_by, expires=prepared.expires, installed_at=install.now(), number=prepared.number,
+            ids=prepared.ids, groups=prepared.groups, copy=prepared.copy, reused=prepared.reused,
+            watch_until=prepared.expires if prepared.for_watch and not no_watch else 0,
+            url=release.url if release is not None and not release.zipped else (custom or {}).get("url", "")
+            if build == catalog.CUSTOM else "",
+            sha256=(release.sha256 or "") if release is not None else (custom or {}).get("sha256", "")
+            if build == catalog.CUSTOM else ""))
         try:
             kept.copy_to(customize.of_installed(prepared.bundle_id))
+            self._leave_watch(prepared.bundle_id, no_watch)
         except OSError as e:
             log("install: what was customized isn't kept for a refresh: %s" % e)
+        install.places_seen(self.apps_on(session) or [])
+        if own is None:
+            install.tidy_profiles(session, team.id)
         with self.lock:
             self.i["apps"] = self.i["targets"] = self.i["jit_apps"] = None
             self._apple_changed()
@@ -1937,6 +2150,115 @@ class App:
                 "open": catalog.URL_SCHEMES.get(prepared.build) if prepared.build else None,
                 "lc_certificate": lc_certificate}
 
+    def _place_of(self, original_id, name, choices, team, there):
+        """The app on this iPhone an install takes the place of when that's not
+        told by its identifier: the same app, installed under another app's App
+        ID (`Installed.reused`). None for any other install. Failure when the
+        App ID picked for it is some other app's now."""
+        if choices["copy"]:
+            return None
+        here, picked = install.signed_for(there or [], team.id), choices["app_id"]
+        if picked:
+            e = next((x for x in install.installed() if x.bundle_id == picked), None)
+            if e is not None and e.original_id == original_id:
+                return e
+            on_tv = self.tv.names(team.id).get(picked)
+            if picked in here or on_tv:
+                raise Failure("%s has the App ID that was picked for %s. Pick another one under Customize." % (
+                    e.name if e is not None else on_tv or picked, name))
+            return None
+        e = install.under_another(original_id, team.id) if not choices["bundle_id"] else None
+        return e if e is not None and (there is None or e.bundle_id in here) else None
+
+    def ask_app_id(self, name, cost):
+        """Asks before an install takes one of a free Apple ID's App IDs
+        (`cost`: install.app_id_cost's). With none left, signing asks for one
+        to take the place of (install.fit_app_ids)."""
+        if not cost or not cost[1]:
+            return
+        new, left, nxt = cost
+        when = " Another frees up on %s." % day(nxt) if nxt else ""
+        if not self.confirm("Use an App ID?", "%s uses %d of your %d App IDs left this week.%s" % (name, new, left, when),
+                            "Install"):
+            raise Cancelled("Install cancelled.")
+
+    def _own_ids_instead(self, prepared, why):
+        """Asks whether to give each extension an App ID of its own, after iOS
+        (or tvOS) refused them on the app's profile. Failure, with what it
+        said, when the user would rather not."""
+        log("install: %s: with %d extension(s) on the app's profile" % (why, prepared.sharing))
+        many = "%s has %d extensions signed with the app's own profile, and it was refused that way. With an App ID each " \
+               "they may work: that takes %d more of your App IDs. Or leave extensions out under Customize."
+        one = "%s has an extension signed with the app's own profile, and it was refused that way. With an App ID of its " \
+              "own it may work: that takes one more of your App IDs. Or leave it out under Customize."
+        n = prepared.sharing
+        pick = self.choose("Its extensions were refused", one % prepared.name if n == 1 else many % (prepared.name, n, n),
+                           [OWN_IDS])
+        if pick != OWN_IDS:
+            raise Failure(str(why))
+        log("install: signing it again, with an App ID for each extension")
+
+    def _certificate_refused(self, own, why):
+        """Asks whether to make a new certificate, after iOS (or tvOS) refused
+        the one that signed the app. Failure when the user would rather not,
+        and for one of their own (`own`), which siboot can't replace."""
+        if own is not None:
+            raise Failure(OWN_REFUSED)
+        if self.choose("Its certificate was refused",
+                       "It was revoked or has run out. If the date on this device is wrong, set it right first and try "
+                       "again. Otherwise siboot can revoke it and make a new one. Apps signed with it stop opening until "
+                       "they're signed again.", [NEW_CERTIFICATE]) != NEW_CERTIFICATE:
+            raise Failure(str(why))
+
+    def _install(self, session, prepared, there, status, again=None):
+        """Installs a signed app (install.install): the session that's open
+        after it, a new one when iOS's answer was lost with the old. `there`:
+        the apps on the iPhone before. `again`: opens another session with the
+        device it's for, when that isn't this iPhone."""
+        opened, drop = [], self.drop_session if again is None else lambda: None
+
+        def landed():
+            # The app is only looked for: a second install would get in the way of the one iOS may still be at.
+            self.show("Checking whether it was installed")
+            if there is None:
+                return False
+            end = time.monotonic() + confirm_for(os.path.getsize(prepared.ipa))
+            drop()
+            while True:
+                try:
+                    s = again() if again else self.device()
+                    if install.landed(prepared, there, bounded(lambda: services.installed_apps(s), 12,
+                                                               session_mod.NO_ANSWER)):
+                        opened.append(s)
+                        services.clear_staging(s)
+                        return True
+                except Exception as e:
+                    log("install: the app wasn't looked for: %s" % e)
+                    drop()
+                if self.stopped() or time.monotonic() >= end:
+                    return False
+                time.sleep(CONFIRM_EVERY)
+
+        install.install(session, prepared, status, landed)
+        return opened[0] if opened else session
+
+    def _onto_watch(self, session, prepared, team, alone=False):
+        """Puts the Apple Watch app of what was just installed on the paired
+        Watch: why it isn't there, in words, or "". A paid team's gets there by
+        itself, from the iPhone's copy, unless that wasn't installed with it
+        (`alone`); watchOS takes no free one's so."""
+        if not prepared.for_watch or not team.free and not alone:
+            return ""
+        installing = lambda: self.show("Installing on your Apple Watch")
+        installing()
+        return install.put_on_watch(session, prepared, lambda: self.show("Tap Trust on your Apple Watch"), installing)
+
+    @staticmethod
+    def _leave_watch(bundle_id, why):
+        """A Watch too old for the app `bundle_id` isn't sent it again."""
+        if why == install.WATCH_TOO_OLD:
+            customize.of_installed(bundle_id).change({"watch": False})
+
     # ------------------------------------------------------------ Tools
 
     def load_apps(self):
@@ -1948,6 +2270,7 @@ class App:
         s = self.device_for_tool()
         self.status("Reading the iPhone's apps and profiles")
         apps = services.installed_apps(s)
+        install.places_seen(apps)
         try:
             profiles = [profile_facts(p) for p in install.profiles_on(s)]
         except Exception as e:
@@ -1976,27 +2299,46 @@ class App:
             listed.append({"bundle_id": bid, "name": display_name(a), "version": version, "own_version": own,
                            "app_id": app_id, "expires": expires, "refreshable": record is not None,
                            "by_siboot": record is not None, "build": record.build if record else "",
-                           "original_id": record.original_id if record else "", "profiles": own_profiles})
+                           "original_id": record.original_id if record else "", "profiles": own_profiles,
+                           "reused": bool(record and record.reused), "copy": record.copy if record else "",
+                           "watch_until": record.watch_until if record else 0})
         listed.sort(key=lambda a: (a["expires"], a["name"]))
         self._keep(apps=listed, unused=[p for p in profiles if p not in used])
         return ""
 
-    def refresh(self, only=None):
+    def refresh(self, only=None, again=False):
         """Refreshes apps siboot installed: a new profile when it's signed with
         the certificate siboot signs with, else signed and installed again
         from the IPA it was installed from. Each with what signed it, an
         Apple ID or an imported certificate: its identifier depends on it. Only
-        the Apple IDs' need Apple."""
+        the Apple IDs' need Apple. `again`: signed and installed again whatever
+        a new profile would do (My apps › Sign again)."""
         entries = [e for e in install.installed() if only is None or e.bundle_id == only]
         if not entries:
             raise Failure("siboot didn't install this app, so it has no IPA to sign it again from." if only else
                           "siboot hasn't installed an app yet: there's nothing to refresh.")
+        return self._put_again(entries, "Refreshed", again=again)
+
+    def update_apps(self, only=None):
+        """My apps › Update all: each app siboot installed that a source has a
+        newer version of, downloaded, signed as it was (the same identifier,
+        signer and Customize choices) and installed in its place."""
+        entries = {e.bundle_id: e for e in install.installed()}
+        with self.lock:
+            listed, apps = self.listing()[0], self.i["apps"]
+        offered = {u["bundle_id"]: u for u in sources_updates(listed, on_iphone(listed, entries.values(), apps), entries)
+                   if u["mine"] and only in (None, u["bundle_id"])}
+        if not offered:
+            raise Failure("Your apps are up to date.")
+        return self._put_again([entries[i] for i in offered], "Updated", offered)
+
+    def _put_again(self, entries, did, updates=None, again=False):
+        """A refresh, or an update to what `updates` offers (by bundle ID), of
+        `entries`: what became of them, in words that start with `did`."""
         session = self.device_for_tool()
-        try:
-            on_device = [_text(a, "CFBundleIdentifier") for a in services.installed_apps(session)]
-        except Exception:
-            on_device = []
-        gone = [e.bundle_id for e in entries if on_device and e.bundle_id not in on_device]
+        there = self.apps_on(session)
+        here = {_text(a, "CFBundleIdentifier") for a in there or []}
+        gone = [e.bundle_id for e in entries if here and e.bundle_id not in here]
         if gone:
             log("refresh: gone from the iPhone, so forgotten: %s" % ", ".join(gone))
             install.save([e for e in install.installed() if e.bundle_id not in gone])
@@ -2007,7 +2349,7 @@ class App:
         groups = self.signers(entries)
         for account, group in groups:
             try:
-                if not self._refresh(account, group, done, failed):
+                if not self._refresh(account, group, done, failed, there, updates, again):
                     break           # no connection to Apple, which the others need too
             except Cancelled:
                 raise
@@ -2025,8 +2367,8 @@ class App:
                 with self.lock:
                     self.i["apps"] = None
         if not failed:
-            return "Refreshed %s." % (", ".join(done) if done else "nothing")
-        raise Failure("Refreshed %d of %d. %s" % (len(done), len(entries), " ".join(failed)))
+            return "%s %s." % (did, ", ".join(done) if done else "nothing")
+        raise Failure("%s %d of %d. %s" % (did, len(done), len(entries), " ".join(failed)))
 
     def signers(self, entries):
         """`entries` by what refreshes them, [(account, entries)]: an imported
@@ -2043,48 +2385,46 @@ class App:
             groups.setdefault((not e.signed_by, a.home if a else ""), (a, []))[1].append(e)
         return [groups[k] for k in sorted(groups)]
 
-    def _refresh(self, account, entries, done, failed):
+    def _refresh(self, account, entries, done, failed, there=None, updates=None, again=False):
         """Refreshes `entries`, which one Apple ID signed (or imported
         certificates did): the names of those that worked into `done`, what
         became of the others into `failed`. False when Apple can't be reached
-        any more."""
-        ctx, sh = self.context(None, None), None
+        any more. `there`: the apps on the iPhone; `updates`, `again`: as
+        _put_again's and refresh's."""
+        ctx, sh, updates = self.context(None, None), None, updates or {}
         if not entries[0].signed_by:
             self.mobile.require_internet("refresh")
             apple = self.apple(account)
-            ctx = self.context(apple, self.team(apple))
+            watches = self.watches_of(self.device_for_tool()) if any(
+                customize.of_installed(e.bundle_id).choices()["watch"] for e in entries) else []
+            ctx = self.context(apple, self.team(apple), there, watches)
             sh = install.shared(ctx)
         # As before an install's last steps: the tunnel may have closed meanwhile.
         session, record = self.device_for_tool(), flow.load_record()
         for entry in entries:
-            self.status("Refreshing %s" % entry.name)
+            self.status(("Updating %s" if updates else "Refreshing %s") % entry.name)
             try:
                 own = self.signer_of(entry, ctx.udid) if entry.signed_by else None
                 if own is None and entry.team not in ("", ctx.team.id):
                     # Signed for this one it would be another app, and take one of its App IDs.
                     raise Failure("it's signed for team %s. Add that team's Apple ID in Settings to refresh it, or "
                                   "install it again from the Install tab." % entry.team)
-                try:
-                    expires = install.refresh_profile(ctx, session, sh, entry, own)
-                except install.InstallError as why:
-                    log("refresh: %s needs signing again: %s" % (entry.name, why))
-                    if not os.path.isfile(entry.ipa):
-                        raise Failure("%s: its IPA is gone; install it again from the Install tab" % entry.name)
+                update, notes = updates.get(entry.bundle_id), []
+                if update is not None:
+                    session = self._update(ctx, sh, session, record, entry, own, there, update, notes)
+                else:
                     try:
-                        prepared = install.sign(ctx, sh, entry.ipa, catalog.from_key(entry.build), record,
-                                                customize.of_installed(entry.bundle_id), own)
-                        if prepared.bundle_id != entry.bundle_id:
-                            raise Failure("what signs it now would install it as another app (%s). Install it again "
-                                          "from the Install tab" % prepared.bundle_id)
-                        install.install(session, prepared, lambda stage, pct: self.progress(
-                            "%s %d%%" % (stage, pct), pct))
-                    finally:
-                        install.discard_signed()
-                    entry.cert_serial, entry.signed_by = prepared.cert_serial, own.id if own else ""
-                    expires = prepared.expires
-                entry.expires = expires
+                        if again:
+                            raise install.InstallError("asked for")
+                        app = next((a for a in there or [] if _text(a, "CFBundleIdentifier") == entry.bundle_id), None)
+                        entry.expires = install.refresh_profile(ctx, session, sh, entry, own, app)
+                        self._refresh_watch(ctx, sh, session, record, entry, notes)
+                    except install.InstallError as why:
+                        log("refresh: %s needs signing again: %s" % (entry.name, why))
+                        session = self._sign_again(ctx, sh, session, record, entry, own, there, self.ipa_of(entry), notes)
                 done.append(entry.name)
                 install.remember(entry)
+                failed += ["%s: %s" % (entry.name, n) for n in notes]
             except Cancelled:
                 raise
             except portal_mod.Lost as e:
@@ -2092,7 +2432,85 @@ class App:
                 return False
             except Exception as e:
                 failed.append("%s: %s" % (entry.name, e))
+        if not entries[0].signed_by:
+            install.tidy_profiles(session, ctx.team.id)
+        install.places_seen(self.apps_on(session) or [])
         return True
+
+    def _sign_again(self, ctx, sh, session, record, entry, own, there, ipa, notes):
+        """Signs the app `entry` from `ipa` as it was, and installs it in its
+        place. The session that's open after it; `entry` says what it is then,
+        `notes` gets what went wrong with its Apple Watch app."""
+        try:
+            prepared = install.sign(ctx, sh, ipa, catalog.from_key(entry.build), record,
+                                    customize.of_installed(entry.bundle_id), own, entry)
+            if prepared.bundle_id != entry.bundle_id:
+                raise Failure("what signs it now would install it as another app (%s). Install it again "
+                              "from the Install tab" % prepared.bundle_id)
+            session = self._install(session, prepared, there, lambda stage, pct: self.progress(
+                "%s %d%%" % (stage, pct), pct))
+            entry.now_as(prepared, own.id if own else "")
+            if prepared.for_watch:
+                why = self._onto_watch(session, prepared, ctx.team)
+                notes += [why] if why else []
+                entry.watch_until = 0 if why else prepared.expires
+                self._leave_watch(entry.bundle_id, why)
+        except (install.CertificateRefused, install.ProfileBanned) as e:
+            if own is None:
+                raise
+            raise Failure(OWN_BANNED if isinstance(e, install.ProfileBanned) else OWN_REFUSED)
+        finally:
+            install.discard_signed()
+        return session
+
+    def _refresh_watch(self, ctx, sh, session, record, entry, notes):
+        """Signs the Apple Watch app of `entry` again and sends it to the
+        Watch, once it has less than WATCH_EARLY left, or when it has yet to
+        get there: watchOS takes no new profile alone. The iPhone's app,
+        refreshed already, stays as it is."""
+        if entry.signed_by or not customize.of_installed(entry.bundle_id).choices()["watch"] or not ctx.watches() or \
+                entry.watch_until > install.now() + WATCH_EARLY:
+            return
+        try:
+            prepared = install.sign(ctx, sh, self.ipa_of(entry), catalog.from_key(entry.build), record,
+                                    customize.of_installed(entry.bundle_id), None, entry)
+            why = self._onto_watch(session, prepared, ctx.team, True)
+        except (Cancelled, portal_mod.Lost):
+            raise
+        except Exception as e:
+            why = "Its Apple Watch app wasn't refreshed: %s" % e
+        finally:
+            install.discard_signed()
+        if why:
+            notes.append(why)
+            self._leave_watch(entry.bundle_id, why)
+        else:
+            entry.watch_until = prepared.expires
+
+    def _update(self, ctx, sh, session, record, entry, own, there, update, notes):
+        """Puts the version `update` offers in the place of `entry`, and keeps
+        its IPA in place of the old one's once it's there. The session that's
+        open after it."""
+        app = self._source_app(update["key"])
+        v = next((v for v in app["versions"] if v["url"] == update["url"]), None)
+        if v is None:
+            raise Failure("that version is no longer listed")
+        part = self._get_ipa(v["url"], v.get("sha256") or "", AGAIN_PART, entry.name)
+        try:
+            its = bundle.peek(part)
+            inside = catalog.holds_sidestore(bundle.names(part))
+            if its.id != entry.source_id() or its.tv or (
+                    catalog.recognize(its.id, inside) or "") != entry.build and not entry.copy:
+                raise Failure("its source has another app now (%s). Install it from the Sources tab to go on with it" %
+                              its.name)
+            session = self._sign_again(ctx, sh, session, record, entry, own, there, part, notes)
+            entry.ipa = self._keep_ipa(part, entry.source_id(), "LiveContainer" if entry.copy else entry.name, its.version)
+            entry.url, entry.sha256, entry.installed_at = v["url"], v.get("sha256") or "", install.now()
+            entry.jit_requests, entry.jit_read = [], False
+        finally:
+            if os.path.isfile(part):
+                os.remove(part)
+        return session
 
     def signer_of(self, entry, udid):
         """The imported certificate that refreshes `entry`: the one it's signed
@@ -2255,18 +2673,24 @@ class App:
         """Tools › Pairing: the installed apps that read a pairing file."""
         s = self.device_for_tool()
         self.status("Scanning the apps")
-        found = handoff.match_targets(services.installed_apps(s))
+        found = self._targets(s)
         listed = [{"target": t.name, "bundle_id": bid, "name": shown, "copies": handoff.copies(shown, found) > 1}
                   for t, bid, shown in found]
         self._keep(targets=listed)
         return ""
+
+    def _targets(self, s):
+        """The apps on the iPhone that read a pairing file; one siboot installed
+        is told by what it is, not by its bundle ID (a reused App ID)."""
+        return handoff.match_targets(services.installed_apps(s), {e.bundle_id: e.original_id for e in install.installed()
+                                                                  if e.reused})
 
     def write_pairing(self, only=None):
         s = self.device_for_tool()
         record = flow.load_record()
         if record is None:
             raise Failure(not_paired())
-        found = handoff.match_targets(services.installed_apps(s))
+        found = self._targets(s)
         written, failed = [], []
         for target, bid, shown in found:
             if only is not None and bid != only:
@@ -2351,11 +2775,51 @@ class App:
         record = self.pair_now()
         return "Paired with %s." % record.peer.name
 
-    def load_app_ids(self):
-        """Tools › Entitlements: the team's App IDs."""
+    def load_app_ids(self, here=False):
+        """Tools › Entitlements, and Customize's App ID: the team's App IDs.
+        `here`: with this iPhone connected first, which says which of them are
+        free (`users_of`)."""
+        if here:
+            self.device_for_tool()
         apple = self.apple()
         self.developer.read("app_ids", self.portal(apple), self.team(apple))
         return ""
+
+    def near(self):
+        """The session with this iPhone, a new one where that opens without a
+        question; None when there's none to have."""
+        with self.session_lock:
+            s = self.session
+        if s is not None or self.snapshot_device()["reach"] not in (DIRECT, BACKUP):
+            return s
+        asked = getattr(self.local, "mobile", None)
+        try:
+            self.mobile.begin("Reading the iPhone", quiet=True)
+            return self.device()
+        except Cancelled:
+            raise
+        except Exception as e:
+            log("device: not connected, and nobody asked for it: %s" % e)
+            return None
+        finally:
+            self.local.mobile = asked
+
+    def users_of(self, team, identifiers):
+        """Which app each of the team's App IDs belongs to: {identifier: its
+        name, "" for a free one}. An iPhone that's connected says it for
+        sure; without it, siboot only knows of the apps it installed, and says
+        nothing of the other App IDs. An Apple TV isn't asked: siboot knows
+        what it put there."""
+        s = self.near()
+        apps = self.apps_on(s) if s is not None else None
+        names = {e.bundle_id: e.name for e in install.installed() if e.team == team and not e.signed_by}
+        if apps is not None:
+            here = install.signed_for(apps, team)
+            names = {_text(a, "CFBundleIdentifier"): display_name(a) for a in apps
+                     if _text(a, "CFBundleIdentifier") in here}
+        names = dict(self.tv.names(team), **names)
+        users = {i: install.user_of(i, names) for i in identifiers}
+        return {i: names[u] if u else "" for i, u in users.items() if u or (apps is not None and "*" not in i)}
 
     def add_capabilities(self, app_id, capabilities):
         apple = self.apple()
@@ -2394,7 +2858,7 @@ class App:
         s = self.device_for_tool()
         self.status("Reading the apps")
         listed = sorted(({"bundle_id": _text(a, "CFBundleIdentifier"), "name": display_name(a),
-                          "jit_auto": jit.choose(display_name(a), _text(a, "CFBundleIdentifier"),
+                          "jit_auto": jit.choose(display_name(a), known_as(_text(a, "CFBundleIdentifier")),
                                                  jit_requests_of(_text(a, "CFBundleIdentifier")), self.facts)}
                          for a in services.installed_apps(s)
                          if isinstance(a.get("Entitlements"), dict) and a["Entitlements"].get("get-task-allow") is True),
@@ -2424,11 +2888,41 @@ class App:
                     if x.bundle_id == bundle_id:
                         x.jit_requests, x.jit_read = found, True
                 install.save(saved)
-        script = jit.choose(name, bundle_id, jit_requests_of(bundle_id), self.facts, chosen)
+        return self._start_jit(s, bundle_id, name,
+                               jit.choose(name, known_as(bundle_id), jit_requests_of(bundle_id), self.facts, chosen))
+
+    def _start_jit(self, s, bundle_id, name, script, arguments=(), js=None):
+        """An app started with `script`: one of siboot's, or the user's own
+        (`js`, else the one the pick names), whose errors come after the task's
+        end."""
+        if js is None and script.startswith(jsjit.PREFIX):
+            js = script[len(jsjit.PREFIX):], jsjit.source(script) or ""
+        if js is not None:
+            js = jsjit.Script(*js, txm=self.facts is None or jit.has_txm(self.facts), failed=lambda error, own=js[0]: self.note(
+                "jit", "JIT for %s" % name, "%s stopped: %s" % (own, error))).checked()
         record = flow.load_record()
         # A served app's own tunnel goes through Mobile Data Mode too: on mobile
         # data alone, Airplane Mode is asked for again before it opens.
-        return jit.enable(s, lambda: self._dial(record), bundle_id, name, self.status, script)
+        return jit.enable(s, lambda: self._dial(record), bundle_id, name, self.status, script, arguments, js)
+
+    def add_scripts(self, files):
+        """JIT scripts of the user's own (device/jsjit.py)."""
+        if not files:
+            raise Failure("Choose a .js script first.")
+        try:
+            for name, data in files:
+                jsjit.add(name, data)
+        finally:
+            with self.lock:
+                self.i["scripts"] = jsjit.listed()
+
+    def remove_script(self, name):
+        """One of them is gone; the apps that had it are on Auto again."""
+        jsjit.remove(name)
+        picks = state.settings()["jit_scripts"]
+        state.save_settings({"jit_scripts": {k: v for k, v in picks.items() if v != jsjit.PREFIX + name}})
+        with self.lock:
+            self.i["scripts"] = jsjit.listed()
 
     def quit_jit(self, bundle_id):
         """Quits an app siboot serves, on that app's own tunnel: whatever task
@@ -2479,8 +2973,10 @@ class App:
     def lc_id(self, s):
         """LiveContainer's identifier on the iPhone (the first one: its copies
         share its apps), else the one siboot installed."""
-        ids = [_text(a, "CFBundleIdentifier") for a in services.installed_apps(s)]
-        lc = next((i for i in ids if i.lower().startswith("com.kdt.livecontainer")), None) or next(
+        ids = {_text(a, "CFBundleIdentifier"): known_as(_text(a, "CFBundleIdentifier")).lower() + "."
+               for a in services.installed_apps(s)}
+        lc = next((i for start in ("com.kdt.livecontainer.", "com.kdt.livecontainer") for i, known in ids.items()
+                   if known.startswith(start)), None) or next(
             (e.bundle_id for e in install.installed() if e.build == catalog.LIVECONTAINER
              or e.original_id.lower().startswith("com.kdt.livecontainer")), None)
         if lc is None:
@@ -2509,6 +3005,7 @@ class App:
         own JIT launch does (lcapps.py), served as StikDebug serves it.
         `script`: the user's choice (`siboot openjit lc APP script`), else the
         one saved for the app (Tools › JIT: "lc:" and its identifier), else
+        the one the app has in LiveContainer's own settings, else
         LiveContainer's (Universal: its apps ask through its process)."""
         s = self.jit_device()
         lc = self.lc_id(s)
@@ -2517,6 +3014,7 @@ class App:
         afc = services.app_container(s, lc, False)
         try:
             a = lcapps.find(afc, bundle_id, before)
+            its = lcapps.script(afc, a["folder"]) if a is not None and a["script"] else ""
             if a is not None:
                 lcapps.give_container(afc, a["folder"], a["bundle_id"])
         finally:
@@ -2525,9 +3023,8 @@ class App:
             raise Failure("LiveContainer doesn't have %s, or hides or locks it." % bundle_id.strip())
         chosen = script or state.settings()["jit_scripts"].get(lcapps.PREFIX + a["bundle_id"]) or None
         script = jit.choose(a["name"], lc, [], self.facts, chosen)
-        record = flow.load_record()
-        return jit.enable(s, lambda: self._dial(record), lc, a["name"], self.status, script,
-                          ["-selected", a["folder"]])
+        js = ("LiveContainer's script for %s" % a["name"], its) if its and not chosen and script != jit.DETACH else None
+        return self._start_jit(s, lc, a["name"], script, ["-selected", a["folder"]], js)
 
     def services_again(self, s):
         """The device's services once the disk image is on. In Mobile Data
@@ -2546,41 +3043,96 @@ class App:
         self.drop_session()
         return self.device_for_tool()
 
-    def refresh_catalog(self):
+    def refresh_catalog(self, said=None):
+        """Reads the sources again. `said`: their list changed, and this is
+        what new ones just said ({} for nothing), so a round that's under way
+        is followed by another."""
         with self.lock:
             if self.i["refreshing"]:
+                if said is not None:
+                    self.read_sources = dict(self.read_sources or {}, **said)
                 return
             self.i["refreshing"] = True
 
-        def fetch():
-            try:
-                listed, kept = sources.refresh()
-            except Exception as e:
-                log("sources: the refresh failed: %s" % e)
-                listed, kept = self.i["catalog"], sources.sources()
-            with self.lock:
-                self.i["catalog"], self.i["sources"], self.i["refreshing"] = listed, kept, False
+        def fetch(said):
+            while True:
+                try:
+                    listed, kept = sources.refresh(said)
+                    news = sources.cached_news()
+                except Exception as e:
+                    log("sources: the refresh failed: %s" % e)
+                    listed, kept, news = self.i["catalog"], sources.sources(), self.i["news"]
+                with self.lock:
+                    self.i.update(catalog=listed, sources=kept, news=news)
+                    said, self.read_sources = self.read_sources, None
+                    if said is None:
+                        self.i["refreshing"] = False
+                        return
 
-        threading.Thread(target=fetch, daemon=True, name="sources").start()
+        threading.Thread(target=fetch, args=(said,), daemon=True, name="sources").start()
+
+    def _change_sources(self, how, said=None):
+        """Changes the saved list; what it holds then is shown at once, and the
+        sources are read again (not when `said` is False: nothing they say
+        changes)."""
+        listed = sources.change(how)
+        with self.lock:
+            errors = {s["url"]: s["error"] for s in self.i["sources"]}
+            self.i["sources"] = [dict(s, error="" if s["off"] else errors.get(s["url"], "")) for s in listed]
+        if said is not False:
+            self.refresh_catalog(said or {})
 
     def add_source(self, url):
         url = sources.link_of(url)
         if url is None:
             raise Failure("That isn't a source link. Paste the whole https:// address of the source.")
-        listed = sources.sources()
-        if any(s["url"] == url for s in listed):
+        have = next((s for s in sources.sources() if s["url"] == url), None)
+        if have is not None and have["off"]:
+            return self.set_source(url, off=False)
+        if have is not None:
             raise Failure("You already have that source.")
-        listed.append({"url": url, "name": catalog.host_of(url), "error": ""})
-        sources.save_sources(listed)
-        with self.lock:
-            self.i["sources"] = sources.sources()
-        self.refresh_catalog()
+        self._change_sources(lambda listed: listed.append(sources._source(url, catalog.host_of(url))))
 
     def remove_source(self, url):
-        sources.save_sources([s for s in sources.sources() if s["url"] != url])
-        with self.lock:
-            self.i["sources"] = sources.sources()
-        self.refresh_catalog()
+        self._change_sources(lambda listed: listed.__setitem__(slice(None), [
+            s for s in listed if s["url"] != url or url == sources.BUILT_IN]))
+
+    def move_source(self, url, up):
+        self._change_sources(lambda listed: sources.move(listed, url, -1 if up else 1), False)
+
+    def set_source(self, url, **flags):
+        """`off`: kept, and not read any more; `quiet`: its news aren't shown."""
+        self._change_sources(lambda listed: [s.update(flags) for s in listed if s["url"] == url],
+                             {} if "off" in flags else False)
+
+    def import_sources(self, text):
+        """Adds the sources a text names, each once it was read: one that can't
+        be is left out, and why is said."""
+        links, have = sources.links_in(text), {s["url"] for s in sources.sources()}
+        if not links:
+            raise Failure("There's no source link in it.")
+        new, c, said = [l for l in links if l not in have][:sources.MOST], sources.client(), []
+        cancel = getattr(self.local, "cancel", None) or threading.Event()
+        self.progress("Reading the sources", 0)
+        with ThreadPoolExecutor(sources.AT_ONCE) as pool:
+            for doc in pool.map(lambda url: None if cancel.is_set() else sources.read(url, c), new):
+                said.append(doc)
+                self.progress("Reading the sources", len(said) * 100 // len(new), stops=True)
+        good = {url: doc for url, doc in zip(new, said) if isinstance(doc, dict) and isinstance(doc.get("apps"), list)}
+        if good:
+            self._change_sources(lambda listed: listed.extend(
+                sources._source(url, _text(doc, "name") or catalog.host_of(url)) for url, doc in good.items()), good)
+        there, out = len([l for l in links if l in have]), [
+            "%s (%s)" % (catalog.host_of(url), doc if isinstance(doc, str) else "not a source")
+            for url, doc in zip(new, said) if url not in good]
+        told = ["Added 1 source." if len(good) == 1 else "Added %d sources." % len(good)] if good else []
+        if there:
+            told.append("You already had 1 of them." if there == 1 else "You already had %d of them." % there)
+        if out:
+            told.append("Not added: %s." % ", ".join(out[:5] + (["%d more" % (len(out) - 5)] if len(out) > 5 else [])))
+        if not good and not there:
+            raise Failure(" ".join(told))
+        return " ".join(told)
 
     def _source_app(self, key):
         with self.lock:
@@ -2594,10 +3146,9 @@ class App:
         its page."""
         return sources.history(self._source_app(key), *self.this_ios())
 
-    def source_download(self, key, url):
-        """Downloads a source's version, then sets it up as Custom for the
-        Install tab, as SideInstaller installs a source's app. Not one this
-        iPhone's iOS can't run."""
+    def _source_version(self, key, url):
+        """An app of the sources and its version at `url`, unless this
+        iPhone's iOS can't run it."""
         app = self._source_app(key)
         v = next((v for v in app["versions"] if v["url"] == url), None)
         if v is None:
@@ -2606,8 +3157,152 @@ class App:
         why = catalog.ios_problem("%s %s" % (app["name"], v["version"]), ios, v.get("min_os"), v.get("max_os"), major)
         if why:
             raise Failure(why)
+        return app, v
+
+    def source_download(self, key, url):
+        """Downloads a source's version, then sets it up as Custom for the
+        Install tab, as SideInstaller installs a source's app."""
+        app, v = self._source_version(key, url)
         self._downloaded_custom(v["url"], v.get("sha256") or "")
         return "%s %s is ready to install." % (app["name"], v["version"])
+
+    # ------------------------------------------------------ links and Home Screen icons
+
+    def open_link(self, link):
+        """What a link asks for (links.py), shown on the page, which asks
+        before anything is added or downloaded. JIT starts at once: the tap on
+        the icon was the question."""
+        kind = link["kind"]
+        log("link: %s" % " ".join(filter(None, (kind, link["app"], link["error"]))))
+        if kind in ("jit", "lcjit"):
+            lc, bundle_id = kind == "lcjit", link["app"]
+            bundle_id, name = (bundle_id, lcapps.name_of(bundle_id)) if lc else jit_target(bundle_id)
+            if not self.spawn_task("jit", "JIT for %s" % name, lambda x: x.enable_jit_lc(bundle_id) if lc else
+                                   x.enable_jit(bundle_id, name)):
+                link = dict(link, error=BUSY)
+        with self.lock:
+            self.links += 1
+            self.i["link"] = dict(link, id=self.links)
+
+    def _link_shown(self):
+        """The link with what's known of it now: whether its source is in the
+        list, and the app it's for in the sources."""
+        link = self.i["link"]
+        if link is None:
+            return None
+        url, bundle_id = link["url"], link["app"]
+        key = next((a["key"] for a in self.i["catalog"] if a["bundle_id"] == bundle_id and
+                    (not url or any(v.get("source_url") == url for v in a["versions"]))), "") if bundle_id else ""
+        return dict(link, key=key, have=any(s["url"] == url and not s["off"] for s in self.i["sources"]))
+
+    def link_done(self, number):
+        with self.lock:
+            if self.i["link"] and self.i["link"]["id"] == number:
+                self.i["link"] = None
+
+    SAFARI_ASKS, SAFARI_AGAIN = 60, 20      # seconds Safari has to ask for a profile, and to ask once more
+
+    def add_home(self, bundle_id, name, lc):
+        """A Home Screen icon that opens an app with JIT: its profile (home.py),
+        given to Safari from siboot's own address (share.py). It asks a second
+        time once the user allows the download."""
+        self.status("Reading its icon")
+        picture = None
+        try:
+            picture = home.icon(self._icon_of(bundle_id, lc) or pkgutil.get_data(__package__, "assets/JITLogo.png"),
+                                state.settings()["main_color"] or "2669ED")
+        except ValueError as e:
+            log("home: %s has no icon siboot can read: %s" % (bundle_id, e))
+        path = state.path("home.mobileconfig")
+        state.write_private(path, home.profile(name, bundle_id, lc, picture))
+        file = share.Share(path, home.file_name(name), home.KIND)
+        try:
+            self.status("Opening Safari")
+            if not self.open_app(file.url()):
+                raise Failure("Safari didn't open.")
+            self.status("Tap Allow in Safari")
+            since, times = time.monotonic(), 0
+            while times < 2 and time.monotonic() - since < (self.SAFARI_AGAIN if times else self.SAFARI_ASKS):
+                time.sleep(.25)
+                self.check_cancel()
+                if file.times != times:
+                    since, times = time.monotonic(), file.times
+        finally:
+            file.close()
+            os.remove(path)
+        if not times:
+            raise Failure("Safari didn't take the profile. Try again, and tap Allow when Safari asks.")
+        return "Safari has the profile. In Settings, tap Profile Downloaded, then Install."
+
+    def _icon_of(self, bundle_id, lc):
+        """An app's icon, read on the iPhone when it's in reach; b"" without
+        one. LiveContainer's own stands in for an app in it that has none."""
+        try:
+            s = self.near()
+            if s is None or not lc:
+                return services.app_icon(s, bundle_id) if s is not None else b""
+            its = self.lc_id(s)
+            afc = services.app_container(s, its, False)
+            try:
+                a = lcapps.find(afc, bundle_id, (lcapps.saved() or {"apps": []})["apps"])
+                picture = lcapps.icon(afc, a["folder"]) if a is not None else b""
+            finally:
+                afc.close()
+            return picture or services.app_icon(s, its)
+        except (Failure, services.ServiceError, session_mod.OpenError, tcp.TcpError, OSError) as e:
+            log("home: no icon for %s: %s" % (bundle_id, e))
+            return b""
+
+    # ------------------------------------------------------ into LiveContainer
+
+    LC_ASKS, LC_READS = 120, 60     # seconds LiveContainer has to ask for an IPA, and to go on reading it
+
+    def _give_livecontainer(self, url):
+        """LiveContainer's own link, which has it download the IPA at `url`
+        and install it inside itself."""
+        self.status("Opening LiveContainer")
+        if not self.open_app("livecontainer://install?url=" + urllib.parse.quote(url, safe="")):
+            raise Failure("LiveContainer didn't open. Is it on this iPhone, and trusted in Settings › General › VPN & Device "
+                          "Management?")
+
+    def source_into_livecontainer(self, key, url):
+        """A source's version, which LiveContainer downloads by itself: no App
+        ID, no signature and none of the 3 apps a free Apple ID gets."""
+        app, v = self._source_version(key, url)
+        self._give_livecontainer(v["url"])
+        return "LiveContainer downloads and installs %s %s." % (app["name"], v["version"])
+
+    def custom_into_livecontainer(self):
+        """The imported IPA as it is, handed over from siboot's own address
+        (share.py). siboot stays until LiveContainer has all of it: a task's
+        silent audio keeps a-Shell running behind it."""
+        with self.lock:
+            custom = self.i["custom"]
+        if not custom or not os.path.isfile(custom["path"]):
+            raise Failure("Choose an IPA first.")
+        if custom.get("tv"):
+            raise Failure(appletv.FOR_TV % custom["name"])
+        name = custom["name"] or "the IPA"
+        file = share.Share(custom["path"], "%s.ipa" % (re.sub(r"[^\w .-]", "_", name).strip(". ")[:60] or "App"))
+        try:
+            self._give_livecontainer(file.url())
+            self.status("Waiting for LiveContainer to ask for %s" % name)
+            got, since = (0, 0), time.monotonic()
+            while not file.whole:
+                time.sleep(.25)
+                self.check_cancel()
+                asked, sent = file.asked, file.sent
+                if (asked, sent) != got:
+                    got, since = (asked, sent), time.monotonic()
+                    self.progress("LiveContainer is getting %s%s" % (name, catalog.amount(sent, file.size)),
+                                  sent * 100 // max(file.size, 1))
+                elif time.monotonic() - since > (self.LC_READS if asked else self.LC_ASKS):
+                    raise Failure("LiveContainer stopped reading the app. Try again." if asked else
+                                  "LiveContainer didn't ask for the app. Open it, close what runs in it, then try again.")
+        finally:
+            file.close()
+        log("livecontainer: it has %s (%d MB)" % (name, file.size // 1000000))
+        return "LiveContainer has %s and installs it now." % name
 
     # ------------------------------------------------------------ Settings
 

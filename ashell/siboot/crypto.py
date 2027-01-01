@@ -5,6 +5,7 @@ used, and `backend` is always given, as versions before 3.1 need)."""
 import hashlib
 import hmac
 
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519, padding, rsa, x25519
@@ -137,6 +138,15 @@ def ed25519_public(seed):
 
 def ed25519_sign(seed, message):
     return ed25519.Ed25519PrivateKey.from_private_bytes(seed).sign(message)
+
+
+def ed25519_valid(public, signature, message):
+    """Whether `signature` of `message` is `public`'s."""
+    try:
+        ed25519.Ed25519PublicKey.from_public_bytes(public).verify(signature, message)
+        return True
+    except (InvalidSignature, ValueError):
+        return False
 
 
 def x25519_pair():

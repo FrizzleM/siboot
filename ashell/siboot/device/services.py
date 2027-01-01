@@ -9,6 +9,7 @@ import time
 import uuid
 
 from ..log import line as log
+from .tcp import TcpError
 
 LOCKDOWN = ("com.apple.mobile.lockdown.remote.trusted", "com.apple.mobile.lockdown.remote.untrusted")
 AFC = ("com.apple.afc.shim.remote",)
@@ -18,10 +19,19 @@ MISAGENT = ("com.apple.misagent.shim.remote",)
 HEARTBEAT = ("com.apple.mobile.heartbeat.shim.remote",)
 AMFI = ("com.apple.amfi.lockdown.shim.remote",)
 CRASHES = ("com.apple.crashreportcopymobile.shim.remote",)
+COMPANION = ("com.apple.companion_proxy.shim.remote",)
+SPRINGBOARD = ("com.apple.springboardservices.shim.remote",)
+STAGING = "/PublicStaging"
 
 
 class ServiceError(Exception):
     pass
+
+
+class InstallUnconfirmed(ServiceError):
+    """iOS was asked to install, and its last answer never came: it may still
+    be at it, reading the package, which is left where it is (`clear_staging`
+    once that is known)."""
 
 
 class ServiceConn:
@@ -119,6 +129,27 @@ def device_values(session):
         raise ServiceError("lockdownd refused GetValue: %r" % reply["Error"])
     v = reply.get("Value")
     return v if isinstance(v, dict) else {}
+
+
+def companion(session, request):
+    """companion_proxy's answer: it answers one request on a connection, then
+    closes it."""
+    s = ServiceConn.open(session, COMPANION)
+    try:
+        return s.request(request)
+    finally:
+        s.close()
+
+
+def paired_watches(session):
+    """The UDIDs of the Apple Watches paired with this iPhone."""
+    reply = companion(session, {"Command": "GetDeviceRegistry"})
+    udids = reply.get("PairedDevicesArray")
+    if isinstance(udids, list):
+        return [u for u in udids if isinstance(u, str) and u]
+    if reply.get("Error") == "NoPairedWatches":
+        return []
+    raise ServiceError("the iPhone didn't list its watches: %r" % (reply.get("Error"),))
 
 
 # --- AFC -----------------------------------------------------------------------
@@ -241,16 +272,35 @@ def crash_reports(session, pick):
 
 # --- installation_proxy -----------------------------------------------------------
 
+def clear_staging(session):
+    """Deletes the packages siboot left on the iPhone: the one just
+    installed, and those of an install a-Shell was closed in the middle of,
+    which took their whole size for good."""
+    try:
+        afc = Afc.open(session)
+        try:
+            for name in afc.read_dir(STAGING):
+                if name.startswith("siboot-") and name.endswith(".ipa"):
+                    afc.remove(STAGING + "/" + name)
+        finally:
+            afc.close()
+    except Exception as e:
+        log("install: the packages sent before weren't cleared: %s" % e)
+
+
 def install(session, ipa, progress):
     """Uploads the IPA at `ipa` (read from the file a piece at a time) to
-    /PublicStaging and installs it as a developer package."""
-    remote = "/PublicStaging/siboot-%s.ipa" % uuid.uuid4().hex[:12]
+    /PublicStaging and installs it as a developer package. InstallUnconfirmed
+    when the connection ends after iOS was asked: that says nothing about the
+    app, which iOS goes on installing."""
+    clear_staging(session)
+    remote = STAGING + "/siboot-%s.ipa" % uuid.uuid4().hex[:12]
     started = time.monotonic()
     size = os.path.getsize(ipa)
     afc = Afc.open(session)
     try:
         try:
-            afc.mkdir("/PublicStaging")
+            afc.mkdir(STAGING)
         except ServiceError:
             pass
         with open(ipa, "rb") as f:
@@ -259,12 +309,18 @@ def install(session, ipa, progress):
         afc.close()
     secs = max(time.monotonic() - started, 0.001)
     log("install: sent %d MB in %.1f s (%.1f MB/s)" % (size // 1000000, secs, size / 1e6 / secs))
+    unconfirmed = False
     try:
         s = ServiceConn.open(session, INSTALL)
         try:
             s.send({"Command": "Install", "ClientOptions": {"PackageType": "Developer"}, "PackagePath": remote})
             while True:
-                reply = s.recv(timeout=300)
+                try:
+                    reply = s.recv(timeout=300)
+                except (TcpError, OSError) as e:        # a TimeoutError is an OSError
+                    unconfirmed = True
+                    log("install: iOS's answer was lost after %.1f s: %s" % (time.monotonic() - started, e))
+                    raise InstallUnconfirmed("the connection ended before iOS said whether the app was installed")
                 if "Error" in reply:
                     raise ServiceError("install failed: %s %s" % (reply.get("Error") or "error",
                                                                    reply.get("ErrorDescription") or ""))
@@ -276,14 +332,16 @@ def install(session, ipa, progress):
         finally:
             s.close()
     finally:
-        try:
-            afc = Afc.open(session)
+        # iOS may still be reading it when its answer was lost.
+        if not unconfirmed:
             try:
-                afc.remove(remote)
-            finally:
-                afc.close()
-        except Exception:
-            pass
+                afc = Afc.open(session)
+                try:
+                    afc.remove(remote)
+                finally:
+                    afc.close()
+            except Exception:
+                pass
 
 
 def uninstall(session, bundle_id):
@@ -312,6 +370,17 @@ def install_profile(session, profile):
     status = reply.get("Status")
     if status != 0:
         raise ServiceError("the iPhone refused the profile (status %r)" % (status,))
+
+
+def remove_profile(session, uuid):
+    """Removes the provisioning profile with this UUID from the iPhone."""
+    s = ServiceConn.open(session, MISAGENT)
+    try:
+        reply = s.request({"MessageType": "Remove", "ProfileID": uuid, "ProfileType": "Provisioning"})
+    finally:
+        s.close()
+    if reply.get("Status") != 0:
+        raise ServiceError("the iPhone kept the profile (status %r)" % (reply.get("Status"),))
 
 
 def profiles(session):
@@ -368,6 +437,18 @@ def developer_mode_request(session, action):
         s.close()
     if "success" not in reply:
         raise ServiceError("AMFI refused: %r" % (reply.get("Error") or reply.get("error") or reply))
+
+
+# --- the Home Screen -----------------------------------------------------------------
+
+def app_icon(session, bundle_id):
+    """An app's icon as the Home Screen has it, a PNG; b"" for none."""
+    s = ServiceConn.open(session, SPRINGBOARD)
+    try:
+        png = s.request({"command": "getIconPNGData", "bundleId": bundle_id}).get("pngData")
+    finally:
+        s.close()
+    return png if isinstance(png, bytes) else b""
 
 
 # --- house_arrest ------------------------------------------------------------------

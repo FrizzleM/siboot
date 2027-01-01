@@ -30,6 +30,7 @@ from cryptography import x509  # noqa: E402
 from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import padding  # noqa: E402
 
+INSTALL = install.install       # the runs below stand in for it
 THEIR_UDID = "00008120-00AA11BB22CC33DD"
 THEIRS = "192.168.1.42"
 
@@ -247,7 +248,7 @@ class Run(Apple):
         self.patch(bundle, "peek", lambda path: mock.Mock(minimum_os="17.4"))
 
         def shared(ctx):
-            self.signed_as.append((ctx.udid, ctx.device_name, ctx.whose, ctx.portal is not None))
+            self.signed_as.append((ctx.udid, ctx.device_name, ctx.what, ctx.portal is not None))
             return mock.Mock(cert=portal.DevCert("S", b"der", None, "machine"))
 
         def sign(ctx, sh, ipa, build, record, kept=None, own=None):
@@ -258,7 +259,7 @@ class Run(Apple):
         self.patch(install, "shared", shared)
         self.patch(install, "sign", sign)
 
-        def install_it(s, prepared, status):
+        def install_it(s, prepared, status, landed=None):
             self.calls.append("install")
             if self.install_error:
                 raise self.install_error
@@ -297,7 +298,7 @@ class Run(Apple):
         self.assertEqual(self.calls, ["trust", "login ada@example.com", ("build", "sideinstaller", "stable", "26.3"),
                                       "sign", "install"])
         self.assertEqual(self.opened, [session.LockdownAt(THEIRS, lockdown.PORT)])
-        self.assertEqual(self.signed_as, [(THEIR_UDID, "Ada's iPhone", "their", True)])
+        self.assertEqual(self.signed_as, [(THEIR_UDID, "Ada's iPhone", "their iPhone", True)])
         build, record, sign_in = self.handed[0]
         self.assertEqual((build, record.imported, sign_in), ("sideinstaller", sidebyside.RECORD_NAME, "certificate"))
         self.assertEqual(set(self.states().values()), {"done"})
@@ -363,6 +364,62 @@ class Run(Apple):
         t = self.go(sign_in=None)
         self.assertEqual((t["error"], self.calls), ("", [("build", "sideinstaller", "stable", "26.3"), "sign", "install"]))
         self.nothing_kept()
+
+    def lost(self, there):
+        """A run whose install gets no answer: the connection goes with it, or only the one that asked (`there`: what
+        their iPhone has after it)."""
+        apps, ipa = [], state.path("signed.ipa")
+        self.patch(app_mod, "CONFIRM_FOR", 0.1)
+        self.patch(app_mod, "CONFIRM_EVERY", 0.01)
+        self.patch(services, "installed_apps", lambda s: list(apps))
+        self.patch(services, "clear_staging", lambda s: self.calls.append("cleared"))
+
+        def sign(ctx, sh, source, build, record, kept=None, own=None):
+            with open(ipa, "wb") as f:
+                f.write(b"signed")
+            return install.Prepared(build=build, name="SideInstaller", bundle_id="com.example.TEAM", info={}, source=source,
+                                    executable="x", sidestore_executable=None, ipa=ipa, shown_version="2.0", number="5")
+
+        def no_answer(s, path, status):
+            self.calls.append("install")
+            apps.extend(there)
+            raise services.InstallUnconfirmed("no answer")
+
+        self.patch(install, "sign", sign)
+        self.patch(install, "install", INSTALL)
+        self.patch(services, "install", no_answer)
+        return self.go()
+
+    APP = {"CFBundleIdentifier": "com.example.TEAM", "CFBundleShortVersionString": "2.0", "CFBundleVersion": "5",
+           "ProfileValidated": True, "Path": "/x/1/A.app"}
+
+    def test_a_lost_answer_is_looked_up_on_their_iphone(self):
+        t = self.lost([self.APP])
+        self.assertEqual((t["error"], t["result"]), ("", "SideInstaller is on their iPhone."))
+        self.assertEqual((self.calls.count("install"), self.calls[-1]), (1, "cleared"))
+        self.assertEqual(len(self.opened), 1, "the tunnel still answers")
+        self.assertEqual(len(self.handed), 1)
+        self.nothing_kept()
+
+    def test_a_lost_tunnel_is_opened_again_for_it(self):
+        gone = []
+
+        def devmode(s):
+            if "install" in self.calls and not gone:
+                gone.append(s)
+                raise OSError("gone")
+            return True
+
+        self.patch(services, "developer_mode", devmode)
+        self.assertEqual(self.lost([self.APP])["error"], "")
+        self.assertEqual((len(self.opened), len(self.handed)), (2, 1))
+        gone[0].close.assert_called()
+
+    def test_a_lost_answer_and_no_app(self):
+        self.assertIn("The connection to the iPhone was lost while iOS installed SideInstaller, and it isn't there yet.",
+                      self.lost([])["error"])
+        self.assertEqual((self.calls.count("install"), self.handed), (1, []))
+        self.assertTrue(self.siboot.snapshot()["side"]["paired"], "for the next try")
 
     def test_the_pairing_of_another_address_isnt_used(self):
         self.install_error = install.InstallError("iOS wouldn't install the app (no).")

@@ -5,6 +5,7 @@ binaries not even that: each one is read from the archive as it is signed,
 into the signed IPA (`Packing`)."""
 
 import hashlib
+import os
 import plistlib
 import zipfile
 import zlib
@@ -40,6 +41,7 @@ class Entry:
 
 
 APP, EXTENSION, FRAMEWORK = "app", "extension", "framework"
+APP_GROUPS = "com.apple.security.application-groups"
 
 
 def bundle_kind(name):
@@ -163,6 +165,27 @@ def extension_counts(file_names):
     return len(dirs) - 1, removable
 
 
+def part_ids(path, extensions=False, watch=False, without=()):
+    """The identifiers of the app's extensions, and of its Apple Watch apps
+    with theirs, in the IPA at `path`: what gets an App ID of its own.
+    `without`: folders of the app that are left out of it."""
+    out = []
+    with archive(path) as z:
+        names = z.namelist()
+        root = (main_info_name(names) or "")[:-len("Info.plist")]
+        for n in sorted(names):
+            folder = n[len(root):-len("/Info.plist")]
+            if not root or not n.startswith(root) or not n.endswith("/Info.plist") or not folder or \
+                    bundle_kind(folder.rsplit("/", 1)[-1]) not in (APP, EXTENSION) or \
+                    not (watch if watch_app(n) else extensions) or \
+                    any(folder == w or folder.startswith(w + "/") for w in without):
+                continue
+            identifier = (_plist(z.read(n)) or {}).get("CFBundleIdentifier")
+            if isinstance(identifier, str) and identifier:
+                out.append(identifier)
+    return out
+
+
 def main_info_name(file_names):
     """The app's Info.plist in the archive."""
     return next((n for n in file_names if n.startswith("Payload/") and n.endswith(".app/Info.plist")
@@ -170,12 +193,14 @@ def main_info_name(file_names):
 
 
 class Peek:
-    """`minimum_os`: the first iOS the app says it runs on ("" when it doesn't)."""
+    """`minimum_os`: the first iOS the app says it runs on ("" when it
+    doesn't); `watch`: whether an Apple Watch app is in it; `number`: its
+    build number (CFBundleVersion); `tv`: whether it's made for Apple TV."""
 
-    def __init__(self, name, id, version, extensions, removable, minimum_os=""):
+    def __init__(self, name, id, version, extensions, removable, minimum_os="", watch=False, number="", tv=False):
         self.name, self.id, self.version = name, id, version
         self.extensions, self.removable = extensions, removable
-        self.minimum_os = minimum_os
+        self.minimum_os, self.watch, self.number, self.tv = minimum_os, watch, number, tv
 
 
 def peek(path):
@@ -193,8 +218,11 @@ def peek(path):
     if not text("CFBundleIdentifier"):
         raise BundleError("The app has no bundle identifier.")
     shown = text("CFBundleDisplayName") or text("CFBundleName") or text("CFBundleExecutable")
+    platforms, families = info.get("CFBundleSupportedPlatforms"), info.get("UIDeviceFamily")
     return Peek(shown, text("CFBundleIdentifier"), text("CFBundleShortVersionString"), extensions, removable,
-                text("MinimumOSVersion"))
+                text("MinimumOSVersion"), any(watch_app(n) and n.endswith(".app/Info.plist") for n in file_names),
+                text("CFBundleVersion"), "AppleTVOS" in platforms if isinstance(platforms, list) and platforms else
+                families in (3, "3", [3], ["3"]))
 
 
 def jit_requests(path):
@@ -280,7 +308,7 @@ class Packing:
 
 
 class Ipa:
-    def __init__(self, path, progress=lambda done, total: None):
+    def __init__(self, path, progress=lambda done, total: None, watch=False):
         """Reads the IPA at `path`. Only what signing changes or reads is kept
         in memory (plists, profiles, symlinks, fat binaries); a thin binary
         only by its first bytes, read whole as it is signed; every other file
@@ -291,11 +319,13 @@ class Ipa:
 
         Left out, so neither signed nor written: what macOS added to the
         archive (`macos_leftover`; counted in `leftovers`), and the app's
-        Apple Watch app (named in `watch_apps`). A sideloaded app can't put
-        its Watch app on the Watch (the profile lists only this iPhone), and
-        the Watch app still names the app's old identifier
-        (WKCompanionAppBundleIdentifier), which installd checks: IPAs with
-        one failed until it was deleted by hand. And links that lead out of
+        Apple Watch app (named in `watch_apps`) unless `watch` is asked for:
+        watchOS takes no sideloaded app from the iPhone's copy, so one that
+        isn't sent to the Watch itself (device/watch.py) only takes App IDs. It
+        also names the app's old identifier (WKCompanionAppBundleIdentifier),
+        which installd checks: IPAs with one failed until it was deleted by
+        hand, and one that's kept follows the new one (`_follow_watch`). And
+        links that lead out of
         the app (`stray_links`), which can't work once it's installed. Files
         lose their setuid, setgid and sticky bits."""
         self.path = path
@@ -316,11 +346,12 @@ class Ipa:
                 if macos_leftover(z, info):
                     self.leftovers += 1
                     continue
-                watch = watch_app(name)
-                if watch:
-                    if watch not in self.watch_apps:
-                        self.watch_apps.append(watch)
-                    continue
+                its_watch = watch_app(name)
+                if its_watch:
+                    if its_watch not in self.watch_apps:
+                        self.watch_apps.append(its_watch)
+                    if not watch:
+                        continue
                 info.external_attr &= ~(0o7000 << 16)
                 infos.append(info)
             total = sum(i.compress_size for i in infos) or 1
@@ -348,8 +379,8 @@ class Ipa:
         mode = _mode(info)
         symlink = mode & 0o170000 == 0o120000
         with z.open(info) as f:
-            head = codesign.read_exact(f, 4)
-            if not symlink and codesign.is_thin(head):
+            head = codesign.read_exact(f, 16)
+            if not symlink and codesign.is_macho(head) and codesign.is_thin(head):
                 first = codesign.read_head(f, info.file_size, head)
                 return Entry(first, mode, raw=info, streamed=info.file_size)
             name = info.filename
@@ -419,6 +450,82 @@ class Ipa:
         if gone:
             self.order = [p for p in self.order if p in self.files]
         return bool(gone)
+
+    def signed_entitlements(self, path, reader):
+        """The entitlements the Mach-O at `path` came signed with (a fat one's
+        first 64-bit architecture's, or its Apple Watch one's), {} when none
+        can be read. A thin one's signature is at the end of the file, read
+        from `reader`, the archive."""
+        entry = self.files[path]
+        try:
+            if entry.streamed is None:
+                data = entry.data
+                if data[:4] == b"\xca\xfe\xba\xbe":
+                    found = next(((at, size) for cpu, _, at, size in macho.slices(data)
+                                  if cpu & codesign.CPU_ARCH_ABI64 or cpu == codesign.CPU_ARM64_32), None)
+                    if found is None:
+                        return {}
+                    data = data[found[0]:found[0] + found[1]]
+                signature = codesign.Thin(data, len(data)).signature
+                signature = data[signature[1]:signature[1] + signature[2]] if signature else None
+            else:
+                signature = codesign.Thin(entry.data, entry.streamed).signature
+                if not signature or signature[2] > 1 << 24:
+                    return {}
+                with reader.open(entry.raw) as f:
+                    f.seek(signature[1])
+                    signature = codesign.read_exact(f, signature[2])
+        except (codesign.SignError, OSError, EOFError, zipfile.BadZipFile, zlib.error):
+            return {}
+        found = codesign.entitlements_in(signature) if signature else None
+        return (_plist(found) or {}) if found else {}
+
+    def signed_app_groups(self):
+        """The app groups the app came signed with, else those of the first
+        extension that has some: their own identifiers, in their order."""
+        bundles = sorted((b for b in self.bundles() if b.kind != FRAMEWORK), key=lambda b: b.depth())
+        with archive(self.path) as reader:
+            for b in bundles:
+                groups = self.signed_entitlements(b.dir + "/" + b.executable, reader).get(APP_GROUPS)
+                found = [g for g in groups if isinstance(g, str) and g.startswith("group.") and len(g) > 6] \
+                    if isinstance(groups, list) else []
+                if found:
+                    return list(dict.fromkeys(found))
+        return []
+
+    def drop_unmatched_watch_siri(self):
+        """Takes out of a Watch app the Siri intents its app doesn't have too
+        (the maker of the IPA removed the app's own Siri extension): iOS
+        refuses the install else (IntentsAppexIntentsSupportedNotASubset).
+        The folders of the Watch apps changed."""
+        bundles, app = self.bundles(), self.main_app()
+        table = lambda d, k: d[k] if isinstance(d.get(k), dict) else {}
+
+        def siri(b):
+            """The bundle's Siri extensions, and its intents as iOS counts them (None: it has none)."""
+            found = [e for e in bundles if e.dir.startswith((b.dir + "/PlugIns/", b.dir + "/Extensions/")) and
+                     e.depth() == b.depth() + 2 and table(e.info, "NSExtension").get(
+                         "NSExtensionPointIdentifier") == "com.apple.intents-service"]
+            lists = [table(table(e.info, "NSExtension"), "NSExtensionAttributes").get("IntentsSupported")
+                     for e in found]
+            own = b.info.get("INIntentsSupported")
+            if not found and not isinstance(own, list):
+                return found, None
+            return found, {i for l in lists + [own] if isinstance(l, list) for i in l if isinstance(i, str)}
+
+        has, changed = siri(app)[1], []
+        for watch in bundles:
+            if watch.kind != APP or not watch_app(watch.dir + "/"):
+                continue
+            extensions, wants = siri(watch)
+            if wants is None or has is not None and wants <= has:
+                continue
+            for e in extensions:
+                self.remove(e.dir)
+            if "INIntentsSupported" in watch.info:
+                self.write_info(watch.dir, {k: v for k, v in watch.info.items() if k != "INIntentsSupported"})
+            changed.append(watch.dir)
+        return changed
 
     def change_binary(self, path, **changes):
         """Changes the load commands of the Mach-O at `path` (macho.changed).
@@ -550,6 +657,8 @@ def _sign(ipa, plan, packing, progress):
                     t.replace(b.id, s.new_id, 1) if isinstance(t, str) else t for t in tasks]
             b.id = s.new_id
             changed = True
+        if _follow_watch(b, info, {d: s.new_id for d, s in plan.bundles.items()}):
+            changed = True
         edits = plan.info_edits.get(b.dir)
         if edits:
             info.update(edits)
@@ -557,6 +666,7 @@ def _sign(ipa, plan, packing, progress):
         if changed:
             ipa.write_info(b.dir, info)
             b.info = info
+        _drop_missing_sinf_paths(ipa, b)
     missing = next((b for b in bundles if b.kind != FRAMEWORK and b.dir not in plan.bundles), None)
     if missing:
         raise BundleError("no profile was prepared for %s (%s)" % (missing.name, missing.id))
@@ -609,16 +719,113 @@ def _sign(ipa, plan, packing, progress):
     verify(ipa)
 
 
+def _follow_watch(b, info, new_ids):
+    """A Watch app names its iPhone app (WKCompanionAppBundleIdentifier) and
+    its extension names the Watch app (WKAppBundleIdentifier): both get the
+    identifier the app around them has now (`new_ids` by folder), or iOS
+    refuses the install. Told from the folders, so an IPA signed before with
+    old names is put right too. Whether `info` changed."""
+    around = [d for d in new_ids if b.dir.startswith(d + "/") and bundle_kind(d) == APP]
+    if not around or not watch_app(b.dir + "/"):
+        return False
+    extension = info.get("NSExtension")
+    attributes = extension.get("NSExtensionAttributes") if isinstance(extension, dict) else None
+    changed = False
+    for holder, key, app in ((info, "WKCompanionAppBundleIdentifier", min(around, key=len)),
+                             (attributes, "WKAppBundleIdentifier", max(around, key=len))):
+        if isinstance(holder, dict) and isinstance(holder.get(key), str) and holder[key] != new_ids[app]:
+            holder[key] = new_ids[app]
+            changed = True
+    return changed
+
+
+def _drop_missing_sinf_paths(ipa, b):
+    """An App Store app's SC_Info/Manifest.plist names the FairPlay file of
+    each of its extensions and frameworks. Those the IPA no longer has are
+    taken out of it, as AltStore and SideStore do before they sign: installd
+    refuses an app that names extensions it lacks ("Failed to unarchive
+    journal entry data")."""
+    path = b.dir + "/SC_Info/Manifest.plist"
+    entry = ipa.files.get(path)
+    manifest = _plist(entry.data) if entry else None
+    paths = manifest.get("SinfReplicationPaths") if manifest else None
+    if not isinstance(paths, list):
+        return
+    kept = [p for p in paths if isinstance(p, str) and b.dir + "/" + p in ipa.files]
+    if kept != paths:
+        manifest["SinfReplicationPaths"] = kept
+        ipa.put(path, plistlib.dumps(manifest), entry.mode)
+
+
+# LiveContainer2 and 3, and what LiveContainer leaves out of its own copies (LCUtils.m, archiveIPAWithBundleName).
+COPIES = ("LiveContainer2", "LiveContainer3")
+COPY_LEAVES_OUT = ("PlugIns", "Frameworks/SideStoreSupport.framework", "Frameworks/SideStore.framework",
+                   "Frameworks/SideStoreApp.framework", "Intents.intentdefinition", "ViewApp.intentdefinition",
+                   "Metadata.appintents")
+
+
+def new_uuid(data):
+    """A whole Mach-O with a new LC_UUID in each architecture, as
+    LiveContainer's LCChangeMachOUUID: two copies of one app can't share
+    it."""
+    out = bytearray(data)
+    for _, _, at, _ in macho.slices(data) or [(0, 0, 0, len(data))]:
+        if out[at:at + 4] != codesign.THIN:
+            continue
+        off = at + 32
+        for _ in range(int.from_bytes(out[at + 16:at + 20], "little")):
+            cmd, size = int.from_bytes(out[off:off + 4], "little"), int.from_bytes(out[off + 4:off + 8], "little")
+            if size < 8:
+                break
+            if cmd == codesign.LC_UUID and size >= 24:
+                out[off + 8:off + 24] = os.urandom(16)
+            off += size
+    return bytes(out)
+
+
+def livecontainer_copy(ipa, name, team):
+    """Makes LiveContainer into LiveContainer2 or LiveContainer3 the way
+    LiveContainer makes them itself, which it only offers when SideStore or
+    AltStore installed it. The copies find each other by their URL schemes
+    (livecontainer2, …) and share LiveContainer's app group."""
+    app = ipa.main_app()
+    info = dict(app.info)
+    info["CFBundleDisplayName"] = info["CFBundleName"] = name
+    info["CFBundleIdentifier"] = "com.kdt.%s" % name
+    types = info.get("CFBundleURLTypes")
+    first = dict(types[0]) if isinstance(types, list) and types and isinstance(types[0], dict) else {}
+    first["CFBundleURLSchemes"] = [name.lower()]
+    info["CFBundleURLTypes"] = [first]
+    for key in ("UTExportedTypeDeclarations", "INIntentsSupported", "NSUserActivityTypes"):
+        info.pop(key, None)
+    info["CFBundleIconName"] = "AppIconGrey"
+    for key, files in (("CFBundleIcons", ["AppIconGrey60x60"]),
+                       ("CFBundleIcons~ipad", ["AppIconGrey60x60", "AppIconGrey76x76"])):
+        icons = dict(info.get(key)) if isinstance(info.get(key), dict) else {}
+        icons["CFBundlePrimaryIcon"] = {"CFBundleIconFiles": files, "CFBundleIconName": "AppIconGrey"}
+        info[key] = icons
+    info["PrimaryLiveContainerTeamId"] = team
+    for path in COPY_LEAVES_OUT:
+        ipa.remove(app.dir + "/" + path)
+    # The executable takes the copy's name and a new UUID (read whole: it's small, and changed).
+    old, new = app.dir + "/" + app.executable, app.dir + "/" + name
+    data, mode = ipa.read(old), ipa.files[old].mode
+    if old != new:
+        ipa.remove(old)
+    ipa.put(new, new_uuid(data), mode)
+    info["CFBundleExecutable"] = name
+    ipa.write_info(app.dir, info)
+
+
 def _thin_arm64(data):
-    if data[:4] == codesign.THIN:
+    if data[:4] in (codesign.THIN, codesign.THIN_32):
         return data
-    if data[:4] != b"\xca\xfe\xba\xbe":
-        return None
-    for i in range(int.from_bytes(data[4:8], "big")):
-        b = 8 + i * 20
-        if int.from_bytes(data[b:b + 4], "big") == 0x0100000C:
-            off, size = int.from_bytes(data[b + 8:b + 12], "big"), int.from_bytes(data[b + 12:b + 16], "big")
-            return data[off:off + size]
+    listed = macho.slices(data)
+    # An Apple Watch's app may have only arm64_32 code.
+    for wanted in (macho.ARM64, codesign.CPU_ARM64_32):
+        for cpu, _, at, size in listed:
+            if cpu == wanted:
+                return data[at:at + size]
     return None
 
 
@@ -636,7 +843,7 @@ def _code_directory_in(sb):
 
 def _code_directory_of(m):
     le = lambda o: int.from_bytes(m[o:o + 4], "little")
-    off = 32
+    off = 28 if m[:4] == codesign.THIN_32 else 32
     for _ in range(le(16)):
         if le(off) == codesign.LC_CODE_SIGNATURE:
             dataoff, size = le(off + 8), le(off + 12)
@@ -656,7 +863,7 @@ def verify(ipa):
         if entry.written:
             cd = _code_directory_in(entry.signature)
         else:
-            thin = _thin_arm64(entry.data)
+            thin = _thin_arm64(bytes(entry.data))
             if thin is None:
                 raise BundleError("%s: no arm64 slice" % main)
             cd = _code_directory_of(thin)

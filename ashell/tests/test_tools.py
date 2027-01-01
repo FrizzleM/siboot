@@ -10,6 +10,7 @@ import base64
 import datetime
 import os
 import plistlib
+import re
 import subprocess
 import sys
 import threading
@@ -407,15 +408,15 @@ class Sources(Case):
                                   team="ABCDE12345", cert_serial="S", version="1.0")
         app = lambda bundle_id, v: {"bundle_id": bundle_id, "version": v, "own_version": v}
         have = app_mod.on_iphone(listed, [entry], None)
-        self.assertEqual(have, {"com.b": ("com.b.ABCDE12345", "1.0")})
+        self.assertEqual(have, {"com.b": [("com.b.ABCDE12345", "1.0")]})
         have = app_mod.on_iphone(listed, [entry], [
             app("com.a", "1.5"),                                    # from another tool, under its own ID
             app("com.b.ABCDE12345", "1.9"),                         # updated itself since
             app("com.c.helper", "9"), app("com.c.abcde12345", "9")])    # other apps
-        self.assertEqual(have, {"com.a": ("com.a", "1.5"), "com.b": ("com.b.ABCDE12345", "1.9")})
+        self.assertEqual(have, {"com.a": [("com.a", "1.5")], "com.b": [("com.b.ABCDE12345", "1.9")]})
         self.assertEqual([(u["key"], u["have"], u["version"]) for u in app_mod.sources_updates(listed, have)],
                          [("com.a", "1.5", "2.0"), ("com.b", "1.9", "2.0")])
-        self.assertEqual(app_mod.sources_updates(listed, {"com.a": ("com.a", "2.0")}), [])
+        self.assertEqual(app_mod.sources_updates(listed, {"com.a": [("com.a", "2.0")]}), [])
 
     def test_whats_new_comes_with_the_history(self):
         self.siboot.i["catalog"] = self.parse({"name": "A", "bundleIdentifier": "a", "versions": [
@@ -575,6 +576,14 @@ class Colors(Case):
         self.assertIn(b'<html lang="en" data-colors=",">', web.page())
         self.act("settings", settings={"main_color": "DB2B33"})
         self.assertIn(b'<html lang="en" data-colors="DB2B33,">', web.page())
+
+    def test_every_picture_of_siboots_own_takes_them(self):
+        """Side by Side's stayed blue: it wasn't among the page's TILES."""
+        page = web.page().decode()
+        one, many = re.search(r"const TILES = {(.*)};\nfor \(const name of \[(.*)\]\)", page).groups()
+        own = set(re.findall(r"(\w+): \[", one)) | {name + "Logo" for name in re.findall(r"\w+", many)}
+        others = {"AppLogo", "SideStoreLogo", "LiveContainerLogo", "MadeiraLogo", "AltStoreLogo"}
+        self.assertEqual(own, set(web.ART) - others)
 
 
 if __name__ == "__main__":

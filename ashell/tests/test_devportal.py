@@ -202,7 +202,7 @@ class Lists(Portal):
         s = self.state
         self.assertEqual(s["app_ids"][0], {"id": "A1", "identifier": "com.example.one", "name": "One",
                                            "expires": 1893553445, "capabilities": ["App Groups", "In-App Purchase"],
-                                           "grouped": True})
+                                           "grouped": True, "user": None})
         self.assertEqual((s["app_ids"][1]["capabilities"], s["app_ids"][1]["grouped"]), (["Game Center"], False))
         self.assertEqual(s["portal"]["groups"][0], {"id": "G1", "identifier": "group.com.example.one", "name": "One"})
         self.assertEqual(s["portal"]["profiles"], [
@@ -396,11 +396,12 @@ class Changes(Portal):
         p = self.siboot.portal(self.siboot.apple())
         p.ensure_device("TEAM123456", UDID, "My iPhone")        # Apple's, written without the hyphen
         self.assertEqual(self.at.asked, [("ios/listDevices", {})])
-        self.assertEqual(p.group_id("TEAM123456", "group.com.example.two"), "G2")
-        self.assertEqual(p.group_id("TEAM123456", "group.com.new"), "G3")
+        self.assertEqual(p.group_ids("TEAM123456", ["group.com.new", "group.com.example.two"]),
+                         {"group.com.new": "G3", "group.com.example.two": "G2"})
         self.assertEqual(self.at.last()[1]["name"], "siboot group com new")
         self.at.refuse["ios/addApplicationGroup"] = (35, "No groups.")
-        self.assertIsNone(p.group_id("TEAM123456", "group.com.newer"))
+        self.assertEqual(p.group_ids("TEAM123456", ["group.com.newer", "group.com.example.two"]),
+                         {"group.com.example.two": "G2"}, "one the team refuses leaves the others")
 
     def test_a_cancelled_one_shows_nothing(self):
         slow = self.at.listDevices

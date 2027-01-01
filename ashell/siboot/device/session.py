@@ -359,40 +359,59 @@ SERVICE = "_remotepairing._tcp.local"
 
 def advertised_ports(wait=1.0, at=None):
     """The ports this device's mDNSResponder gives for its RemotePairing
-    service (`_remotepairing._tcp`, which StikDebug browses for): a question
-    sent as a legacy unicast one (from a port other than 5353, answered to
-    it) to this device's own Wi-Fi address, the way the pairing announcement
-    reaches mDNSResponder; or another iPhone's, at its address `at`. [] when
-    nothing answers, or off Wi-Fi."""
+    service (`_remotepairing._tcp`, which StikDebug browses for): asked at
+    this device's own Wi-Fi address, the way the pairing announcement reaches
+    mDNSResponder; or another iPhone's, at its address `at`. [] when nothing
+    answers, or off Wi-Fi."""
     if at is None:
         wifi = netinfo.discover()["wifi"]
         if not wifi:
             return []
         at = wifi["addr"]
+    return list(dict.fromkeys(port for _, port, _ in advertised(SERVICE, [at], wait)))
+
+
+def advertised(service, asked_of, wait, every=False):
+    """[(address, port, name)] of the devices that offer `service`, as the
+    mDNSResponders at the addresses `asked_of` say: each is asked by itself,
+    with a legacy unicast question (from a port other than 5353, answered to
+    it), as a-Shell may not send to the multicast address. `every`: all that
+    answer within `wait` seconds; else the first answer ends it."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    ports, instances = [], set()
+    found, names, instances = {}, {}, {}
     try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
         s.bind(("0.0.0.0", 0))
 
-        def ask(name, kind):
-            s.sendto(mdns.header(0, flags=0, questions=1) + mdns.name(name) + struct.pack(">HH", kind, 1),
-                     (at, mdns.PORT))
+        def ask(name, kind, to):
+            question, missed = mdns.question(name, kind), []
+            for n, address in enumerate(to):
+                try:
+                    s.sendto(question, (address, mdns.PORT))
+                except OSError as e:
+                    missed.append(e)
+                if n % 64 == 63:
+                    time.sleep(0.01)        # the Wi-Fi's queue is short
+            if missed:
+                log("device: mDNS question: %d of %d addresses not asked (%s)" % (
+                    len(missed), len(to), missed[0].strerror or missed[0]))
 
-        ask(SERVICE, mdns.PTR)
+        ask(service, mdns.PTR, asked_of)
         end, asked = time.monotonic() + wait, False
         while True:
             left = end - time.monotonic()
             if left <= 0:
-                if asked or not instances:
+                lost = {i: a for i, a in instances.items() if i not in found}
+                if asked or not lost:
                     break
                 # PTR answers without their SRV: ask for each instance's.
-                for i in instances:
-                    ask(i, mdns.SRV)
+                for i, address in lost.items():
+                    ask(i, mdns.SRV, [address])
                 end, asked = time.monotonic() + wait, True
                 continue
             s.settimeout(left)
             try:
-                packet = s.recv(9000)
+                packet, (address, _) = s.recvfrom(9000)
             except socket.timeout:
                 continue
             try:
@@ -401,19 +420,21 @@ def advertised_ports(wait=1.0, at=None):
                 continue
             for _, owner, kind, _, _, rdata, target in records:
                 owner = owner.lower()
-                if kind == mdns.PTR and owner == SERVICE and target:
-                    instances.add(target.lower())
-                elif kind == mdns.SRV and owner.endswith("." + SERVICE) and len(rdata) >= 6:
+                if kind == mdns.PTR and owner == service and target:
+                    instances.setdefault(target.lower(), address)
+                elif kind == mdns.SRV and owner.endswith("." + service) and len(rdata) >= 6:
                     port = struct.unpack(">H", rdata[4:6])[0]
-                    if port and port not in ports:
-                        ports.append(port)
-            if ports:
+                    if port:
+                        found.setdefault(owner, (address, port))
+                elif kind == mdns.TXT and owner.endswith("." + service):
+                    names.setdefault(owner, mdns.txt(rdata).get("name", ""))
+            if found and not every:
                 break
     except OSError as e:
         log("device: mDNS question: %s" % e)
     finally:
         s.close()
-    return ports
+    return [(address, port, names.get(i) or i[:-len(service) - 1]) for i, (address, port) in found.items()]
 
 
 def reach(host, port=lockdown.PORT, timeout=6):
@@ -599,9 +620,12 @@ class Tunnel:
     createListener, then TLS-PSK.
 
     With no VPN the setup has a time limit (lockdown.Limit), RSD's first
-    answer included: `settled` ends it."""
+    answer included: `settled` ends it.
 
-    def __init__(self, record, where):
+    `identified`: another device's, on the Wi-Fi, which first has to prove
+    with its key that it's the one of `record` (rppairing.Stranger)."""
+
+    def __init__(self, record, where, identified=False):
         self.heartbeat = self.limit = None
         if isinstance(where, DirectAt):
             self.route = "direct"
@@ -623,7 +647,7 @@ class Tunnel:
             reader, writer = self._open_lockdown(record, where)
         else:
             self.route = "RemotePairing"
-            reader, writer = self._open_rppairing(record, where)
+            reader, writer = self._open_rppairing(record, where, identified)
         self._start(reader, writer)
 
     def settled(self):
@@ -674,12 +698,12 @@ class Tunnel:
                                                                     else "plain"))
         return stream, stream
 
-    def _open_rppairing(self, record, where):
+    def _open_rppairing(self, record, where, identified):
         if record.host is None:
             raise OpenError("this pairing has no RemotePairing record")
         host, pairing_port = where
         try:
-            self.control = rppairing.Control.open(host, pairing_port, record)
+            self.control = rppairing.Control.open(host, pairing_port, record, identified)
         except rppairing.NotPaired:
             raise NotPaired()
         except rppairing.Refused as e:
@@ -691,7 +715,8 @@ class Tunnel:
                 log("device: on mobile data, not Wi-Fi (%s)" % links.summary())
                 raise RefusedOnMobileData(REFUSED_ON_MOBILE_DATA % (host, pairing_port))
             # It answered a moment ago (endpoint): the next time it is looked for again.
-            _forget_port()
+            if pairing_port == _saved_port():       # this iPhone's, not an Apple TV's
+                _forget_port()
             raise NoService(MOVED)
         except rppairing.VerifyError as e:
             if rppairing.NO_ANSWER in str(e):
@@ -821,8 +846,8 @@ class Tunnel:
 
 
 class Session:
-    def __init__(self, record, where):
-        self.tunnel = Tunnel(record, where)
+    def __init__(self, record, where, identified=False):
+        self.tunnel = Tunnel(record, where, identified)
         # On the lockdown routes lockdownd's heartbeat is answered already, and
         # another (JIT's, over RSD) would end it (SideInstaller's
         # startDebugHeartbeat).

@@ -39,7 +39,7 @@ class UIKit:
     """objc.ObjC over `Obj`s: one a-Shell window, or more."""
 
     def __init__(self, windows=(WINDOW,), active=(WINDOW,)):
-        self.log, self.made, self.on_main, self.late = [], [], False, 0
+        self.log, self.made, self.on_main, self.late, self.model = [], [], False, 0, "iPhone"
         self.browsers = {w: self.view("http://localhost:8443/wasm.html") for w in windows}
         self.scenes = []
         for name in windows:
@@ -87,6 +87,7 @@ class UIKit:
                 "NSURLRequest": Obj("NSURLRequest", requestWithURL_=lambda url: url),
                 "NSNotificationCenter": Obj("NSNotificationCenter", defaultCenter=Obj("center")),
                 "UIColor": Obj("UIColor", colorWithRed_green_blue_alpha_=lambda *c: c, clearColor="clear"),
+                "UIDevice": Obj("UIDevice", currentDevice=Obj("device", model=self.model)),
                 }.get(name) or Obj(name)
 
     def new(self, name):
@@ -138,6 +139,14 @@ class UIKit:
 
     def ivar(self, obj, name):
         return getattr(obj, "ivars", {}).get(name)
+
+    def replace(self, obj, selector, types, made):
+        assert self.on_main
+        if selector not in obj.answers:
+            raise OSError("no method %s" % selector)
+        own = obj.answers[selector]
+        obj.answers[selector] = made(own)
+        return lambda: obj.answers.update({selector: own})
 
     # ------------------------------------------------------------ what happened
 
@@ -330,6 +339,77 @@ class View:
         self.log.append("stop")
 
 
+class Links(unittest.TestCase):
+    """siboot's links, opened while it runs: a-Shell's own handler is replaced by one that knows them."""
+
+    OPEN = "scene:openURLContexts:"
+
+    def setUp(self):
+        self.ui, self.ran, self.took = UIKit(), [], []
+        self.delegate = self.ui.scenes[0].answers["delegate"]
+        self.own = self.delegate.answers[self.OPEN] = lambda *a: self.ran.append(a)
+        self.bridge = bridge.Bridge(self.ui)
+
+    def came(self, *urls):
+        """a-Shell is opened with these addresses."""
+        contexts = [Obj("context", URL=Obj("url", absoluteString=u)) for u in urls]
+        self.ui._turn(lambda: self.delegate.answers[self.OPEN]("self", "cmd", "scene", contexts))
+        return ("self", "cmd", "scene", contexts)
+
+    def takes(self, *want):
+        end = time.monotonic() + 3
+        while len(self.took) < len(want) and time.monotonic() < end:
+            time.sleep(.01)
+        self.assertEqual(self.took, list(want))
+
+    def test_its_own_are_taken_and_the_rest_goes_on(self):
+        self.assertTrue(self.bridge.catch_links(self.took.append))
+        self.assertFalse(self.bridge.catch_links(self.took.append), "once")
+        self.came("ashell://siboot%20open%20source%20https%3A%2F%2Fx.y%2Fs.json")
+        self.takes(["source", "https://x.y/s.json"])
+        self.came("ashellplus://siboot")
+        others = [self.came("ashell://ls%20-l"), self.came("https://example.com/"), self.came(),
+                  self.came("ashell://siboot%20open%20app%20a.b", "file:///x.txt")]
+        self.assertEqual(self.ran, others, "with the same arguments, a mixed set too")
+        self.came("ashellplus://siboot%20open%20jit%20a.b")
+        self.takes(["source", "https://x.y/s.json"], ["jit", "a.b"])
+
+    def test_a_shell_gets_them_back_first(self):
+        for end in (self.bridge.stop, self.bridge.hand_over):
+            self.assertTrue(self.bridge.present(URL, WINDOW))
+            self.assertTrue(self.bridge.catch_links(self.took.append))
+            self.assertIsNot(self.delegate.answers[self.OPEN], self.own)
+            self.ui.log.clear()
+            end()
+            self.assertIs(self.delegate.answers[self.OPEN], self.own)
+            self.ui.root().answers["presentedViewController"] = None
+        self.bridge.stop()      # nothing's left to put back
+
+    def test_where_they_cant_be(self):
+        self.assertFalse(bridge.Bridge().catch_links(print), "outside a-Shell")
+        self.ui.model = "iPad"
+        self.assertFalse(self.bridge.catch_links(print), "each link has a window there")
+        self.ui.model = "iPhone"
+        del self.delegate.answers[self.OPEN]
+        self.assertFalse(self.bridge.catch_links(print))
+        self.delegate.answers[self.OPEN] = self.own
+        self.ui.late = 1
+        self.assertFalse(self.bridge.catch_links(print), "the main thread is stuck")
+        self.assertIs(self.delegate.answers[self.OPEN], self.own)
+
+    def test_what_fails_stays_out_of_a_shell(self):
+        def take(words):
+            self.took.append(words)
+            raise RuntimeError("broken")
+        self.assertTrue(self.bridge.catch_links(take))
+        for _ in range(2):
+            self.came("ashell://siboot%20open%20app%20a.b")
+        self.takes(["app", "a.b"], ["app", "a.b"])
+        text, self.ui.text = self.ui.text, lambda string: 1 / 0
+        self.assertEqual(self.ran, [self.came("ashell://siboot%20open%20app%20a.b")], "unread, it's a-Shell's")
+        self.ui.text = text
+
+
 class Watch(unittest.TestCase):
     """The page's server looked after: its times are shortened a hundredfold."""
 
@@ -490,9 +570,34 @@ def work():
     return main, texts, o.call(ctypes.c_double, number, "doubleValue"), o.items(None), o.text(None), \
         o.responds(number, "doubleValue"), o.responds(number, "presentedViewController"), o.responds(None, "x")
 
+def swapped():
+    # A class's method replaced, its own called from ours, then put back, as bridge.py does with a-Shell's.
+    url = o.call(ID, o.cls("NSURL"), "URLWithString:", (ID, o.string("https://example.com/")))
+    request, seen = o.call(ID, o.cls("NSMutableURLRequest"), "requestWithURL:", (ID, url)), []
+    put = lambda v: o.call(None, request, "setValue:forHTTPHeaderField:", (ID, o.string(v)), (ID, o.string("X-A")))
+    has = lambda: o.text(o.call(ID, request, "valueForHTTPHeaderField:", (ID, o.string("X-A"))))
+
+    def made(own):
+        def ours(this, cmd, value, field):
+            seen.append((o.text(value), o.text(field), this == request))
+            if o.text(value) != "ours":
+                own(this, cmd, value, field)
+        return ours
+    back = o.replace(request, "setValue:forHTTPHeaderField:", [ID, ID], made)
+    put("one")
+    put("ours")
+    during = has()
+    back()
+    put("two")
+    try:
+        o.replace(request, "noSuchMethod:", [ID], made)
+    except OSError as e:
+        return seen, during, has(), str(e)
+
 def asks():
     out["here"] = o.call(ctypes.c_bool, o.cls("NSThread"), "isMainThread")
     out["work"] = o.main(work)
+    out["swapped"] = o.main(swapped)
     try:
         o.main(lambda: 1 / 0)
     except ZeroDivisionError:
@@ -550,6 +655,7 @@ class ObjectiveC(unittest.TestCase):
         self.assertFalse(out["here"])
         self.assertTrue(out["raises"] and out["late dropped"] and out["late must"])
         self.assertEqual((out["missing"], out["ran late"], out["undone"]), ("no class NoSuchClass", ["must"], ["made"]))
+        self.assertEqual(out["swapped"], ([("one", "X-A", True), ("ours", "X-A", True)], "one", "two", "no method noSuchMethod:"))
 
     def test_none_off_a_mac_or_an_iphone(self):
         with self.assertRaises(OSError):

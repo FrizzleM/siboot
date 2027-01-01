@@ -359,7 +359,7 @@ class Refresh(Case):
         self.patch(services, "profiles", lambda s: self.on_iphone)
         self.patch(services, "install_profile", lambda s, p: self.given.append(p))
         self.patch(app_mod.App, "load_apps", lambda a: "")
-        self.patch(install, "install", lambda session, prepared, status: None)
+        self.patch(install, "install", lambda session, prepared, status, landed=None: None)
         self.ipa = os.path.join(scratch("kept"), "a.ipa")
         make_ipa(self.ipa, [("Payload/A.app/Info.plist", plistlib.dumps({
             "CFBundleIdentifier": "com.a", "CFBundleExecutable": "A", "CFBundleName": "A"}), 0o644),
@@ -398,6 +398,18 @@ class Refresh(Case):
         owncert.keep(new)
         error, entry = self.refresh()
         self.assertEqual((error, entry.signed_by, entry.expires), ("", new.id, new.expires))
+
+    def test_a_banned_profile_is_theirs_to_replace(self):
+        """Another Apple ID wouldn't sign it: this one was imported."""
+        def refused(session, prepared, status, landed=None):
+            raise install.ProfileBanned()
+
+        owncert.remove(self.own.id)
+        owncert.keep(pair(entitlements={"get-task-allow": True}, app_id="PREFIX1234.com.a"))
+        self.patch(install, "install", refused)
+        error, entry = self.refresh()
+        self.assertIn(app_mod.OWN_BANNED, error)
+        self.assertEqual(entry.signed_by, self.own.id)
 
 
 if __name__ == "__main__":

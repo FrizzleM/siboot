@@ -170,7 +170,7 @@ class Refresh(SignedIn):
         self.patch(app_mod.App, "load_apps", lambda a: "")
         self.patch(services, "installed_apps", lambda s: [])
         self.patch(install, "shared", lambda ctx: self.shared.append(ctx.team.id) or ctx.team.id)
-        self.patch(install, "refresh_profile", lambda ctx, s, sh, entry, own=None:
+        self.patch(install, "refresh_profile", lambda ctx, s, sh, entry, own=None, app=None:
                    self.done.append((entry.name, sh)) or 1900000000)
         self.entries = [install.Installed(bundle_id="com.a.%s" % n, original_id="com.a", name=n, team=team)
                         for n, team in (("One", ANN.id), ("Two", BOB.id), ("Three", ANN.id), ("Old", ""))]

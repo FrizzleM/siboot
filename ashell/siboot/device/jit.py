@@ -834,8 +834,8 @@ ASSIGNED = (
     (LEGACY_JS, ("UTM", "DolphiniOS", "Flycast", "ARMSX2 iOS")),
     (MACIOS_JS, ("maciOS",)))
 # LiveContainer runs its apps in its own process: they ask through it, legacy
-# ones and universal ones alike (StikDebug serves it with the script the user
-# gave the app inside LiveContainer, which siboot cannot see). Its copies
+# ones and universal ones alike (an app the user gave a script of its own
+# inside LiveContainer is served with that one: app.enable_jit_lc). Its copies
 # too: com.kdt.LiveContainer2, 3 (compared without case).
 SERVED_HOSTS = ("com.kdt.livecontainer",)
 # The requests: `brk #0xf00d` with a command in x16 (universal.js), `brk
@@ -889,7 +889,8 @@ def choose(name, bundle_id, requests, facts, chosen=None):
     """The script for an app, as iLoader X resolves its JIT modes: without
     TXM attach and detach whatever was picked (being debugged is all an app
     needs there); else the user's pick (`chosen`; "detach", a pick of earlier
-    versions, reads as Auto, as it gives no JIT memory on TXM), else
+    versions, reads as Auto, as it gives no JIT memory on TXM; "js:…" is a
+    script of the user's own, jsjit.py, as long as it's there), else
     StikDebug's lists by bundle ID (LiveContainer and its copies) and by name
     (LiveContainer included: it hands its apps StikDebug's universal.js), else
     what siboot found in the app's code (`requests`, bundle.jit_requests,
@@ -898,7 +899,8 @@ def choose(name, bundle_id, requests, facts, chosen=None):
     connection yet): as with TXM."""
     if facts is not None and not has_txm(facts):
         return DETACH
-    if chosen in SCRIPTS and chosen != DETACH:
+    from . import jsjit
+    if chosen in SCRIPTS and chosen != DETACH or chosen and jsjit.source(chosen) is not None:
         return chosen
     if bundle_id.lower().startswith(SERVED_HOSTS):
         return UNIVERSAL_JS
@@ -1194,6 +1196,24 @@ def _serve_on(own, gdb, script, name, bundle_id, pid, follow, owns=True, app=Non
             own.close()
 
 
+def _run_script(own, gdb, js, name, pid, app):
+    """A script of the user's own (`js`, jsjit.Script) runs for the app, on
+    its tunnel, with what `_serve_on` keeps for a debug session."""
+    beating = threading.Event()
+    if not getattr(own, "on_lockdown", False):
+        threading.Thread(target=_heartbeat, args=(own, beating), daemon=True, name="heartbeat").start()
+    release = awake.hold()
+    try:
+        log("jit: %s %s" % (name, js.run(gdb, pid, app.add)))
+    except Exception as e:
+        log("jit: serving %s ended: %s" % (name, e))
+    finally:
+        beating.set()
+        release()
+        gdb.conn.close()
+        own.close()
+
+
 def _follow_relaunch(apps, old, spare, own, name):
     """The copy of the app that started after `old` (pid, path) ended (same
     path, another pid), attached to over `spare` (or a new connection: the
@@ -1290,15 +1310,17 @@ def _heartbeat(own, done):
             "up, as in iLoader X" % e)
 
 
-def enable(session, open_own, bundle_id, name, progress, script, arguments=()):
+def enable(session, open_own, bundle_id, name, progress, script, arguments=(), js=None):
     """Enables JIT for `bundle_id` (`name`: its display name) with `script`
     (`choose`) and starts it with `arguments` (an app inside LiveContainer:
     LiveContainer with `-selected` and the app's folder, lcapps.py). A served app is served on a thread of its own
     and its own tunnel (`open_own()`, as StikDebug's debug sessions have):
-    the store's tasks may close theirs meanwhile. The task ends once the app
-    runs (BariStore's owner, 1.2.4-alpha.2: "JIT aktifleştirilsin yeter")."""
-    log("jit: %s with %s" % (bundle_id, script))
-    served = script != DETACH
+    the store's tasks may close theirs meanwhile. `js`: a script of the user's
+    own instead (jsjit.Script), which attaches by itself. The task ends once
+    the app runs (BariStore's owner, 1.2.4-alpha.2: "JIT aktifleştirilsin
+    yeter")."""
+    log("jit: %s with %s" % (bundle_id, js.name if js else script))
+    served = js is not None or script != DETACH
     own = None
     if served:
         progress("Connecting for %s" % name)
@@ -1313,7 +1335,8 @@ def enable(session, open_own, bundle_id, name, progress, script, arguments=()):
         log("jit: %s launched as pid %d" % (bundle_id, pid))
         progress("Attaching the debugger")
         gdb = open_gdb(own or session)
-        attach(gdb, pid)
+        if js is None:
+            attach(gdb, pid)
         if not served:
             # All JIT takes without TXM (StikDebug runs no script there): the
             # app is marked as debugged and makes its pages itself.
@@ -1323,8 +1346,9 @@ def enable(session, open_own, bundle_id, name, progress, script, arguments=()):
                 pass
             return "%s started with JIT." % name
         app = Served(own, name, bundle_id, pid)
-        t = threading.Thread(target=_serve_on, args=(own, gdb, script, name, bundle_id, pid, True), daemon=True,
-                             kwargs={"app": app}, name="jit-%s" % bundle_id)
+        serves = (lambda: _run_script(own, gdb, js, name, pid, app)) if js else \
+            (lambda: _serve_on(own, gdb, script, name, bundle_id, pid, True, app=app))
+        t = threading.Thread(target=serves, daemon=True, name="jit-%s" % bundle_id)
         t.app = app
         with _serving_lock:
             _serving.append(t)

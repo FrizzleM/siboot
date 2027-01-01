@@ -3,6 +3,7 @@
     siboot             open siboot
     siboot refresh     refresh the apps siboot installed
     siboot refresh ID  refresh one (its bundle ID)
+    siboot refresh tv  refresh those on an Apple TV
     siboot openjit APP open APP with JIT
     siboot openjit lc APP
                        open an app inside LiveContainer with JIT
@@ -43,12 +44,16 @@ from . import VERSION, ashell, held, sounds, state
 from .log import line as log
 
 UPDATED = 75        # main()'s answer when siboot is to start again into a new build
+TV = "tv"           # what `siboot refresh` calls an Apple TV's apps
 
 USAGE = """siboot          open siboot
 siboot apps     your apps' days
 siboot refresh  refresh your apps
 siboot refresh BUNDLE-ID
                 refresh one app
+siboot refresh tv
+                refresh those on
+                your Apple TV
 siboot install APP [nightly]
                 sidestore, madeira
                 livecontainer,
@@ -361,7 +366,7 @@ def run(argv, restarted, folder):
         say("siboot %s" % VERSION)
         return 0
     lc = argv[1:2] == ["lc"]
-    known = {None: 1, "update": 1, "log": 1, "refresh": 2, "openjit": 4 if lc else 3}
+    known = {None: 1, "update": 1, "log": 1, "refresh": 2, "openjit": 4 if lc else 3, "open": len(argv)}
     if command in commands.KNOWN:
         shortcut.report()
         return commands.run(argv, folder, task_taker(Running.load()))
@@ -374,6 +379,8 @@ def run(argv, restarted, folder):
         say(text or "siboot hasn't run yet.")
         return 0
     running = Running.load()
+    if command == "open":
+        return open_link(argv[1:], running)
     if command in ("refresh", "openjit"):
         shortcut.report()
         there = task_taker(running)
@@ -396,6 +403,18 @@ def run(argv, restarted, folder):
         show_page(there.url())
         return 0
     return serve(running, restarted, handed)
+
+
+def open_link(words, running):
+    """`siboot open …`, which a link runs (links.py): shown on the page of the
+    siboot that runs, else of the one it starts. What's wrong with it is said
+    there too."""
+    ask = lambda there: there.ask("api/action", {"action": "link", "words": words})
+    if running and running.answers():
+        ask(running)
+        show_page(running.url())
+        return 0
+    return serve(running, False, handed, "", ask)
 
 
 def update():
@@ -564,7 +583,8 @@ def run_there(running, request, failing, said=None, what=the_task):
 def refresh_there(running, only):
     """`siboot refresh` while siboot runs (in another window): that one
     refreshes."""
-    request = {"action": "refresh", "bundle_id": only} if only else {"action": "refresh"}
+    request = {"action": "tv", "do": "refresh"} if only == TV else \
+        {"action": "refresh", "bundle_id": only} if only else {"action": "refresh"}
     return run_there(running, request, FAILING)
 
 
@@ -622,6 +642,8 @@ def run_here(tool, title, job, failing, wait=lambda app: None, said=None):
 def refresh_here(only):
     """`siboot refresh` with no siboot running: refreshed in this window."""
     log("siboot %s refreshing %s, without the page, on %s" % (VERSION, only or "every app", ashell.about_device()))
+    if only == TV:
+        return run_here("appletv", "Refreshing", lambda x: x.tv.refresh(), FAILING)
     return run_here("apps", "Refreshing", lambda x: x.refresh(only), FAILING)
 
 
@@ -668,13 +690,15 @@ def open_jit(name, script, there):
     """`siboot openjit APP [script]` (siboot X's): a Shortcut on the Home
     Screen opens an app with JIT, through the running siboot or here. Here,
     an app that is served is served until it lets go or quits, before the
-    command ends. `script`: one of jit.SCRIPTS, else the app's saved or
-    Auto one."""
+    command ends. `script`: one of jit.SCRIPTS or the name of one of the
+    user's (jsjit.picked), else the app's saved or Auto one."""
     from . import app as app_mod
-    from .device import jit
-    if script is not None and script not in jit.SCRIPTS:
-        say(USAGE)
-        return 2
+    from .device import jsjit
+    if script is not None:
+        script = jsjit.picked(script)
+        if script is None:
+            say(USAGE)
+            return 2
     bundle_id, shown = app_mod.jit_target(name)
     failing = "Can't open %s with JIT" % shown
     if there:
@@ -690,10 +714,12 @@ def open_jit_lc(bundle_id, script, there):
     LiveContainer, by its identifier (Tools › JIT › In LiveContainer), opened
     with JIT at once: no page, no LiveContainer screen."""
     from . import lcapps
-    from .device import jit
-    if script is not None and script not in jit.SCRIPTS:
-        say(USAGE)
-        return 2
+    from .device import jsjit
+    if script is not None:
+        script = jsjit.picked(script)
+        if script is None:
+            say(USAGE)
+            return 2
     bundle_id = bundle_id.strip()
     shown = lcapps.name_of(bundle_id)
     failing = "Can't open %s with JIT" % shown
@@ -763,7 +789,7 @@ def serve(saved, restarted, kept, page="", steps=None):
     `open_with`'s."""
     from . import app as app_mod
     from . import bridge as bridge_mod
-    from . import sidebyside, web
+    from . import links, sidebyside, web
     if not restarted:
         say(style(BOLD, "siboot %s" % VERSION))
         say(style(DIM, "an app by Frizzle"))
@@ -793,6 +819,7 @@ def serve(saved, restarted, kept, page="", steps=None):
         log("siboot %s %s on port %d, on %s" % (VERSION, "started again" if restarted else "starting", port,
                                                 ashell.about_device()))
         open_page(bridge, running, restarted, moved=saved is None or port != saved.port, page=page)
+        bridge.catch_links(lambda words: app.open_link(links.read(words)))
         app.refresh_catalog()
         app.look_for_update()
         sounds.prepare()
@@ -805,6 +832,7 @@ def serve(saved, restarted, kept, page="", steps=None):
                 kept["own"] = own
     finally:
         bridge.stop()
+        sounds.stop()
     server.stop()
     running.save()
     app.location.shut()

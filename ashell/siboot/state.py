@@ -91,11 +91,13 @@ def read_text(name, default=""):
 # certificate installs sign with (owncert; "": the Apple ID), and where the
 # loopback finds this iPhone ("": session.LOOPBACK), for a LocalDevVPN whose
 # addresses were changed, and the email of the Apple ID in use
-# (apple/accounts.py; "": the first), and the sound effects (sounds.py), and
-# the page's language (language.py; "": the iPhone's).
+# (apple/accounts.py; "": the first), and the sound effects (sounds.py),
+# also in Silent Mode or not, and the page's language (language.py; "": the
+# iPhone's), and the proxy siboot asks the internet through, with its password
+# (http.proxy_address), and whether it's in use.
 DEFAULTS = {"jit_scripts": {}, "pause_for_vpn": False, "main_color": "", "secondary_color": "", "anisette_client": {},
-            "signing_certificate": "", "device_ip": "", "apple_id": "", "sounds": True,
-            "side_app": "", "language": ""}
+            "signing_certificate": "", "device_ip": "", "apple_id": "", "sounds": True, "sounds_silent": False,
+            "side_app": "", "language": "", "proxy": "", "proxy_on": False}
 
 _settings_lock = threading.Lock()
 

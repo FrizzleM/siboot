@@ -27,7 +27,7 @@ import os
 import threading
 import time
 
-from . import app as app_mod, ashell, catalog, handoff, install, state
+from . import app as app_mod, appletv, ashell, catalog, handoff, install, state
 from .apple import accounts, portal as portal_mod
 from .device import lockdown, services, session as session_mod
 from .log import line as log
@@ -199,6 +199,8 @@ class SideBySide:
             typed = state.ipv4(self.ip) if self.by_ip else ""
             if build == catalog.CUSTOM and (custom is None or not os.path.isfile(custom["path"])):
                 raise SideError("Choose an IPA first.")
+            if build == catalog.CUSTOM and custom.get("tv"):
+                raise SideError(appletv.FOR_TV % custom["name"])
             if self.by_ip and not typed:
                 raise SideError(NOT_AN_ADDRESS % self.ip if self.ip else "Type their iPhone's IP address.")
         if typed and netinfo.is_own(typed):
@@ -298,8 +300,11 @@ class SideBySide:
 
             # 4 · Sign the app.
             step("sign", app_mod.ACTIVE)
+            there = app.apps_on(session)
+            # The App IDs of the apps on this iPhone, and on an Apple TV, aren't free either.
+            here = install.as_apps(install.installed() + app.tv.apps())
             ctx = install.Context(app.portal(apple), team, theirs["udid"], theirs["name"], app.choose, app.status,
-                                  app.progress, whose="their")
+                                  app.progress, install.THEIR_IPHONE, apps=lambda: there and there + here)
             try:
                 sh = install.shared(ctx)
                 prepared = install.sign(ctx, sh, ipa, known, None, kept)
@@ -311,9 +316,15 @@ class SideBySide:
             step("install", app_mod.ACTIVE)
             app.check_cancel()
             session = self._fresh_session(session, typed)
+
+            def again():
+                nonlocal session
+                session = self._fresh_session(session, typed)
+                return session
+
             try:
-                install.install(session, prepared, lambda stage, pct: app.progress(
-                    "%s %d%%" % ("Uploading" if stage == "Uploading" else "Installing", pct), pct))
+                session = app._install(session, prepared, there, lambda stage, pct: app.progress(
+                    "%s %d%%" % ("Uploading" if stage == "Uploading" else "Installing", pct), pct), again)
             except install.TooManyApps:
                 raise SideError(THREE_APPS)
             step("install", app_mod.DONE)

@@ -28,23 +28,62 @@ _done = None
 _on = threading.Event()         # the audio plays
 
 
+class Session:
+    """a-Shell's audio session, set to play whatever Silent Mode says and mixed
+    with other apps' sound while something here plays: the silence below, or a
+    sound in Silent Mode (sounds.py). The first to take it sets it, and the
+    last to give it back sets it as it was."""
+
+    def __init__(self):
+        self.lock, self.users, self.before = threading.Lock(), 0, None
+
+    def take(self, o):
+        """Raises OSError, and it isn't taken, when iOS refuses."""
+        with self.lock:
+            shared = o.call(ID, o.cls("AVAudioSession"), "sharedInstance")
+            if self.users == 0:
+                category = o.call(ID, o.call(ID, shared, "category"), "retain")
+                options = o.call(ctypes.c_ulong, shared, "categoryOptions")
+                if not o.call(ctypes.c_bool, shared, "setCategory:withOptions:error:",
+                              (ID, o.string("AVAudioSessionCategoryPlayback")), (ctypes.c_ulong, MIX_WITH_OTHERS),
+                              (ID, None)):
+                    o.call(None, category, "release")
+                    raise OSError("the audio session refused its category")
+                self.before = category, options
+            self.users += 1
+            self.activate(o)
+
+    def activate(self, o):
+        o.call(ctypes.c_bool, o.call(ID, o.cls("AVAudioSession"), "sharedInstance"), "setActive:error:",
+               (ctypes.c_bool, True), (ID, None))
+
+    def give_back(self, o):
+        with self.lock:
+            self.users -= 1
+            if self.users:
+                return
+            (category, options), self.before = self.before, None
+            shared = o.call(ID, o.cls("AVAudioSession"), "sharedInstance")
+            o.call(ctypes.c_bool, shared, "setActive:withOptions:error:", (ctypes.c_bool, False),
+                   (ctypes.c_ulong, NOTIFY_OTHERS), (ID, None))
+            o.call(ctypes.c_bool, shared, "setCategory:withOptions:error:", (ID, category), (ctypes.c_ulong, options),
+                   (ID, None))
+            o.call(None, category, "release")
+
+
+session = Session()
+
+
 class Silence:
-    """One AVAudioEngine playing silence; the session's category as it was
-    before is set again at the end."""
+    """One AVAudioEngine playing silence."""
 
     def __init__(self):
         o = self.o = ObjC("AVFoundation")
-        self.category = self.engine = self.player = None
+        self.taken, self.engine, self.player = False, None, None
         pool = o.pool()
         try:
-            self.session = o.call(ID, o.cls("AVAudioSession"), "sharedInstance")
-            self.category = o.call(ID, o.call(ID, self.session, "category"), "retain")
-            self.options = o.call(ctypes.c_ulong, self.session, "categoryOptions")
-            if not o.call(ctypes.c_bool, self.session, "setCategory:withOptions:error:",
-                          (ID, o.string("AVAudioSessionCategoryPlayback")), (ctypes.c_ulong, MIX_WITH_OTHERS),
-                          (ID, None)):
-                raise OSError("the audio session refused its category")
-            o.call(ctypes.c_bool, self.session, "setActive:error:", (ctypes.c_bool, True), (ID, None))
+            session.take(o)
+            self.taken = True
             self.engine, self.player = o.new("AVAudioEngine"), o.new("AVAudioPlayerNode")
             o.call(None, self.engine, "attachNode:", (ID, self.player))
             mixer = o.call(ID, self.engine, "mainMixerNode")
@@ -77,7 +116,7 @@ class Silence:
         try:
             if o.call(ctypes.c_bool, self.engine, "isRunning") and o.call(ctypes.c_bool, self.player, "isPlaying"):
                 return
-            o.call(ctypes.c_bool, self.session, "setActive:error:", (ctypes.c_bool, True), (ID, None))
+            session.activate(o)
             if not o.call(ctypes.c_bool, self.engine, "isRunning") and \
                     not o.call(ctypes.c_bool, self.engine, "startAndReturnError:", (ID, None)):
                 # A player node told to play while its engine stops raises an exception: not asked.
@@ -87,19 +126,17 @@ class Silence:
             o.drain(pool)
 
     def close(self):
-        """Stops, and sets the session as it was (a message to nil does
-        nothing: this also undoes an engine made halfway)."""
+        """Stops, and gives the session back (a message to nil does nothing:
+        this also undoes an engine made halfway)."""
         o = self.o
         pool = o.pool()
         try:
             o.call(None, self.player, "stop")
             o.call(None, self.engine, "stop")
-            if self.category:
-                o.call(ctypes.c_bool, self.session, "setActive:withOptions:error:", (ctypes.c_bool, False),
-                       (ctypes.c_ulong, NOTIFY_OTHERS), (ID, None))
-                o.call(ctypes.c_bool, self.session, "setCategory:withOptions:error:", (ID, self.category),
-                       (ctypes.c_ulong, self.options), (ID, None))
-            for x in (self.player, self.engine, self.category):
+            if self.taken:
+                self.taken = False
+                session.give_back(o)
+            for x in (self.player, self.engine):
                 o.call(None, x, "release")
         finally:
             o.drain(pool)

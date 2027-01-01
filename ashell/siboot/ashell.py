@@ -21,7 +21,7 @@ subprocess runs them in a-Shell; read in holzschu/a-shell, 2026-11-30):
 What runs a command is read from ios_system itself (`context`).
 
 After openurl, a-Shell leaving the front is how siboot knows the app
-opened: the page says when it went hidden (a beacon on visibilitychange),
+opened: the page says when it went hidden (on visibilitychange),
 and a gap in time says iOS stopped a-Shell meanwhile (BariStore 1.2.4-alpha.1
 and alpha.3: LiveContainer opened, siboot said it did not)."""
 

@@ -8,7 +8,12 @@ iOS mutes system sounds in Silent Mode only while the app's audio session
 follows Silent Mode. The one that keeps a-Shell running (awake.py) doesn't, nor
 does a Picture in Picture's: meanwhile the ringer's state decides, as
 SpringBoard posts it. One that can't be read comes back 0, so in doubt it stays
-quiet."""
+quiet. a-Shell sets its session up for media from the start, so in it that's
+always. Settings says when it's why nothing is heard.
+
+Settings can have them play in Silent Mode too. A system sound can't: iOS mutes
+it unless the session is active, and a-Shell's isn't (heard on an iPhone with
+iOS 27.3, 2027-01-01). So one is played as media then (`Loud`)."""
 
 import array
 import ctypes
@@ -16,13 +21,15 @@ import math
 import os
 import sys
 import threading
+import time
 
-from . import ashell, state
+from . import ashell, awake, state
 from .log import line as log
 from .objc import ID, ObjC
 
 RATE = 44100
 FORM = 1                # of the files kept: another number has them drawn again
+LINGER = 2.0            # s the audio session is kept after a sound played as media: the longest lasts 1.35
 FOLLOWS_SILENT_MODE = ("AVAudioSessionCategoryAmbient", "AVAudioSessionCategorySoloAmbient")
 
 # A note's overtones: [(its pitch as a multiple of the note's, level, its ring as a part of the note's)].
@@ -120,6 +127,61 @@ def files():
     return kept
 
 
+class Loud:
+    """The sounds as media, which Silent Mode doesn't mute, at the volume of
+    media. What else plays goes on: the session is mixed, and a-Shell's again
+    once it's been quiet for a moment."""
+
+    def __init__(self, o, files):
+        self.o, self.files, self.players = o, files, {}
+        self.taken, self.over = False, 0.0
+
+    def play(self, name):
+        """Under `_lock`, as `let_go`."""
+        o = self.o
+        pool = o.pool()
+        try:
+            if not self.taken:
+                awake.session.take(o)
+                self.taken = True
+                threading.Thread(target=self._linger, daemon=True, name="loud").start()
+            self.over = time.monotonic() + LINGER
+            if name not in self.players:
+                url = o.call(ID, o.cls("NSURL"), "fileURLWithPath:", (ID, o.string(self.files[name])))
+                player = o.call(ID, o.call(ID, o.cls("AVAudioPlayer"), "alloc"), "initWithContentsOfURL:error:",
+                                (ID, url), (ID, None))
+                if not player:
+                    raise OSError("no player")
+                self.players[name] = player
+            o.call(None, self.players[name], "setCurrentTime:", (ctypes.c_double, 0.0))
+            if not o.call(ctypes.c_bool, self.players[name], "play"):
+                raise OSError("iOS didn't play it")
+        finally:
+            o.drain(pool)
+
+    def _linger(self):
+        while True:
+            with _lock:
+                left = self.over - time.monotonic()
+                if left <= 0 or not self.taken:
+                    return self.let_go()
+            time.sleep(left)
+
+    def let_go(self):
+        if not self.taken:
+            return
+        self.taken = False
+        pool = self.o.pool()
+        try:
+            for player in self.players.values():
+                self.o.call(None, player, "stop")
+                self.o.call(None, player, "release")
+            self.players = {}
+            awake.session.give_back(self.o)
+        finally:
+            self.o.drain(pool)
+
+
 class Player:
     """The sounds, registered with iOS."""
 
@@ -130,14 +192,19 @@ class Player:
         self.box.AudioServicesPlaySystemSound.argtypes = [ctypes.c_uint32]
         self.box.AudioServicesPlaySystemSound.restype = None
         self.libc, self.ringer = ctypes.CDLL(None), None
-        self.ids = {}
+        self.ids, self.silent = {}, False
         pool = self.o.pool()
         try:
-            for name, path in files().items():
+            kept = files()
+            self.loud = Loud(self.o, kept)
+            for name, path in kept.items():
                 url = self.o.call(ID, self.o.cls("NSURL"), "fileURLWithPath:", (ID, self.o.string(path)))
                 number = ctypes.c_uint32()
-                if self.box.AudioServicesCreateSystemSoundID(url, ctypes.byref(number)) == 0:
+                status = self.box.AudioServicesCreateSystemSoundID(url, ctypes.byref(number))
+                if status == 0:
                     self.ids[name] = number.value
+                else:
+                    log("sounds: iOS doesn't take %s (%d)" % (name, status))
         finally:
             self.o.drain(pool)
 
@@ -150,6 +217,10 @@ class Player:
                 return True             # iOS sees to it
         finally:
             self.o.drain(pool)
+        return self.rings()
+
+    def rings(self):
+        """Whether iOS says the ringer is on."""
         if self.ringer is None:
             token = ctypes.c_int()
             if self.libc.notify_register_check(b"com.apple.springboard.ringerstate", ctypes.byref(token)) != 0:
@@ -158,8 +229,17 @@ class Player:
         rings = ctypes.c_uint64()
         return self.libc.notify_get_state(self.ringer, ctypes.byref(rings)) == 0 and rings.value != 0
 
-    def play(self, name):
-        if name in self.ids and self.allowed():
+    def play(self, name, always=False):
+        """`always`: also in Silent Mode."""
+        if name not in self.ids:
+            return
+        silent = not self.allowed()
+        if silent and not self.silent:
+            log("sounds: the ringer is off, or iOS doesn't say: %s" % ("played all the same" if always else "none"))
+        self.silent = silent
+        if always and not self.rings():
+            self.loud.play(name)
+        elif not silent:
             self.box.AudioServicesPlaySystemSound(self.ids[name])
 
 
@@ -182,11 +262,25 @@ def _prepare():
         log("sounds: none (%s)" % e)
 
 
+def silent():
+    """Whether Silent Mode kept the last sound from playing, as far as iOS
+    says (Settings › Sounds)."""
+    return _player is not None and _player.silent
+
+
+def stop():
+    """siboot ends: a-Shell's audio session is its own again at once."""
+    if _player is not None:
+        with _lock:
+            _player.loud.let_go()
+
+
 def play(name):
-    if _player is None or not state.settings()["sounds"]:
+    settings = state.settings()
+    if _player is None or not settings["sounds"]:
         return
     try:
         with _lock:
-            _player.play(name)
+            _player.play(name, settings["sounds_silent"])
     except Exception as e:
         log("sounds: %s not played (%s)" % (name, e))

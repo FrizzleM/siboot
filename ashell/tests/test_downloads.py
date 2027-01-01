@@ -136,7 +136,7 @@ class Local(unittest.TestCase):
         self.said = []
         shown = self.siboot.progress
 
-        def progress(text, pct=None):
+        def progress(text, pct=None, stops=False):
             shown(text, pct)
             self.said.append((text, self.siboot.snapshot()["task"]["progress"]))
 

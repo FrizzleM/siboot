@@ -80,8 +80,8 @@ a { color: var(--accent); text-decoration: none; }
 #view.enter.pop > .slot { animation-name: pop-in; animation-delay: calc(var(--i) * 25ms); }
 #view.enter .tool-tile { animation: tile-in .55s var(--ease) both; animation-delay: calc(var(--t) * 40ms + 80ms); }
 @keyframes rise { from { opacity: 0; transform: translateY(16px); } }
-@keyframes push-in { from { opacity: 0; transform: translateX(40px); } }
-@keyframes pop-in { from { opacity: 0; transform: translateX(-40px); } }
+@keyframes push-in { from { opacity: 0; transform: translateX(calc(40px * var(--dir))); } }
+@keyframes pop-in { from { opacity: 0; transform: translateX(calc(-40px * var(--dir))); } }
 @keyframes tile-in { from { opacity: 0; transform: translateY(14px) scale(.95); } }
 
 .icon { width: 1.25em; height: 1.25em; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8;
@@ -93,8 +93,8 @@ a { color: var(--accent); text-decoration: none; }
 .positive { color: var(--positive); } .warning { color: var(--warning); } .negative { color: var(--negative); }
 .break { overflow-wrap: anywhere; }
 .note { font-size: 15px; line-height: 1.4; overflow-wrap: anywhere; }
-.note.item { padding-left: calc(14px + 16px * var(--d)); position: relative; }
-.note.item::before { content: "•"; position: absolute; left: calc(16px * var(--d)); color: var(--muted); }
+.note.item { padding-inline-start: calc(14px + 16px * var(--d)); position: relative; }
+.note.item::before { content: "•"; position: absolute; inset-inline-start: calc(16px * var(--d)); color: var(--muted); }
 .note code { font: 13px var(--mono); }
 .note .linkish { display: inline; font-size: inherit; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -105,7 +105,7 @@ a { color: var(--accent); text-decoration: none; }
 .round .icon { width: 21px; height: 21px; transition: transform .5s var(--ease); }
 .round:active .icon { transform: rotate(60deg); }
 .back { display: inline-flex; align-items: center; gap: 2px; background: none; border: 0; color: var(--accent);
-        font-size: 17px; padding: 6px 8px 6px 0; }
+        font-size: 17px; padding: 6px 0; padding-inline-end: 8px; }
 .back .icon { width: 22px; height: 22px; stroke-width: 2.2; transition: transform .25s var(--ease); }
 .back:active .icon { transform: translateX(-3px); }
 
@@ -126,14 +126,14 @@ a { color: var(--accent); text-decoration: none; }
 .section-title { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 600; }
 .section-title .icon { color: var(--accent); }
 .section-toggle { display: flex; align-items: center; justify-content: space-between; background: none; border: 0;
-                  padding: 0; width: 100%; text-align: left; }
+                  padding: 0; width: 100%; text-align: start; }
 .section-toggle .said { margin: 0 8px; }
 .chev { transition: transform .35s var(--ease); }
 [aria-expanded="true"] > .chev { transform: rotate(90deg); }
 
 .field { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 10px 16px;
-         border-radius: var(--r-control); background: var(--control); border: 1px solid var(--hairline); text-align: left; }
-.field.picker { padding-left: 10px; }
+         border-radius: var(--r-control); background: var(--control); border: 1px solid var(--hairline); text-align: start; }
+.field.picker { padding-inline-start: 10px; }
 .field:disabled { opacity: .5; }
 .input { font-size: 17px; outline: none; -webkit-appearance: none; appearance: none; }
 .input::placeholder { color: var(--muted); }
@@ -153,17 +153,17 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .menu { border-radius: 14px; background: var(--raised); border: 1px solid var(--hairline2); overflow: hidden;
         box-shadow: 0 14px 36px rgb(0 0 0 / .45); transform-origin: top center; }
 .menu button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 14px; background: none;
-               border: 0; border-bottom: 1px solid var(--hairline); text-align: left; font-size: 17px;
+               border: 0; border-bottom: 1px solid var(--hairline); text-align: start; font-size: 17px;
                transition: background-color .2s; }
 .menu button:active { background: var(--control); }
 .menu button:last-child { border-bottom: 0; }
-.menu .tick { margin-left: auto; color: var(--accent); }
+.menu .tick { margin-inline-start: auto; color: var(--accent); }
 
 /* The selection slides between the segments. */
 .seg { position: relative; display: flex; padding: 2px; border-radius: 9px; background: rgb(118 118 128 / .24); }
-.seg .thumb { position: absolute; top: 2px; bottom: 2px; left: 2px; width: calc((100% - 4px) / var(--n));
+.seg .thumb { position: absolute; top: 2px; bottom: 2px; inset-inline-start: 2px; width: calc((100% - 4px) / var(--n));
               border-radius: 7px; background: rgb(99 99 102 / .85); box-shadow: 0 3px 8px rgb(0 0 0 / .15);
-              transform: translateX(calc(var(--i) * 100%)); transition: transform .38s var(--ease); }
+              transform: translateX(calc(var(--i) * var(--dir) * 100%)); transition: transform .38s var(--ease); }
 .seg button { position: relative; flex: 1; border: 0; background: none; padding: 7px 8px; border-radius: 7px;
               font-size: 13px; font-weight: 600; transition: opacity .2s; }
 .seg button:disabled { opacity: .5; }
@@ -185,31 +185,31 @@ select.pick { appearance: none; -webkit-appearance: none; font: inherit; font-si
 .btns { display: flex; flex-wrap: wrap; gap: 8px; }
 .btns .btn:not(.small) { flex: 1 1 auto; }
 .linkish { background: none; border: 0; padding: 0; color: var(--accent); font-size: 15px; font-weight: 500;
-           display: inline-flex; align-items: center; gap: 4px; }
+           display: inline-flex; align-items: center; gap: 4px; text-align: start; }
 .linkish:active { opacity: .6; }
-.linkish.small { font-size: 12px; text-align: left; color: var(--secondary); }
+.linkish.small { font-size: 12px; text-align: start; color: var(--secondary); }
 
 .rows { display: flex; flex-direction: column; border-radius: var(--r-control); border: 1px solid var(--hairline);
         background: rgb(var(--ice-c) / .025); overflow: hidden; }
 .row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 10px 14px;
-       text-align: left; background: none; border: 0; border-bottom: 1px solid var(--hairline); }
+       text-align: start; background: none; border: 0; border-bottom: 1px solid var(--hairline); }
 .row:last-child { border-bottom: 0; }
 .row.choice.on { background: rgb(var(--accent-c) / .08); }
 .row.off .strong { color: var(--muted); }
 :root.tiling img { visibility: hidden; }
 .row .k { color: var(--secondary); } .row .k.short { flex: none; }
-.row .v { margin-left: auto; text-align: right; overflow-wrap: anywhere; min-width: 0; }
-.row > .meta { max-width: 45%; text-align: right; }
+.row .v { margin-inline-start: auto; text-align: end; overflow-wrap: anywhere; min-width: 0; }
+.row > .meta { max-width: 45%; text-align: end; }
 .row input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--blue); flex: none; margin: 0; }
 .row input.switch { -webkit-appearance: none; appearance: none; position: relative; width: 50px; height: 30px;
                     border-radius: 15px; background: var(--hairline2); transition: background .25s; }
-.row input.switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 26px; height: 26px; border-radius: 50%;
+.row input.switch::after { content: ""; position: absolute; top: 2px; inset-inline-start: 2px; width: 26px; height: 26px; border-radius: 50%;
                            background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .35); transition: transform .25s var(--ease); }
 .row input.switch:checked { background: var(--blue); }
-.row input.switch:checked::after { transform: translateX(20px); background: rgb(var(--onFill-c)); }
+.row input.switch:checked::after { transform: translateX(calc(20px * var(--dir))); background: rgb(var(--onFill-c)); }
 .row .text { display: flex; flex-direction: column; gap: 2px; }
 
-.badge { display: inline-block; margin-left: 8px; padding: 2px 7px; border-radius: 6px; font-size: 12px;
+.badge { display: inline-block; margin-inline-start: 8px; padding: 2px 7px; border-radius: 6px; font-size: 12px;
          font-weight: 600; color: var(--accent); background: rgb(var(--accent-c) / .12); vertical-align: 1px; }
 .subhead { font-size: 13px; font-weight: 600; color: var(--secondary); margin-top: 4px; }
 .or { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: 13px; }
@@ -243,7 +243,7 @@ textarea.input { display: block; resize: none; font-family: inherit; line-height
 .step.done .mark { background: var(--positive); border-color: transparent; color: #03150c; }
 .step.failed { color: var(--negative); font-weight: 600; }
 .step.failed .mark { background: var(--negative); border-color: transparent; color: #fff; }
-.step:not(:last-child)::after { content: ""; position: absolute; left: 10.25px; top: 29px; height: 10px; width: 1.5px;
+.step:not(:last-child)::after { content: ""; position: absolute; inset-inline-start: 10.25px; top: 29px; height: 10px; width: 1.5px;
                                 background: var(--hairline2); transition: background-color .4s; }
 .step.done:not(:last-child)::after { background: rgb(76 195 138 / .5); }
 .progress-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -255,15 +255,13 @@ textarea.input { display: block; resize: none; font-family: inherit; line-height
 .bar { height: 4px; border-radius: 2px; background: var(--control); overflow: hidden; }
 .bar > div { height: 100%; border-radius: 2px; background: var(--accent); transition: width .6s var(--ease); }
 .bar.indet > div { width: 35%; animation: indet 1.3s ease-in-out infinite; }
-@keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(290%); } }
+@keyframes indet { from { transform: translateX(calc(-100% * var(--dir))); } to { transform: translateX(calc(290% * var(--dir))); } }
 
 .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .tool-tile { position: relative; aspect-ratio: 1; display: flex; flex-direction: column; align-items: center;
              justify-content: center; gap: 12px; padding: 12px; border-radius: var(--r-card); background: var(--card);
              border: 1px solid var(--hairline); font-size: 17px; font-weight: 500; text-align: center; }
 .tool-tile img { width: 64px; height: 64px; border-radius: 16px; border: 1px solid var(--hairline); }
-.count { position: absolute; top: 12px; right: 12px; min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px;
-         background: var(--warning); color: #fff; font-size: 13px; font-weight: 600; display: grid; place-items: center; }
 
 .task { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; border-radius: var(--r-control);
         background: var(--control); border: 1px solid var(--hairline); transition: border-color .4s, background-color .4s; }
@@ -272,7 +270,7 @@ textarea.input { display: block; resize: none; font-family: inherit; line-height
 .task .line { display: flex; gap: 10px; align-items: flex-start; }
 .task .line > .icon { width: 20px; height: 20px; margin-top: 1px; }
 .task .msg { font-size: 15px; overflow-wrap: anywhere; }
-.x { background: none; border: 0; color: var(--muted); padding: 0; margin-left: auto; display: grid; }
+.x { background: none; border: 0; color: var(--muted); padding: 0; margin-inline-start: auto; display: grid; }
 .x .icon { width: 18px; height: 18px; }
 
 /* Tools › Location: the map under a pin that stays in its middle (`map`). OpenStreetMap's pictures are drawn for the day,
@@ -294,7 +292,7 @@ textarea.input { display: block; resize: none; font-family: inherit; line-height
 .map .zoom button { display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; background: none; }
 .map .zoom button + button { border-top: 1px solid var(--hairline2); }
 .map .osm { position: absolute; right: 0; bottom: 0; border: 0; padding: 3px 7px; font-size: 10px; border-top-left-radius: 8px;
-            background: rgb(var(--card-c) / .82); color: var(--secondary); }
+            background: rgb(var(--card-c) / .82); color: var(--secondary); unicode-bidi: plaintext; }
 .map .said { position: absolute; left: 8px; top: 8px; max-width: calc(100% - 68px); padding: 6px 10px; border-radius: 10px;
              background: rgb(var(--raised-c) / .92); }
 .map .said:empty { display: none; }
@@ -304,14 +302,14 @@ textarea.input { display: block; resize: none; font-family: inherit; line-height
 .num { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 600;
        color: #fff; background: #b8741b; }
 .num.here { background: #2a8a5d; } .num .icon { width: 14px; height: 14px; }
-.more { flex: none; width: 36px; height: 36px; margin: -4px -8px -4px 0; border: 0; padding: 0; background: none; color: var(--muted);
+.more { flex: none; width: 36px; height: 36px; margin: -4px 0; margin-inline-end: -8px; border: 0; padding: 0; background: none; color: var(--muted);
         display: grid; place-items: center; }
 .more .icon { stroke-width: 3; } .more .icon.thin { stroke-width: 1.8; }
 .more:disabled { opacity: .4; }
-.spot { display: flex; align-items: center; gap: 12px; padding: 0; border: 0; background: none; text-align: left; }
+.spot { display: flex; align-items: center; gap: 12px; padding: 0; border: 0; background: none; text-align: start; }
 .spot:disabled { opacity: .5; }
 .field > .k { color: var(--secondary); flex: none; }
-.field > .k + select { text-align: right; text-align-last: right; }
+.field > .k + select { text-align: end; text-align-last: end; }
 /* A limit as its sign shows it: a red ring, grey when it's an estimate, struck through where there's none. */
 .sign { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: #fff; color: #000;
         border: 4.5px solid #d8232a; font: 800 17px/1 ui-rounded, var(--sans); font-variant-numeric: tabular-nums; }
@@ -329,12 +327,17 @@ textarea.input { display: block; resize: none; font-family: inherit; line-height
           padding-bottom: env(safe-area-inset-bottom); background: rgb(var(--card-c) / .84);
           -webkit-backdrop-filter: saturate(180%) blur(20px); backdrop-filter: saturate(180%) blur(20px);
           border-top: 1px solid var(--hairline); }
-#tabbar button { flex: 1; max-width: 200px; height: var(--tabbar); background: none; border: 0; display: flex;
-                 flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--muted);
-                 font-size: 10px; font-weight: 500; transition: color .3s; }
+#tabbar button { position: relative; flex: 1; min-width: 0; max-width: 200px; height: var(--tabbar); background: none;
+                 border: 0; padding: 0 2px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+                 color: var(--muted); font-size: 10px; font-weight: 500; transition: color .3s; }
 #tabbar button .icon { width: 25px; height: 25px; transition: transform .35s var(--ease); }
+#tabbar .label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #tabbar button.on { color: var(--accent); }
 #tabbar button:active .icon { transform: scale(.88); }
+#tabbar .count { position: absolute; top: 3px; inset-inline-start: calc(50% + 5px); min-width: 16px; height: 16px; padding: 0 4px;
+                 border-radius: 8px; background: var(--warning); color: #fff; font-weight: 600; display: grid;
+                 place-items: center; }
+#tabbar .count[hidden] { display: none; }
 /* What's typed in stays clear of the edges (`keepInSight`). On an iPhone the tab bar goes while typing: siboot's view
    ends at the keyboard, and it would sit on it. */
 input, textarea { scroll-margin: 88px 0 20px; }
@@ -368,7 +371,7 @@ ol.guide li { counter-increment: g; display: flex; gap: 12px; font-size: 15px; }
 ol.guide li::before { content: counter(g); flex: none; width: 24px; height: 24px; border-radius: 50%;
                       background: var(--control); border: 1px solid var(--hairline); display: grid; place-items: center;
                       font-size: 13px; font-weight: 600; color: var(--accent); }
-ul.notes { margin: 0; padding-left: 18px; color: var(--secondary); font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+ul.notes { margin: 0; padding-inline-start: 18px; color: var(--secondary); font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
 .popup .lead { font-size: 15px; overflow-wrap: anywhere; }
 .popup .tip { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; }
 .popup .tip .icon { margin-top: 1px; }
@@ -429,6 +432,7 @@ input[type=color]::-webkit-color-swatch { border: 1px solid var(--hairline2); bo
 .news summary::-webkit-details-marker { display: none; }
 .news .desc { margin: 6px 0 0; font-size: 14px; }
 .tag { font-size: 12px; font-weight: 500; padding: 3px 8px; border: 1px solid var(--hairline); border-radius: 99px; flex: none; }
+.story { width: 100%; max-height: 240px; object-fit: cover; border-radius: 14px; border: 1px solid var(--hairline); }
 .shots { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x mandatory; }
 .shots img { height: 280px; border-radius: 14px; border: 1px solid var(--hairline); flex: none; scroll-snap-align: start;
              background: var(--raised); }
@@ -458,6 +462,19 @@ input[type=color]::-webkit-color-swatch { border: 1px solid var(--hairline2); bo
   .bar.indet > div { animation: none; width: 100%; opacity: .4; }
 }
 @keyframes fade { from { opacity: 0; } }
+
+/* Arabic runs from right to left, and the page with it: the styles above say start and end, what slides goes by --dir, and
+   the arrows that show the way turn around. What isn't in a language keeps its own: codes in the order they're typed, the
+   map, the log, what's typed in. */
+:root { --dir: 1; }
+:root[dir=rtl] { --dir: -1; }
+[dir=rtl] .icon.way { scale: -1 1; }
+[dir=rtl] :is(.bigcode, .boxes, .hexcode, .map, pre.log) { direction: ltr; }
+[dir=rtl] pre.log { text-align: left; }
+/* A value goes the way its first letter says ("2.7.0-wip" from the left), at its side of the row; what a source wrote, too. */
+[dir=rtl] .row .v { unicode-bidi: plaintext; text-align: left; }
+[dir=rtl] .desc { unicode-bidi: plaintext; text-align: start; }
+[dir=rtl] :is(input, textarea) { text-align: right; }
 </style>
 </head>
 <body>
@@ -479,10 +496,17 @@ const EVENTS = ['click', 'input', 'change', 'keydown', 'error'];
 // siboot writes its texts in English, here and in Python, and each is looked up as it's drawn: in WORDS, where page()
 // (web.py) puts the table of the page's language (language.py says what its keys are). One that isn't there stays English.
 const WORDS = {};
-const LANG = document.documentElement.lang, LOCALE = LANG === 'en' ? 'en-GB' : LANG;     // English dates have the day first
+const LANG = document.documentElement.lang, RTL = document.documentElement.dir === 'rtl';
+// English dates have the day first. Arabic's digits are the ones siboot's own numbers have.
+const LOCALE = LANG === 'en' ? 'en-GB' : LANG === 'ar' ? 'ar-u-nu-latn' : LANG;
 
+/** `text` in a line from the right, kept to itself: “+39 ••• ••12” and “Player 2 (beta)” would come out in another order. */
+const apart = text => RTL ? '\u2068' + text + '\u2069' : text;
 /** What isn't siboot's own text, an app's name say: drawn as it is. */
 const raw = text => text == null || text === '' ? null : {raw: String(text)};
+
+/** “None” as a value; the word alone is the button that takes every tick off, which other languages say another way. */
+const NONE = {raw: WORDS['Value|None'] || 'None'};
 
 const straight = text => text.replace(/’/g, "'");
 const whole = new Map(), shapes = [], looked = new Map();
@@ -494,16 +518,16 @@ for (const [key, to] of Object.entries(WORDS)) {
 }
 shapes.sort((a, b) => b.size - a.size);
 
-/** `text` as a key with parts that change says it. `loose`: such a part may hold more than a sentence. */
+/** `text` as a key with parts that change says it. `loose`: such a part may hold more than a sentence, or a dot. */
 function shaped(text, loose) {
   const plain = straight(text);
   for (const s of shapes) {
     const m = plain.startsWith(s.start) && s.re.exec(text);
-    if (!m || !loose && s.marks.some((mark, i) => mark === '%@' && /[.!?…]\s+[^a-z\s]/.test(m[i + 1]))) continue;
+    if (!m || !loose && s.marks.some((mark, i) => mark === '%@' && / · |[.!?…]\s+[^a-z\s]/.test(m[i + 1]))) continue;
     let next = 0;
     return s.to.replace(/%(?:(\d)\$)?[@#]/g, (_, n) => {
       const i = n ? n - 1 : next++;
-      return s.marks[i] === '%#' ? tr(m[i + 1]) : m[i + 1];
+      return apart(s.marks[i] === '%#' ? tr(m[i + 1]) : m[i + 1]);
     });
   }
   return null;
@@ -517,11 +541,12 @@ function listed(text) {
     if (to === null) return null;
     out.push(to);
   }
-  return out.join(/^(ja|zh)/.test(LANG) ? '、' : ', ') || null;
+  return out.join(/^(ja|zh)/.test(LANG) ? '、' : LANG === 'ar' ? '، ' : ', ') || null;
 }
 /** Its lines, or its parts between dots, or its sentences: as many of them together as one key says, each time. */
 function inPieces(text) {
-  for (const cut of ['\n', ' · ']) if (text.includes(cut)) return text.split(cut).map(tr).join(cut);
+  if (text.includes('\n')) return text.split('\n').map(tr).join('\n');
+  if (text.includes(' · ')) return text.split(' · ').map(p => apart(tr(p))).join(' · ');
   const said = text.replace(/([.!?…][”)]*)\s+(?=[^a-z\s])/g, '$1\n').split('\n'), out = [];
   for (let i = 0, to, end; said.length > 1 && i < said.length; i = end) {
     for (end = said.length, to = null; end > i && (to = keyed(said.slice(i, end).join(' '))) === null; end--);
@@ -569,6 +594,14 @@ function h(tag, props, ...kids) {
     else if (k === 'value') { el.value = v; el._value = v; }
     else if (k === 'checked' || k === 'disabled') el[k] = true;
     else el.setAttribute(k, v === true ? '' : v.raw !== undefined ? v.raw : SAID.includes(k) ? tr(String(v)) : String(v));
+  }
+  // Addresses, passwords and codes run from the left, whatever the page does; other text says for itself which way it goes.
+  // (A switch or a file's button isn't typed in: it goes with the page.) What stands in an empty one keeps its own order.
+  if (RTL && (tag === 'textarea' || tag === 'input' && !/^(checkbox|radio|file|color)$/.test(el.type))) {
+    const {inputmode, placeholder = ''} = props || {}, said = el.getAttribute('placeholder') || '';
+    const left = /^(url|email|password|tel|number)$/.test(el.type) || /^(url|email|numeric|decimal)$/.test(inputmode) || /^https?:/.test(placeholder);
+    el.setAttribute('dir', left ? 'ltr' : 'auto');
+    if (/[\u0600-\u06ff]/.test(said)) el.setAttribute('placeholder', '\u2067' + said + '\u2069');
   }
   add(el, kids);
   return el;
@@ -633,6 +666,7 @@ const ICONS = {
   map: 'M3.5 6.5l5.5-2 6 2 5.5-2v13l-5.5 2-6-2-5.5 2zM9 4.5v13M15 6.5v13',
   minus: 'M5 12h14',
   down: 'M12 5v13.5M6.5 13l5.5 5.5 5.5-5.5',
+  tv: 'M4.5 5h15A1.5 1.5 0 0 1 21 6.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 15.5v-9A1.5 1.5 0 0 1 4.5 5zM8.5 20h7',
   trash: 'M5 7h14M10 7V4.5h4V7M7 7l.8 12.5h8.4L17 7M10.3 10.5V16M13.7 10.5V16',
   play: 'M8 5.5v13L18.5 12z',
   pause: 'M9 6v12M15 6v12',
@@ -641,6 +675,7 @@ const ICONS = {
   car: 'M4.5 16.5v-3.7L6.6 8a1.6 1.6 0 0 1 1.5-1h7.8a1.6 1.6 0 0 1 1.5 1l2.1 4.8v3.7zM4.5 12.5h15M6.5 16.5V19M17.5 16.5V19M7.8 14.5h.01M16.2 14.5h.01',
   bike: 'M6.5 18.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM17.5 18.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM6.5 15l3-6h5l3 6M9.5 9l3 6h-6M8.3 6.5h2.4M14.5 9l1-3h1.7',
   walk: 'M13 5.6A1.3 1.3 0 1 0 13 3a1.3 1.3 0 0 0 0 2.6zM9 21l2.2-5.5M15.3 21l-1.6-4-2.5-1.5 1-6.5-3 1.8L8 14M12.2 9l2 2.8 2.8.7',
+  layers: 'M12 3.5 20.5 8 12 12.5 3.5 8zM3.5 12l8.5 4.5 8.5-4.5M3.5 16l8.5 4.5 8.5-4.5',
   wifi: 'M3.8 9.6a11.6 11.6 0 0 1 16.4 0M6.8 12.8a7.4 7.4 0 0 1 10.4 0M9.8 15.9a3.1 3.1 0 0 1 4.4 0M12 19.2v.01',
 };
 
@@ -664,7 +699,7 @@ ICONS.gear = (() => {
 function icon(name, cls) {
   const s = document.createElementNS(SVG, 'svg');
   s.setAttribute('viewBox', '0 0 24 24');
-  s.setAttribute('class', 'icon' + (cls ? ' ' + cls : ''));
+  s.setAttribute('class', 'icon' + (name === 'chevron' || name === 'back' || name === 'out' ? ' way' : '') + (cls ? ' ' + cls : ''));
   s.setAttribute('aria-hidden', 'true');
   const p = document.createElementNS(SVG, 'path');
   p.setAttribute('d', ICONS[name] || '');
@@ -932,8 +967,8 @@ function shadesOf(main, secondary) {
 
 /** siboot's own pictures, white on a black with a blue pattern: [the black, the blue, the shade it takes]. Other apps'
  *  icons keep their colors. */
-const TILES = {SibootLogo: [BLACK, [0, 43, 255], 'fill']};
-for (const name of ['Apps', 'Certs', 'Downloads', 'Entitlements', 'JIT', 'Location', 'Pairing', 'Sources']) {
+const TILES = {SibootLogo: [BLACK, [0, 43, 255], 'fill'], JITLogo: [BLACK, [3, 37, 143], 'shade']};
+for (const name of ['AppleTV', 'Apps', 'Certs', 'Downloads', 'Entitlements', 'Location', 'Pairing', 'Portal', 'SideBySide', 'Sources']) {
   TILES[name + 'Logo'] = [OWN.page, OWN.shade, 'shade'];
 }
 let tiles = {};          // those in the main color, as data: links
@@ -1016,10 +1051,10 @@ const TOOLS = [
   {id: 'jit', title: 'JIT', art: 'JITLogo'},
   {id: 'location', title: 'Location', art: 'LocationLogo'},
   {id: 'side', title: 'Side by Side', art: 'SideBySideLogo'},
+  {id: 'appletv', title: 'Apple TV', art: 'AppleTVLogo'},
   {id: 'certs', title: 'Certificates', art: 'CertsLogo'},
   {id: 'entitlements', title: 'Entitlements', art: 'EntitlementsLogo'},
   {id: 'apps', title: 'Sideloaded apps', art: 'AppsLogo'},
-  {id: 'sources', title: 'Sources', art: 'SourcesLogo'},
 ];
 /** The capabilities a free Apple ID can be granted, as SideInstaller lists them. */
 const CAPS = [
@@ -1046,8 +1081,8 @@ const ui = {
   link: '', sourceUrl: '', anisetteUrl: '',
   caps: new Set(RECOMMENDED), appId: null, versionsAsked: null,
   log: null, local: null, localId: 0, upload: null, runPopup: false, loaded: {}, importing: false, backupFor: 0,
-  search: {}, history: null, unsaved: null, page: '', groups: null, draft: {}, client: null, asking: false, slid: false,
-  custom: null, open: {}, tweak: null, pair: null,
+  search: {}, history: null, allNews: false, unsaved: null, page: '', groups: null, draft: {}, client: null, asking: false, slid: false,
+  custom: null, customizes: '', open: {}, tweak: null, pair: null,
   // Tools › Location: what's typed in its search, what that found, and which way its map shows
   place: {text: '', asking: false, found: null, match: null, way: 0},
   // Tools › Side by Side: its app picker, the address typed, what it knows of the network
@@ -1134,6 +1169,10 @@ function choose(build, channel) {
   act('choose', {build, channel});
 }
 
+/** Tells siboot something that needs no answer, also as the page goes away. Not with a beacon: this page sends no
+    referrer, so WebKit says a beacon comes from "null", and siboot refuses it (web.py). */
+const tell = what => { fetch(what, {method: 'POST', keepalive: true}).catch(() => {}); };
+
 function ping() { if (!document.hidden) fetch('api/use', {method: 'POST'}).catch(() => {}); }
 setInterval(ping, 45000);
 document.addEventListener('visibilitychange', () => {
@@ -1143,7 +1182,7 @@ document.addEventListener('visibilitychange', () => {
   if (S && !busy()) act('check', {backup: !!(ui.local && ui.local.closeWhenOn)}, true);
 });
 // Hidden: another app came in front (siboot knows then that the app it opened did).
-const hidden = () => { try { navigator.sendBeacon('api/hidden'); } catch (e) { /* no beacon */ } };
+const hidden = () => tell('api/hidden');
 document.addEventListener('visibilitychange', () => { if (document.hidden) hidden(); });
 window.addEventListener('pagehide', hidden);
 window.addEventListener('pageshow', () => repaint());
@@ -1234,7 +1273,7 @@ function pipDraw() {
   glow.addColorStop(0, `rgba(${shades.accent},.18)`); glow.addColorStop(1, `rgba(${shades.accent},0)`);
   c.fillStyle = glow; c.fillRect(0, 0, W, H);
   if (pipLogo.complete && pipLogo.naturalWidth) c.drawImage(pipLogo, 24, 20, 44, 44);
-  c.fillStyle = '#f3f6fb'; c.textAlign = 'left'; c.textBaseline = 'middle';
+  c.fillStyle = '#f3f6fb'; c.textAlign = 'left'; c.textBaseline = 'middle'; c.direction = 'ltr';
   c.font = `700 28px ${PIP_FONT}`; c.fillText('siboot', 78, 43);
   c.textAlign = 'center';
   const rows = [];
@@ -1245,7 +1284,11 @@ function pipDraw() {
   }
   const top = 76;
   let y = top + (H - top - 20 - rows.reduce((sum, [, px]) => sum + px * 1.25, 0)) / 2;
-  for (const [r, px, colour, font] of rows) { c.font = font; c.fillStyle = colour; c.fillText(r, W / 2, y + px * .62); y += px * 1.25; }
+  for (const [r, px, colour, font] of rows) {
+    c.font = font; c.fillStyle = colour;
+    c.direction = /[\u0600-\u06ff]/.test(r) ? 'rtl' : 'ltr';       // the code always from the left: “482 915”, never “915 482”
+    c.fillText(r, W / 2, y + px * .62); y += px * 1.25;
+  }
   c.fillStyle = (Date.now() / 500 | 0) % 2 ? '#050b18' : '#050b19'; c.fillRect(W - 1, H - 1, 1, 1);   // a new frame each time
 }
 let pipTick = 0;
@@ -1312,10 +1355,10 @@ const offerPip = () => !!pipWanted && !inPip() && (pipSeen || Date.now() - pipSi
 
 // ------------------------------------------------------------------ sounds
 
-/** SideInstaller's sound effects, which siboot plays (sounds.py): iOS mutes them in Silent Mode. */
+/** SideInstaller's sound effects, which siboot plays (sounds.py). Silent Mode mutes them, unless Settings has it otherwise. */
 function sound(name) {
   if (!S || !S.settings.sounds || document.hidden) return;
-  try { navigator.sendBeacon('api/sound?' + name); } catch (e) { /* no beacon */ }
+  tell('api/sound?' + name);
 }
 document.addEventListener('click', e => {
   // A label's tap comes again as its field's, which says what it did (`change`).
@@ -1323,7 +1366,10 @@ document.addEventListener('click', e => {
   if (!el || el.disabled) return;
   sound(el.dataset.sound || (el.matches('.btn.primary') ? 'press' : el.matches('.btn') ? 'tap' : el.matches('.x') ? 'dismiss' : 'tick'));
 }, true);
-document.addEventListener('change', e => { if (e.target.type === 'checkbox') sound(e.target.checked ? 'rise' : 'fall'); }, true);
+document.addEventListener('change', e => {
+  // A sounds' switch turned on is heard once siboot has it (Settings › Sounds).
+  if (e.target.type === 'checkbox' && !(e.target.checked && e.target.closest('[data-k^="sounds"]'))) sound(e.target.checked ? 'rise' : 'fall');
+}, true);
 
 /** What siboot has to say since the last poll, once: something wrong before something done, before what waits for you. */
 function soundOf(old, next) {
@@ -1363,10 +1409,12 @@ function track(old, next) {
 function toolShown(tool) {
   const r = ui.route;
   if (ui.settings && tool === 'report') return ui.page === 'report';
-  if (ui.settings) return tool === 'portal' ? ui.page.startsWith('portal') : !ui.page && (tool === 'settings' || tool === 'about');
+  if (ui.settings) return tool === 'portal' ? ui.page.startsWith('portal') : !ui.page && ['settings', 'about', 'proxy'].includes(tool);
   if (tool === 'about') return r === 'about' || (r === 'install' && !!S.update);
-  if (tool === 'install') return r === 'install' || r.startsWith('tools/sources');
-  if (tool === 'apps') return r === 'myapps' || r === 'tools/apps';
+  if (tool === 'install') return r === 'install' || r.startsWith('sources');
+  if (tool === 'sources') return r === 'sources';
+  if (tool === 'apps') return r === 'myapps' || r === 'tools/apps' || r.startsWith('sources');
+  if (tool === 'entitlements') return r === 'tools/entitlements' || r === 'install/customize';
   if (tool === 'customize') return r === 'install/customize';
   return r === 'tools/' + tool;
 }
@@ -1391,11 +1439,12 @@ const SETTINGS = /^settings(\/(anisette|report|portal(\/(app_ids(\/\w+)?|profile
 function readHash() {
   let r = decodeURIComponent(location.hash.slice(1)) || 'install';
   if (r === 'certs') r = 'tools/certs';
+  r = r.replace(/^tools\/(?=sources)/, '');         // where Sources was up to 2.6.1
   ui.settings = SETTINGS.test(r);
   ui.page = ui.settings ? r.slice('settings/'.length) : '';
   if (ui.settings) return;
-  const ok = ['install', 'install/customize', 'myapps', 'tools', 'about', 'about/notes'].includes(r) || TOOLS.some(t => r === 'tools/' + t.id)
-             || r.startsWith('tools/sources/');
+  const ok = ['install', 'install/customize', 'myapps', 'tools', 'sources', 'about', 'about/notes'].includes(r) ||
+             TOOLS.some(t => r === 'tools/' + t.id) || r.startsWith('sources/');
   ui.route = ok ? r : 'install';
   ui.picker = false;
 }
@@ -1437,6 +1486,7 @@ function skeleton(names, dir) {
 }
 
 function render() {
+  followLink();
   paint();
   drawTabbar();
   drawOverlay();
@@ -1461,7 +1511,7 @@ function render() {
   }
   if (entering || ui.reach !== S.device.reach) autoload(r);
   // A source that couldn't be fetched is fetched again as Sources opens.
-  if (entering && r === 'tools/sources' && !S.refreshing && S.sources.some(s => s.error)) act('sources_refresh', null, true);
+  if (entering && r === 'sources' && !S.refreshing && S.sources.some(s => s.error)) act('sources_refresh', null, true);
   if (entering && r === 'tools/side') side('look', null, true).then(j => { ui.side.net = j; render(); });
   const J = JSON.stringify;
   const jobs = [];
@@ -1470,26 +1520,27 @@ function render() {
     fill('top', 'top', topBar);
     fill('header', J([S.device, S.self_pair]), installHeader);
     fill('update', J([S.update, S.update && taskFor('about'), S.update && busy()]), updateBanner);
-    fill('app', J([S.choice, S.builds, S.custom, S.customized, S.run.running, taskFor('install'), ui.picker, ui.upload, busy()]), appCard);
+    fill('app', J([S.choice, S.builds, S.custom, S.customized, S.run.running, taskFor('install'), ui.picker, ui.upload, busy(), hasLiveContainer()]), appCard);
     fill('req', J([S.device, S.self_pair, S.run.running, busy(), ui.importing]), requirement);
     fill('surface', J([S.run, S.choice, S.custom, busy(), !!ui.upload, S.builds, ui.runPopup, signedWith()]), surface);
     fill('advanced', J([ui.advanced, S.choice, S.customized, S.versions, S.builds, S.run.running]), advanced);
     fill('footer', 'footer', () => h('p', {class: 'footer'}, 'an app by Frizzle'));
   } else if (r === 'install/customize') {
     loadCustom();
-    const c = ui.custom, from = ui.side.customizes;
-    fill('top', 'back' + !!from, () => from ? topBar('Side by Side', 'tools/side') : topBar('Install', 'install'));
+    const c = ui.custom, from = TOOLS.find(t => ui.customizes === 'tools/' + t.id);
+    fill('top', 'back' + (from && from.id), () => from ? topBar(from.title, 'tools/' + from.id) : topBar('Install', 'install'));
     fill('header', J([c.of, c.n]), customizeHeader);
     fill('body', J([c.of, c.n, ui.open, ui.tweak, ui.importing, S.run.running, taskFor('customize'), S.account.team, signedWith(),
-                    busy()]), customizeBody);
+                    S.app_ids, S.account.free, taskFor('entitlements'), busy()]), customizeBody);
   } else if (r === 'myapps') {
     fill('top', 'top', topBar);
     fill('header', J(myApps()), myAppsHeader);
-    fill('body', J([S.task, S.run.running, S.device.paired, S.apps, S.installed.length, S.catalog.length]), myAppsBody);
+    fill('body', J([S.task, S.run.running, S.device.paired, S.apps, S.installed.length, S.catalog.length, S.updates, S.tvs]),
+         () => [myAppsBody(), tvRows()]);
   } else if (r === 'tools') {
     fill('top', 'top', topBar);
     fill('title', 'title', () => h('h1', {class: 'page-title'}, 'Tools'));
-    fill('grid', J([S.updates.length]), toolGrid);
+    fill('grid', 'grid', toolGrid);
   } else if (r === 'about') {
     fill('top', 'top', topBar);
     fill('header', 'header', () => brand('SibootLogo', 'siboot', null, 'SideInstaller, from a terminal'));
@@ -1510,18 +1561,27 @@ function render() {
     fill('header', 'side', () => brand('SideBySideLogo', 'Side by Side', null, 'Set up someone else’s iPhone'));
     fill('body', J([S.side, S.custom, S.customized, S.account.email, taskFor('side'), taskFor('install'), busy(), ui.upload,
                     ui.side.picker, ui.side.net]), sideBody);
-  } else if (r.startsWith('tools/sources/')) {
-    const key = r.slice('tools/sources/'.length);
-    fill('top', 'back', () => topBar('Sources', 'tools/sources'));
+  } else if (r === 'tools/appletv') {
+    fill('top', 'back', () => topBar('Tools', 'tools'));
+    fill('header', J(S.tvs.some(t => t.apps.length)), () => brand('AppleTVLogo', 'Apple TV',
+      S.tvs.some(t => t.apps.length) && refreshShortcut('siboot refresh tv'), 'Apps on an Apple TV near you'));
+    fill('body', J([S.tvs, S.custom, S.customized, S.catalog.length, taskFor('appletv'), taskFor('install'), busy(), ui.upload]), tvBody);
+  } else if (r === 'sources') {
+    fill('top', 'top', topBar);
+    fill('header', 'header', () => brand('SourcesLogo', 'Sources'));
+    fill('body', J([S.sources, S.suggested, S.catalog, S.on_iphone, S.updates, S.news, ui.allNews, S.refreshing, S.task, busy()]), sourcesBody);
+  } else if (r.startsWith('sources/')) {
+    const key = r.slice('sources/'.length);
+    fill('top', 'back', () => topBar('Sources', 'sources'));
     fill('header', J([key, S.catalog.some(a => a.key === key)]), () => sourceAppHeader(key));
     loadHistory(key);
-    fill('body', J([key, S.catalog, S.on_iphone, S.task, busy(), ui.history]), () => sourceAppBody(key));
+    fill('body', J([key, S.catalog, S.on_iphone, S.updates, S.task, busy(), ui.history, hasLiveContainer()]), () => sourceAppBody(key));
   } else {
     const tool = TOOLS.find(t => r === 'tools/' + t.id);
     fill('top', 'back', () => topBar('Tools', 'tools'));
     fill('header', tool.id, () => brand(tool.art, tool.title));
-    fill('body', J([S.task, S.run.running, S.device, S.account, S[dataOf(tool.id)], S.unused, S.installed, S.sources,
-                    S.suggested, S.catalog, S.on_iphone, S.updates, S.refreshing, ui.appId, [...ui.caps], S.lc_apps, S.jit_on, ui.search]),
+    fill('body', J([S.task, S.run.running, S.device, S.account, S[dataOf(tool.id)], S.unused, S.installed, ui.appId,
+                    [...ui.caps], S.lc_apps, S.jit_on, ui.search]),
          TOOL_BODIES[tool.id]);
   }
   const dirty = jobs.filter(([el, sig]) => el._sig !== sig);
@@ -1534,8 +1594,7 @@ function render() {
   drawSheet();
 }
 
-const dataOf = id => ({apps: 'apps', certs: 'certs', pairing: 'targets', jit: 'jit_apps', entitlements: 'app_ids',
-                       sources: 'catalog'})[id];
+const dataOf = id => ({apps: 'apps', certs: 'certs', pairing: 'targets', jit: 'jit_apps', entitlements: 'app_ids'})[id];
 
 /** A tool's list is read when its page opens, once, when that needs no question: this iPhone's while it's in reach
  *  (SideInstaller's readsDeviceQuietly), else as soon as it is. */
@@ -1562,13 +1621,14 @@ function topBar(backLabel, backRoute) {
 // ---------------------------------------------------------------- tab bar
 
 const TABS = [['install', 'Install', 'install'], ['myapps', 'My apps', 'apps'], ['tools', 'Tools', 'tools'],
-              ['about', 'About', 'about']];
+              ['sources', 'Sources', 'layers'], ['about', 'About', 'about']];
 function drawTabbar() {
   const bar = document.getElementById('tabbar');
   if (!bar.firstChild) {
     bar.setAttribute('aria-label', tr('Tabs'));
     bar.replaceChildren(...TABS.map(([id, label, ic]) => h('button', {type: 'button', 'data-tab': id, onclick: () => go(id)},
-      icon(ic), h('span', null, label))));
+      icon(ic), h('span', {class: 'label'}, label), id === 'sources' && h('span', {class: 'count'}))));
+    fitTabs();
   }
   const tab = ui.route.split('/')[0];
   for (const b of bar.children) {
@@ -1576,7 +1636,21 @@ function drawTabbar() {
     b.classList.toggle('on', on);
     if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   }
+  // How many apps have an update; none shows nothing.
+  const n = S ? S.updates.length : 0, count = bar.querySelector('.count');
+  count.hidden = !n;
+  count.textContent = n;
+  count.setAttribute('aria-label', tr(n + ' updates'));
 }
+
+/** A label too long for its tab gets smaller, as iOS does it, and is cut short below 8 px. */
+function fitTabs() {
+  for (const el of document.getElementById('tabbar').querySelectorAll('.label')) {
+    el.style.fontSize = '';
+    for (let px = 9.5; px >= 8 && el.scrollWidth > el.parentNode.clientWidth - 5; px -= .5) el.style.fontSize = px + 'px';
+  }
+}
+window.addEventListener('resize', fitTabs);
 
 // ------------------------------------------------------------- Install tab
 
@@ -1637,8 +1711,8 @@ function appCard() {
 /** Leads to what's changed in the app before it's signed, and says what is. */
 const customizeRow = (key, name) => h('div', {class: 'rows', 'data-k': 'customize'},
   pageRow('Customize ' + name, null, () => {
-    // Side by Side's own IPA is the Install tab's, where it's customized.
-    ui.side.customizes = ui.route === 'tools/side';
+    // Side by Side's own IPA, and Apple TV's, is the Install tab's, where it's customized.
+    ui.customizes = ui.route;
     if (S.choice.build !== key) choose(key, S.choice.channel);
     go('install/customize');
   }, {key: 'customize', icon: 'sliders',
@@ -1656,8 +1730,16 @@ function importControl() {
     c && h('div', {class: 'field', 'data-k': 'picked'}, icon('file', 'accent'), h('div', {class: 'grow text'},
       h('div', {class: 'strong ellipsis'}, raw(c.name + (c.version ? ' ' + c.version : ''))),
       h('div', {class: 'meta ellipsis'}, [c.bundle_id, fmtSize(c.size)].filter(Boolean).join(' · ')),
+      c.tv && h('div', {class: 'meta'}, 'An Apple TV app'),
       c.recognized && h('div', {class: 'meta'}, 'Set up as ' + buildOf(c.recognized).name))),
-    c && customizeRow('custom', c.name),
+    c && (c.tv || ui.route !== 'tools/appletv') && customizeRow('custom', c.name),
+    c && !c.tv && !S.run.running && hasLiveContainer() && h('div', {class: 'rows', 'data-k': 'lc'}, pageRow('Install in LiveContainer', null, () => {
+      const go = () => act('into_livecontainer');
+      if (busy()) return toast('siboot is busy.', true);
+      if (!S.customized.custom) return go();
+      localPopup({icon: 'layers', title: 'Install in LiveContainer?', ok: 'Install', onok: go,
+        message: 'LiveContainer gets the IPA as it is, without what you changed in Customize.'});
+    }, {icon: 'layers', note: LC_NOTE})),
     h('label', {class: 'field pick', 'data-k': 'choose'}, file, icon(c ? 'refresh' : 'file', 'muted'),
       h('span', {class: 'grow'}, up ? 'Sending ' + up.name : c ? 'Choose another IPA' : 'Choose an IPA'),
       up && h('span', {class: 'meta'}, up.pct + '%')),
@@ -1771,6 +1853,9 @@ function progressCard(r) {
 function installButton() {
   const c = S.choice, b = buildOf(c.build);
   const custom = b.key === 'custom';
+  if (custom && S.custom && S.custom.tv) {
+    return primary('Install on Apple TV', () => go('tools/appletv'), {icon: 'install', disabled: !!ui.upload});
+  }
   const name = custom ? (S.custom ? S.custom.name : 'an IPA') : b.short;
   const again = S.run.done && S.run.build === b.key && !c.version;
   const label = again ? 'Reinstall' : 'Install ' + name + (c.version ? ' ' + c.version.version : '');
@@ -1878,21 +1963,30 @@ function customizeBody() {
     return [taskBox('customize'), card(meta('siboot downloads ' + b.name + ' first, to see what’s in it. The install then uses that copy.'),
       h('div', {class: 'btns'}, primary('Download ' + b.name, () => act('customize_get', {app: c.key}), {icon: 'install', disabled: busy()})))];
   }
-  const own = d.contents, now = d.choices, name = now.name || own.name;
+  const own = d.contents, now = d.choices, name = own.copies.length && now.copy || now.name || own.name;
+  // How it's signed is for this iPhone, with an Apple ID, as an Apple TV's always is: not for a certificate, nor for
+  // Side by Side's iPhone.
+  const signs = own.tv || !signedWith() && ui.customizes !== 'tools/side', copy = signs && now.copy;
   return [
     off && card(meta('An install is running. Changes can be made once it ends.')),
     card(sectionTitle('sliders', 'The app'),
-      h('div', {class: 'btns'},
+      !own.tv && !copy && h('div', {class: 'btns'},
         fileButton('Choose an icon', file => readFile(file, data => customIcon('data:' + (file.type || 'image/png') + ';base64,' + data)),
                    {disabled: off, accept: 'image/*'}),
         own.icons.length > 0 && secondary('Alternate icons', customAlternates, {disabled: off}),
         d.icon && secondary('Use its own icon', () => customSend('customize_icon', {pictures: {}}), {disabled: off})),
-      h('div', {class: 'rows'}, customValue('Name', 'name', own.name, '', {autocapitalize: 'words'}),
-        customValue('Identifier', 'bundle_id', own.bundle_id, signedWith()
+      // A copy's own are what tell it from LiveContainer.
+      h('div', {class: 'rows'}, copy ? kv('Name', raw(copy)) : customValue('Name', 'name', own.name, '', {autocapitalize: 'words'}),
+        copy ? kv('Identifier', raw('com.kdt.' + copy)) : customValue('Identifier', 'bundle_id', own.bundle_id, signedWith()
           ? 'A new identifier installs a separate copy of the app, with its own data.'
           : 'Signing adds your team ID to the end' + (S.account.team ? ' (.' + S.account.team + ')' : '') + '. A new identifier ' +
             'installs a separate copy of the app, with its own data, and takes one of your Apple ID’s App IDs.'),
-        customValue('Version', 'version', own.version, ''))),
+        customValue('Version', 'version', own.version, ''),
+        signs && own.copies.length > 0 && customPick('Install as', 'copy', [['', 'LiveContainer'], ...own.copies.map(c => [c, c])], off),
+        signs && own.watch && customSwitch('Install on Apple Watch', now.watch, off, on => customSet({watch: on}),
+          'Its Apple Watch app goes to the Watch paired with this iPhone, and needs App IDs of its own.')),
+      signs && own.copies.length > 0 && meta('LiveContainer2 and 3 open the apps you convert to shared apps in LiveContainer, so two of ' +
+        'those can be open at once. Install LiveContainer itself first. Each copy counts as one of the three apps a free Apple ID allows.')),
     customTweaks(d, off),
     customFold('contents', 'apps', 'Frameworks and extensions', kept(own.frameworks.length + own.plugins.length, now.removed.length),
       () => own.frameworks.length + own.plugins.length ? [
@@ -1900,12 +1994,13 @@ function customizeBody() {
         own.plugins.length > 0 && [h('div', {class: 'subhead'}, 'Extensions'), customKeep('removed', own.plugins, off)],
         meta('Turn one off to leave it out of the app. Widgets, share sheets and other extensions can go without harm; an app ' +
              'won’t open without a framework it needs.')] : meta('This app has no frameworks or extensions.')),
+    signs && customAppId(d, name, off),
     customFold('dylibs', 'link', 'Libraries it loads', kept(own.dylibs.length, now.removed_dylibs.length), () => [
       own.dylibs.length > 0 ? customKeep('removed_dylibs', own.dylibs.map(path => ({path})), off) : meta('The app loads nothing of its own.'),
       own.dylibs.length > 0 && meta('Turn one off and the app stops loading it: that’s how to take out a tweak injected into it. ' +
                                     'Turning off one the app needs keeps it from opening.'),
       own.system > 0 && meta(own.system === 1 ? '1 system library isn’t shown.' : own.system + ' system libraries aren’t shown.')]),
-    customFold('entitlements', 'seal', 'Entitlements', now.entitlements ? 'From a file' : 'None', () => [
+    customFold('entitlements', 'seal', 'Entitlements', now.entitlements ? 'From a file' : NONE, () => [
       now.entitlements && h('div', {class: 'rows'}, h('div', {class: 'row', 'data-k': 'file'}, h('div', {class: 'grow strong break'}, raw(now.entitlements)),
         secondary('Remove', () => customSend('customize_entitlements', {name: '', data: ''}), {small: true, danger: true, disabled: off})),
         d.entitlements.map(([k, v]) => h('div', {class: 'row', 'data-k': k}, h('div', {class: 'grow text'}, h('div', {class: 'break'}, raw(k)),
@@ -1914,7 +2009,8 @@ function customizeBody() {
       meta('They’re signed in on top of the ones your provisioning profile gives, replacing any with the same name. The App ID and ' +
            'team always come from the profile. One the profile doesn’t allow stops the app installing, and a free Apple ID allows few.')]),
     customFold('properties', 'gear', 'Properties', '', () => customProperties(own, now, off)),
-    primary('Install ' + name, () => { go('install'); act('install'); }, {icon: 'install', disabled: busy() || !!ui.tweak}),
+    own.tv ? primary('Install on Apple TV', () => go('tools/appletv'), {icon: 'install', disabled: !!ui.tweak})
+           : primary('Install ' + name, () => { go('install'); act('install'); }, {icon: 'install', disabled: busy() || !!ui.tweak}),
     S.customized[c.key] && secondary('Reset', () => localPopup({title: 'Undo every change?', ok: 'Reset', danger: true,
       message: 'The tweaks and files picked for it go too.', onok: () => customSend('customize_reset')}),
       {danger: true, disabled: off}),
@@ -1930,6 +2026,35 @@ function customFold(id, ic, title, said, body) {
   return h('section', {class: 'card', 'data-k': id}, h('button', {class: 'section-toggle', type: 'button', 'aria-expanded': String(open),
     onclick: () => { ui.open[id] = !open; render(); }}, h('div', {class: 'grow'}, sectionTitle(ic, title)),
     said && h('span', {class: 'meta said'}, said), icon('chevron', 'chev muted')), open && body());
+}
+
+/** Which App ID it's signed with: its own, or the one of an app that's gone from this iPhone; and one for each extension. */
+function customAppId(d, name, off) {
+  const own = d.contents, now = d.choices, ids = S.app_ids;
+  const extensions = now.copy ? 0 : own.plugins.filter(x => !now.removed.includes(x.path)).length;
+  const picks = !own.renews && !now.copy && S.account.free !== false;
+  if (!picks && !extensions) return null;
+  const free = (ids || []).filter(a => a.user === '' || a.identifier === now.app_id);
+  // Which are free is only known with this iPhone connected as they were read.
+  const known = ids && ids.every(a => a.user != null || a.identifier.includes('*'));
+  const choice = (id, title, note) => h('button', {class: 'row choice' + (now.app_id === id ? ' on' : ''), type: 'button', role: 'radio',
+    'aria-checked': String(now.app_id === id), 'data-k': id || 'own', disabled: off, onclick: () => { if (now.app_id !== id) customSet({app_id: id}); }},
+    h('div', {class: 'grow text'}, h('div', {class: 'break'}, title), note && h('div', {class: 'meta break'}, note)), now.app_id === id && icon('check', 'accent'));
+  const said = now.app_id && picks ? 'Another app’s' : now.own_ids && extensions ? 'One for each extension' : 'Its own';
+  return customFold('app_id', 'apps', 'App ID', said, () => [
+    picks && [
+      h('div', {class: 'rows', role: 'radiogroup', 'aria-label': 'App ID'},
+        choice('', 'Its own', (now.bundle_id || own.bundle_id) + (S.account.team ? '.' + S.account.team : '')),
+        free.map(a => choice(a.identifier, raw(a.name), [a.identifier, a.expires && ' · ', a.expires && expiry(a.expires).text])),
+        now.app_id && !free.some(a => a.identifier === now.app_id) && choice(now.app_id, raw(now.app_id))),
+      taskBox('entitlements'),
+      known ? !free.length && meta('None is free: an app uses each of your App IDs.')
+            : h('div', {class: 'btns'}, secondary('See which are free', () => act('app_ids', {here: true}), {disabled: off || busy()})),
+      meta('A free Apple ID gets 10 App IDs a week. One whose app is gone can be used again: ' + name + ' is then ' +
+           'installed under its identifier, and siboot remembers which app it really is.')],
+    extensions > 0 && h('div', {class: 'rows', 'data-k': 'own_ids'}, customSwitch('An App ID for each extension', now.own_ids, off,
+      on => customSet({own_ids: on}), extensions === 1 ? 'An App ID for its extension takes one more of yours. Only for an app that’s refused without it.'
+        : 'An App ID for each extension takes ' + extensions + ' more of yours. Only for an app that’s refused without them.'))]);
 }
 
 const customSwitch = (label, on, off, change, note) => h('label', {class: 'row', 'data-k': label}, h('div', {class: 'grow text'},
@@ -2038,11 +2163,12 @@ function customEntitlements(file) {
 
 function customProperties(own, now, off) {
   const flip = (label, field, note) => customSwitch(label, now[field], off, on => customSet({[field]: on}), note);
+  const look = customPick('Appearance', 'appearance', [['', 'Default'], ['Light', 'Light'], ['Dark', 'Dark']], off), os = own.tv ? 'tvOS' : 'iOS';
+  const least = customPick('Minimum ' + os, 'minimum_os', [['', 'Default' + (own.minimum_os ? ' (' + own.minimum_os + ')' : '')]].concat(
+    ['18.0', '17.0', '16.0', '15.0', '14.0'].map(v => [v, os + ' ' + v])), off);
+  if (own.tv) return h('div', {class: 'rows'}, look, least);
   return [
-    h('div', {class: 'rows'},
-      customPick('Appearance', 'appearance', [['', 'Default'], ['Light', 'Light'], ['Dark', 'Dark']], off),
-      customPick('Minimum iOS', 'minimum_os', [['', 'Default' + (own.minimum_os ? ' (' + own.minimum_os + ')' : '')]].concat(
-        ['18.0', '17.0', '16.0', '15.0', '14.0'].map(v => [v, 'iOS ' + v])), off),
+    h('div', {class: 'rows'}, look, least,
       customPick('Liquid Glass', 'liquid_glass', [['', 'Default'], ['off', 'Off'], ['on', 'On']], off)),
     meta('Liquid Glass off keeps the look from before iOS 26. On makes the app report the iOS 26 SDK, so iOS draws it with Liquid ' +
          'Glass; not every app copes.'),
@@ -2070,20 +2196,20 @@ function myAppsHeader() {
   return brand('AppsLogo', 'My apps', dot && [dot, refreshShortcut()]);
 }
 
-/** Under the count: how to have Shortcuts run siboot refresh on a schedule. */
-function refreshShortcut() {
+/** Under the count: how to have Shortcuts run siboot refresh, or an Apple TV's, on a schedule. */
+function refreshShortcut(command = 'siboot refresh') {
   return h('p', {class: 'note'}, mix('Shortcuts can %@',
-    h('button', {class: 'linkish', type: 'button', onclick: shortcutLocal}, 'refresh them every day')));
+    h('button', {class: 'linkish', type: 'button', onclick: () => shortcutLocal(command)}, 'refresh them every day')));
 }
 
 /** The shortcut, step by step. Execute Command stops after 10 seconds unless it opens a-Shell, which is too short
  *  for a refresh; Execute Long Command, new in iOS 27, waits for it. */
-function shortcutLocal() {
-  const command = 'siboot refresh', b = text => h('b', null, text);
+function shortcutLocal(command) {
+  const b = text => h('b', null, text), here = command === 'siboot refresh';
   const long = !S.this_ios || parseInt(S.this_ios, 10) >= 27;
   localPopup({build: () => popup({icon: 'refresh', title: 'Refresh every day', body: [
     h('p', {class: 'msg'}, 'Make this shortcut once, in the Shortcuts app.'),
-    steps([!S.device.direct && mix('Add %@: Connect to Loopback.', b('Set VPN')),
+    steps([here && !S.device.direct && mix('Add %@: Connect to Loopback.', b('Set VPN')),
            long ? mix('Add %@’s %@, and paste %@.', raw(APP()), b('Execute Long Command'), b(raw(command)))
                 : mix('Add %@’s %@, paste %@, and set %@ to yes.', raw(APP()), b('Execute Command'), b(raw(command)),
                       b('Open the app to execute the commands?')),
@@ -2101,6 +2227,29 @@ function myAppIcon(a) {
   const c = a.original_id && S.catalog.find(x => x.bundle_id === a.original_id);
   return remoteIcon(c && c.icon);
 }
+
+/** An app siboot installed, with how long it has left: `open` on a tap, `refresh` from its button. */
+function appRow(a, open, refresh) {
+  const e = expiry(a.expires);
+  return h('div', {class: 'row choice', role: 'button', 'data-k': a.bundle_id, onclick: open}, myAppIcon(a),
+    h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, raw(a.name)),
+      h('div', {class: 'meta'}, a.version && a.version + ' · ', h('span', {class: e.tone}, e.text))),
+    secondary('Refresh', ev => { ev.stopPropagation(); refresh(); }, {small: true, disabled: busy()}));
+}
+
+/** The updates `list` has: an app siboot installed is updated in one tap, any other gotten like a source's app. */
+function updatesCard(list, big) {
+  const row = u => h('div', {class: 'row', 'data-k': u.bundle_id},
+    h('div', {class: 'grow text'}, h('div', {class: 'strong'}, raw(u.name)),
+      h('div', {class: 'meta'}, u.have ? u.have + (RTL ? ' ← ' : ' → ') + u.version : 'Version ' + u.version)),
+    u.mine ? secondary('Update', () => act('update_apps', {bundle_id: u.bundle_id}), {small: true, disabled: busy()})
+           : secondary('Get', () => act('source_get', {key: u.key, url: u.url}), {small: true, disabled: busy()}));
+  return list.length > 0 && card(sectionTitle('refresh', 'Updates'), h('div', {class: 'rows'}, list.map(row)),
+    list.filter(u => u.mine).length > 1 && h('div', {class: 'btns'},
+      button('Update all', () => act('update_apps'), {primary: big, icon: 'install', disabled: busy()})));
+}
+/** The update siboot can put in the place of an app it installed. */
+const updateOf = id => S.updates.find(u => u.mine && u.bundle_id === id);
 
 function myAppsBody() {
   const mine = myApps();
@@ -2122,15 +2271,10 @@ function myAppsBody() {
       h('div', {class: 'btns'}, secondary('Go to Install', () => go('install'), {icon: 'install'}),
         secondary('Reload', () => act('apps'), {disabled: busy()})))];
   }
-  const row = a => {
-    const e = expiry(a.expires);
-    return h('div', {class: 'row', 'data-k': a.bundle_id}, myAppIcon(a),
-      h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, raw(a.name)),
-        h('div', {class: 'meta'}, a.version && a.version + ' · ', h('span', {class: e.tone}, e.text))),
-      secondary('Refresh', () => act('refresh', {bundle_id: a.bundle_id}), {small: true, disabled: busy()}));
-  };
+  const row = a => appRow(a, () => appPopup(a.bundle_id), () => act('refresh', {bundle_id: a.bundle_id}));
   return [
     taskBox('apps'),
+    updatesCard(S.updates.filter(u => u.mine)),
     card(h('div', {class: 'btns'},
         primary(mine.length > 1 ? 'Refresh all' : 'Refresh', () => act('refresh'), {icon: 'refresh', disabled: busy()}),
         secondary('Reload', () => act('apps'), {disabled: busy()})),
@@ -2143,8 +2287,7 @@ function myAppsBody() {
 
 function toolGrid() {
   return h('div', {class: 'grid'}, TOOLS.map((t, i) => h('button', {class: 'tool-tile', type: 'button', style: '--t:' + i,
-    onclick: () => go('tools/' + t.id)}, h('img', {src: logo(t.art), alt: ''}), h('span', null, t.title),
-    t.id === 'sources' && S.updates.length > 0 && h('span', {class: 'count', 'aria-label': S.updates.length + ' updates'}, S.updates.length))));
+    onclick: () => go('tools/' + t.id)}, h('img', {src: logo(t.art), alt: ''}), h('span', null, t.title))));
 }
 
 /** A tool's task: its progress while it runs, then what came of it. */
@@ -2153,7 +2296,7 @@ function taskBox(tool) {
   if (!t || (!t.running && !t.error && !t.result)) return null;
   const dismiss = () => { S.task = null; render(); act('dismiss'); };
   if (t.running) {
-    const stoppable = ['pairing', 'jit', 'location', 'install', 'about', 'signing'].includes(tool);
+    const stoppable = t.stops || ['pairing', 'jit', 'location', 'install', 'about', 'signing', 'appletv'].includes(tool);
     return h('div', {class: 'task', 'data-k': 'task'}, h('div', {class: 'line'}, spinner(), h('div', {class: 'grow text'},
       h('div', {class: 'strong'}, t.title), t.status && h('div', {class: 'meta'}, t.status)),
       stoppable && secondary('Cancel', () => act('cancel_task'), {small: true})), t.progress != null && bar(t.progress));
@@ -2202,17 +2345,26 @@ function appPopup(id) {
   localPopup({build: () => {
     const a = (S.apps || []).find(x => x.bundle_id === id), [now, ...older] = a ? a.profiles : [];
     if (!a) return popup({icon: 'apps', title: 'Not on this iPhone any more', actions: [closing('Close', closeLocal)]});
+    const update = updateOf(id), watch = a.watch_until && expiry(a.watch_until), again = args => { closeLocal(); act('refresh', args); };
     return popup({icon: 'apps', title: raw(a.name),
-      body: [h('div', {class: 'rows'}, kv('Identifier', a.bundle_id), kv('App ID', a.app_id), kv('Version', a.version)),
+      body: [h('div', {class: 'rows'}, kv('Identifier', a.bundle_id), kv('App ID', a.app_id), kv('Version', a.version),
+          a.reused && kv('Really is', a.original_id), a.copy && kv('Copy of', 'LiveContainer'),
+          watch && kv('Apple Watch', h('span', {class: watch.tone}, watch.text))),
+        a.reused && h('p', {class: 'msg'}, 'It runs under the App ID of an app that’s gone. siboot refreshes and updates it as what it is.'),
         now ? [h('div', {class: 'subhead'}, 'Its profile'), h('div', {class: 'rows'}, profileRows(now))]
             : h('p', {class: 'msg'}, 'The iPhone has no profile for this app, so it may not open any more. Install it again to fix that.'),
         older.map(p => [h('div', {class: 'subhead'}, 'An older profile'), h('div', {class: 'rows', 'data-k': p.uuid}, profileRows(p))])],
-      actions: [a.refreshable && primary('Refresh', () => { closeLocal(); act('refresh', {bundle_id: id}); }, {icon: 'refresh', disabled: busy()}),
-        secondary('Delete', () => localPopup({title: 'Delete ' + a.name + '?', ok: 'Delete', danger: true,
-          message: 'Its data is deleted too.', onok: () => act('delete_app', {bundle_id: id})}), {danger: true, disabled: busy()}),
+      actions: [update && primary('Update to ' + update.version, () => { closeLocal(); act('update_apps', {bundle_id: id}); }, {icon: 'install', disabled: busy()}),
+        a.refreshable && button('Refresh', () => again({bundle_id: id}), {primary: !update, icon: 'refresh', disabled: busy()}),
+        a.refreshable && signAgain(a, () => again({bundle_id: id, again: true})), deleteApp(a, () => act('delete_app', {bundle_id: id})),
         closing('Close', closeLocal)]});
   }});
 }
+const signAgain = (a, onok) => secondary('Sign again', () => localPopup({icon: 'seal', title: 'Sign ' + a.name + ' again?', ok: 'Sign again',
+  message: 'Refresh does this by itself when a new profile isn’t enough. Do it when the app doesn’t open any more, or to give it ' +
+           'what you changed on its App ID. Its data stays.', onok}), {disabled: busy()});
+const deleteApp = (a, onok) => secondary('Delete', () => localPopup({title: 'Delete ' + a.name + '?', ok: 'Delete', danger: true,
+  message: 'Its data is deleted too.', onok}), {danger: true, disabled: busy()});
 
 function certsBody() {
   const certs = S.certs;
@@ -2354,23 +2506,34 @@ const JIT_NAMES = {universal: 'Universal', legacy: 'Legacy', geode: 'Geode', mac
 function saveSetting(patch) {
   if (S) S.settings = Object.assign({}, S.settings || {}, patch);
   render();
-  act('settings', {settings: patch});
+  return act('settings', {settings: patch});
 }
 /** The app's JIT script on an iPhone with TXM, as siboot X and iLoader X offer it: Universal, Legacy, Geode and maciOS
  *  answer the app's JIT requests while it runs (an emulator, LiveContainer's apps). Auto: StikDebug's lists, else what
  *  siboot found in the app's code, else Universal. Without TXM every app is attached and let go, so there's no pick.
- *  Kept for the app, `siboot openjit` too. An app inside LiveContainer keeps its own, under "lc:" and its identifier. */
+ *  Kept for the app, `siboot openjit` too. An app inside LiveContainer keeps its own, under "lc:" and its identifier.
+ *  The user's own scripts (.js, scriptsCard) come last. */
 function jitScriptPick(a, key = a.bundle_id) {
   let saved = ((S.settings || {}).jit_scripts || {})[key] || '';
-  if (!JIT_NAMES[saved]) saved = '';
+  if (!JIT_NAMES[saved] && !S.scripts.includes(saved.slice(3))) saved = '';
   const opt = (v, label) => h('option', {value: v, selected: saved === v}, label);
   return h('select', {class: 'pick', 'aria-label': 'JIT script for ' + a.name, onchange: e => {
     const m = Object.assign({}, (S.settings || {}).jit_scripts || {});
     if (e.target.value) m[key] = e.target.value; else delete m[key];
     saveSetting({jit_scripts: m});
-  }}, opt('', 'Auto (' + (JIT_NAMES[a.jit_auto] || 'Universal') + ')'), opt('universal', 'Universal'),
-     opt('legacy', 'Legacy'), opt('geode', 'Geode'), opt('macios', 'maciOS'));
+  }}, a.script ? opt('', 'Auto (LiveContainer’s own)') : opt('', 'Auto (' + (JIT_NAMES[a.jit_auto] || 'Universal') + ')'),
+     opt('universal', 'Universal'), opt('legacy', 'Legacy'), opt('geode', 'Geode'), opt('macios', 'maciOS'),
+     S.scripts.map(name => opt('js:' + name, raw(name))));
 }
+/** JIT scripts of the user's own, as StikDebug takes them (device/jsjit.py). Only an iPhone with TXM runs any. */
+const scriptsCard = () => S.jit_txm && card(sectionTitle('file', 'Your own scripts'),
+  meta('JIT scripts made for StikDebug (.js). Pick one in the menu under an app’s name.'),
+  S.scripts.length > 0 && h('div', {class: 'rows'}, S.scripts.map(name => h('div', {class: 'row', 'data-k': name},
+    h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, raw(name))),
+    secondary('Remove', () => localPopup({title: 'Remove ' + name + '?', message: 'Apps that use it go back to Auto.',
+      ok: 'Remove', danger: true, onok: () => act('remove_script', {name})}), {small: true, danger: true})))),
+  h('div', {class: 'btns'}, fileButton('Import a script', files => readFiles(files, read => act('add_scripts', {files: read})),
+    {multiple: true})));
 /** A long list of apps can be searched, by name or bundle ID (SideInstaller 2.7.0): from this many on. */
 const SEARCHABLE = 8;
 const searchField = (key, list, by = 'name or bundle ID') => list && list.length >= SEARCHABLE && textInput(key, {
@@ -2399,12 +2562,21 @@ function jitBody() {
       searchField('jit', list),
       list && (list.length ? foundRows('jit', list, a => h('div', {class: 'row', 'data-k': a.bundle_id},
           h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, raw(a.name)),
-            S.jit_txm ? jitScriptPick(a) : h('div', {class: 'meta'}, 'Attached, then let go')),
+            S.jit_txm ? jitScriptPick(a) : h('div', {class: 'meta'}, 'Attached, then let go'), homeIcon(a, false)),
           secondary('Enable JIT', () => act('jit', {bundle_id: a.bundle_id, name: a.name}), {small: true, icon: 'bolt', disabled: busy()})))
         : meta('No app here can use JIT. Apps siboot installs can.'))),
     lcJitCard(),
+    scriptsCard(),
   ];
 }
+/** An icon that opens the app with JIT (home.py). Safari takes its profile, and Settings installs it. */
+const homeIcon = (a, lc) => h('button', {class: 'linkish', type: 'button', disabled: busy(), onclick: () => localPopup({build: () =>
+  popup({icon: 'apps', title: 'Add to the Home Screen', body: [
+      h('p', {class: 'msg'}, 'An icon that opens ' + a.name + ' with JIT, through siboot.'),
+      steps(['Safari asks about a profile: tap Allow.', 'In Settings, tap Profile Downloaded, then Install.'])],
+    actions: [primary('Open Safari', () => { closeLocal(); act('home_icon', {bundle_id: a.bundle_id, name: a.name, lc}); }, {icon: 'out'}),
+              closing('Cancel', closeLocal)]})})}, 'Add to the Home Screen');
+
 /** Tools › JIT › In LiveContainer (siboot X 2.9.0): LiveContainer's apps, read in its own Documents (its hidden and
  *  locked ones, and those it shares with LiveContainer2 and 3, left out), each opened with JIT at once: LiveContainer
  *  started with the app as its selected one, no LiveContainer screen in between. `siboot openjit lc` and the
@@ -2418,11 +2590,14 @@ function lcJitCard() {
     list && (list.length ? foundRows('lc', list, a => h('div', {class: 'row', 'data-k': 'lc:' + a.bundle_id},
         h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, raw(a.name)),
           h('div', {class: 'meta break'}, a.bundle_id),
-          S.jit_txm ? jitScriptPick({bundle_id: a.bundle_id, name: a.name, jit_auto: 'universal'}, 'lc:' + a.bundle_id)
-                    : h('div', {class: 'meta'}, 'Attached, then let go')),
+          S.jit_txm ? jitScriptPick({bundle_id: a.bundle_id, name: a.name, script: a.script}, 'lc:' + a.bundle_id)
+                    : h('div', {class: 'meta'}, 'Attached, then let go'), homeIcon(a, true)),
         secondary('Enable JIT', () => act('jit', {lc: true, bundle_id: a.bundle_id, name: a.name}), {small: true, icon: 'bolt', disabled: busy()})))
       : meta('LiveContainer has no app here. Its hidden and locked apps, and those it shares with LiveContainer2 and 3, aren’t listed.')));
 }
+
+/** Which app on this iPhone an App ID is for, as far as siboot knows. */
+const usedBy = a => a.user ? 'Used by ' + a.user : a.user === '' ? 'Free: no app uses it' : '';
 
 function entitlementsBody() {
   const ids = S.app_ids;
@@ -2438,7 +2613,8 @@ function entitlementsBody() {
       h('div', {class: 'btns'}, secondary(ids ? 'Reload' : 'Load App IDs', () => act('app_ids'), {disabled: busy()})),
       ids && (ids.length ? h('div', {class: 'rows'}, ids.map(a => h('button', {class: 'row choice' + (a.id === ui.appId ? ' on' : ''),
           type: 'button', 'data-k': a.id, onclick: () => { ui.appId = a.id; render(); }},
-          h('div', {class: 'grow text'}, h('div', {class: 'strong'}, raw(a.name)), h('div', {class: 'meta ellipsis'}, a.identifier)),
+          h('div', {class: 'grow text'}, h('div', {class: 'strong'}, raw(a.name)), h('div', {class: 'meta ellipsis'}, a.identifier),
+            usedBy(a) && h('div', {class: a.user ? 'meta' : 'meta positive'}, usedBy(a))),
           a.id === ui.appId && icon('check', 'accent'))))
         : meta('No App IDs yet.'))),
     sel && card(sectionTitle('seal', 'Capabilities for ' + sel.name),
@@ -2462,7 +2638,7 @@ function sourcesBody() {
   const appRow = a => {
     const update = S.updates.find(u => u.key === a.key);
     return h('button', {class: 'row choice', type: 'button', 'data-k': a.key,
-      onclick: () => go('tools/sources/' + encodeURIComponent(a.key))},
+      onclick: () => go('sources/' + encodeURIComponent(a.key))},
       remoteIcon(a.icon), h('div', {class: 'grow text'}, h('div', {class: 'strong ellipsis'}, raw(a.name)),
         h('div', {class: 'meta ellipsis'}, raw(a.subtitle || a.developer || (a.versions[0] ? a.versions[0].source : '')))),
       update ? h('span', {class: 'tag warning'}, 'Update')
@@ -2471,19 +2647,20 @@ function sourcesBody() {
   };
   return [
     taskBox('install'),
-    S.updates.length > 0 && card(sectionTitle('refresh', 'Updates'), h('div', {class: 'rows'}, S.updates.map(u => h('div', {class: 'row', 'data-k': u.bundle_id},
-      h('div', {class: 'grow text'}, h('div', {class: 'strong'}, raw(u.name)),
-        h('div', {class: 'meta'}, u.have ? u.have + ' → ' + u.version : 'Version ' + u.version)),
-      secondary('Get', () => act('source_get', {key: u.key, url: u.url}), {small: true, disabled: busy()}))))),
+    taskBox('apps'),
+    taskBox('sources'),
+    updatesCard(S.updates, true),
+    newsCard(),
     card(sectionTitle('list', 'Apps', S.refreshing && spinner()),
       S.catalog.length ? h('div', {class: 'rows'}, S.catalog.map(appRow))
                        : meta(S.refreshing ? 'Loading sources…' : 'No apps yet.')),
     card(sectionTitle('link', 'Sources'),
-      h('div', {class: 'rows'}, S.sources.map(src => h('div', {class: 'row', 'data-k': src.url},
+      h('div', {class: 'rows'}, S.sources.map((src, i) => h('div', {class: 'row choice', role: 'button', 'data-k': src.url, onclick: () => sourcePopup(src.url)},
         h('div', {class: 'grow text'}, h('div', {class: 'strong'}, raw(src.name)), h('div', {class: 'meta break'}, src.url),
-          src.error && h('div', {class: 'meta negative'}, src.error)),
-        secondary('Copy link', () => copyText(src.url), {small: true}),
-        src.url !== BUILT_IN && secondary('Remove', () => act('remove_source', {url: src.url}), {small: true, danger: true})))),
+          src.off ? h('div', {class: 'meta warning'}, 'Off') : src.error && h('div', {class: 'meta negative'}, src.error)),
+        i > 0 && h('button', {class: 'x', type: 'button', 'aria-label': 'Move ' + src.name + ' up',
+                              onclick: e => { e.stopPropagation(); act('move_source', {url: src.url, up: true}); }}, icon('up')),
+        icon('chevron', 'muted')))),
       S.suggested.length > 0 && [h('div', {class: 'subhead'}, 'Suggested'), h('div', {class: 'rows'}, S.suggested.map(src =>
         h('div', {class: 'row', 'data-k': src.url}, h('div', {class: 'grow strong'}, raw(src.name)),
           secondary('Add', () => act('add_source', {url: src.url}), {small: true, icon: 'plus'}))))],
@@ -2491,8 +2668,66 @@ function sourcesBody() {
       h('div', {class: 'linkrow'}, textInput('source', {type: 'url', placeholder: 'https://', value: ui.sourceUrl, inputmode: 'url',
         enterkeyhint: 'done', oninput: e => { ui.sourceUrl = e.target.value; }, onkeydown: e => { if (e.key === 'Enter') addSource(); }}),
         secondary('Add', addSource)),
-      h('div', {class: 'btns'}, secondary('Refresh sources', () => act('sources_refresh'), {icon: 'refresh', disabled: S.refreshing}))),
+      h('div', {class: 'btns'}, secondary('Refresh sources', () => act('sources_refresh'), {icon: 'refresh', disabled: S.refreshing}),
+        secondary('Import', importSources, {icon: 'install', disabled: busy()}), secondary('Export', exportSources, {icon: 'share'}))),
   ];
+}
+
+/** A source: its link, and whether it's read and its news shown. FrizzleM's stays. */
+function sourcePopup(url) {
+  const src = S.sources.find(s => s.url === url), own = url === BUILT_IN;
+  if (!src) return;
+  const flag = (label, key, note) => customSwitch(label, !src[key], false, on => act('set_source', {url, [key]: !on}), note);
+  localPopup({build: () => popup({icon: 'link', title: raw(src.name), body: h('div', {class: 'rows'},
+      h('div', {class: 'row', 'data-k': 'link'}, h('div', {class: 'grow text'}, h('div', {class: 'meta break'}, raw(src.url)))),
+      !src.off && kv('Apps', String(S.catalog.filter(a => a.versions.some(v => v.source === src.name)).length)),
+      !own && flag('Read this source', 'off', 'Turned off, it stays in the list and its apps aren’t shown.'),
+      flag('Show its news', 'quiet')),
+    actions: [secondary('Copy link', () => copyText(src.url), {icon: 'file'}),
+      secondary('Copy a link that adds it', () => copyText(linkTo(src.url)), {icon: 'link'}),
+      !own && secondary('Remove', () => { closeLocal(); act('remove_source', {url}); }, {danger: true}), closing('Close', closeLocal)]})});
+}
+/** Links of sources, pasted or in a file, as siboot and SideInstaller export them. */
+function importSources() {
+  const send = text => { closeLocal(); act('import_sources', {text}); };
+  const box = h('textarea', {class: 'field input', rows: 5, 'data-key': 'links', 'aria-label': 'Source links', placeholder: 'https://',
+                             autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false'});
+  const file = h('label', {class: 'btn pick secondary'}, h('input', {type: 'file', onchange: async e => {
+    const f = e.target.files[0];
+    if (!f) return;
+    if (f.size > 1 << 20) return toast('That’s too big to be a list of links.', true);
+    send(await f.text());
+  }}), icon('file'), h('span', null, 'Choose a file'));
+  localPopup({build: () => popup({icon: 'link', title: 'Import sources', body: [
+      h('p', {class: 'msg'}, 'Paste the links of sources, one under the other, or choose a file with them.'), box],
+    actions: [primary('Add', () => { if (box.value.trim()) send(box.value); else toast('Paste a link first.', true); }), file,
+              closing('Cancel', closeLocal)]})});
+}
+function exportSources() {
+  const text = S.sources.map(s => s.url).join('\n') + '\n';
+  localPopup({build: () => popup({icon: 'share', title: 'Export sources',
+    body: h('p', {class: 'msg'}, 'The links of your sources, one under the other. siboot, SideInstaller and other stores add them.'),
+    actions: [primary('Copy the links', () => { closeLocal(); copyText(text); }, {icon: 'file'}),
+              secondary('Save as a file', () => { closeLocal(); saveFile({name: 'sources.txt', type: 'text/plain', data: btoa(text)}); }),
+              closing('Cancel', closeLocal)]})});
+}
+
+/** What the sources have to say, the newest first: three stories, until the rest is asked for. */
+function newsCard() {
+  const all = S.news, shown = ui.allNews ? all : all.slice(0, 3);
+  return all.length > 0 && card(sectionTitle('antenna', 'News'), h('div', {class: 'rows'}, shown.map(n => {
+    const a = n.app && S.catalog.find(x => x.bundle_id === n.app);
+    return h('button', {class: 'row choice', type: 'button', 'data-k': n.source_url + ' ' + n.id, onclick: () => newsPopup(n, a)}, a && remoteIcon(a.icon),
+      h('div', {class: 'grow text'}, h('div', {class: 'strong break'}, raw(n.title)), h('div', {class: 'meta'}, [fmtDay(n.date), n.source].filter(Boolean).join(' · '))),
+      icon('chevron', 'muted'));
+  })), all.length > shown.length && h('div', {class: 'btns'}, secondary('Show all ' + all.length, () => { ui.allNews = true; render(); })));
+}
+function newsPopup(n, a) {
+  localPopup({build: () => popup({icon: 'antenna', title: raw(n.title), body: [
+      n.image && h('img', {class: 'story', src: n.image, alt: '', referrerpolicy: 'no-referrer', onerror: e => e.target.remove()}),
+      n.caption && h('p', {class: 'desc'}, raw(n.caption)), meta([fmtDay(n.date), n.source].filter(Boolean).join(' · '))],
+    actions: [a && primary('Show ' + a.name, () => { closeLocal(); go('sources/' + encodeURIComponent(a.key)); }),
+              n.url && secondary('Read more', () => openLink(n.url), {icon: 'out'}), closing('Close', closeLocal)]})});
 }
 
 function remoteIcon(url, big) {
@@ -2530,6 +2765,12 @@ function newer(a, b) {
 }
 
 /** Gets a version, asking first when this iPhone has a newer one: a source can lag behind its apps. */
+/** Whether LiveContainer is on this iPhone, as far as siboot knows: an app installed inside it takes no App ID, no
+ *  signature and none of a free Apple ID's 3 apps. */
+const hasLiveContainer = () => !!S.lc_apps || [...(S.apps || []).map(a => a.original_id || a.bundle_id), ...S.installed.map(e => e.original_id)]
+  .some(id => /^com\.kdt\.livecontainer(\.|$)/i.test(id));
+const LC_NOTE = 'It takes no App ID there, and isn’t one of a free Apple ID’s 3 apps.';
+
 function getVersion(a, v) {
   const have = S.on_iphone[a.key], get = () => act('source_get', {key: a.key, url: v.url});
   if (!have || !newer(have, v.version)) return get();
@@ -2553,14 +2794,20 @@ function sourceAppBody(key) {
     secondary('Get', () => getVersion(a, v), {small: true, disabled: busy() || !!v.why}));
   const have = S.on_iphone[key];
   const shots = (a.screenshots || []).filter(u => typeof u === 'string' && u.startsWith('https://'));
+  const update = S.updates.find(u => u.mine && u.key === key);
+  const inside = hasLiveContainer() && a.versions.find(v => !v.why);
   return [
     taskBox('install'),
+    taskBox('apps'),
     have !== undefined && card(h('div', {class: 'dotline'}, h('span', {class: 'dot positive'}),
-      'Installed' + (have ? ': ' + have : ''))),
+      'Installed' + (have ? ': ' + have : '')),
+      update && primary('Update to ' + update.version, () => act('update_apps', {bundle_id: update.bundle_id}), {icon: 'install', disabled: busy()})),
     (a.description || a.subtitle) && card(h('p', {class: 'desc'}, raw(a.description || a.subtitle))),
     shots.length > 0 && h('div', {class: 'shots'}, shots.map(u => h('img', {src: u, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer'}))),
     card(sectionTitle('install', a.versions.length > 1 ? 'Newest versions' : 'Newest version'),
-      a.versions.length ? h('div', {class: 'rows'}, a.versions.map(version(true))) : meta('No versions listed.')),
+      a.versions.length ? h('div', {class: 'rows'}, a.versions.map(version(true))) : meta('No versions listed.'),
+      inside && h('div', {class: 'rows'}, pageRow('Install ' + inside.version + ' in LiveContainer', null,
+        () => { if (busy()) toast('siboot is busy.', true); else act('into_livecontainer', {key, url: inside.url}); }, {key: 'lc', icon: 'layers', note: LC_NOTE}))),
     a.more > 0 && (!older || older.length > 0) && card(sectionTitle('list', 'Version history', !older && spinner()),
       older && h('div', {class: 'rows'}, older.map(version(false)))),
   ];
@@ -2571,7 +2818,10 @@ function sourceAppBody(key) {
 
 /** Roads go in miles where this iPhone's region drives in them. */
 const MILES = /-(US|GB|LR|MM)\b/i.test(navigator.language || '');
-const fmtPlace = at => at[0].toFixed(5) + ', ' + at[1].toFixed(5);
+const fmtPlace = at => {
+  const place = at[0].toFixed(5) + ', ' + at[1].toFixed(5);
+  return RTL ? '\u2066' + place + '\u2069' : place;       // latitude first, in a line from the right too
+};
 const fmtSpeed = (n, miles) => miles ? unit(n, 'mile-per-hour', 'mph') : unit(n, 'kilometer-per-hour', 'km/h');
 const fmtPace = speed => fmtSpeed(speed * (MILES ? 2.236936 : 3.6), MILES);        // from m/s
 function fmtLength(m) {
@@ -2969,7 +3219,7 @@ function plannerCard() {
   const l = S.location, off = planPlays(), planned = l.planned, from = planned ? planned.start : l.from_here && l.at;
   const modes = Object.keys(MODES), t = taskFor('location'), finding = t && t.running && t.title === 'Plan a route';
   const enough = l.stops.length + (from ? 1 : 0) > 1;
-  const stopPopup = (s, i, n) => entryPopup('pin', s.name || 'Stop ' + (i + 1), kv('Stop', `${i + 1} of ${n}`), [
+  const stopPopup = (s, i, n) => entryPopup('pin', s.name || 'Stop ' + (i + 1), kv('Place in the route', `${i + 1} of ${n}`), [
     secondary('Show on map', then(() => showOnMap(s.at)), {icon: 'map'}),
     i > 0 && secondary('Move up', then(() => locate('stop_move', {id: s.id, up: true})), {icon: 'up'}),
     i < n - 1 && secondary('Move down', then(() => locate('stop_move', {id: s.id})), {icon: 'down'}),
@@ -3103,8 +3353,8 @@ const sideBody = () => !S.side.run.app ? sideChoices() : S.side.run.done ? sideD
 
 function sideChoices() {
   const x = S.side, b = buildOf(x.app), custom = b.key === 'custom', mine = S.account.email, own = x.own_account && !!mine;
-  const known = custom ? S.custom && S.custom.recognized : b.key;
-  const needs = custom && !S.custom ? '' : !known ? 'Signed with the Apple ID as it is, without a pairing file.'
+  const known = custom ? S.custom && S.custom.recognized : b.key, tvs = custom && S.custom && S.custom.tv;
+  const needs = custom && !S.custom ? '' : tvs ? 'This is an Apple TV app. Install it from Tools › Apple TV.' : !known ? 'Signed with the Apple ID as it is, without a pairing file.'
     : [custom && 'siboot recognizes this as ' + buildOf(known).name + ' and sets it up just like its own download.',
        known !== 'altstore' && 'Needs Loopback on their iPhone' + (known === 'sideinstaller' ? ' with iOS 27.' : '.')].filter(Boolean).join(' ');
   const clear = () => { ui.side.ip = null; side('clear').then(j => j.ok && toast(j.message)); };
@@ -3141,7 +3391,7 @@ function sideChoices() {
         'Unlock their iPhone and keep it next to this one.']),
       notes(['No Developer Mode in their Settings? Start anyway: it can appear once siboot looks for their iPhone.']),
       ui.side.net.wifi === false && h('p', {class: 'error'}, 'Wi-Fi is off. Both iPhones have to be on the same Wi-Fi network for this to work.'),
-      primary('Start the install', startSide, {icon: 'install', disabled: (custom && !S.custom) || busy() || !!ui.upload})),
+      primary('Start the install', startSide, {icon: 'install', disabled: (custom && !S.custom) || tvs || busy() || !!ui.upload})),
   ];
 }
 
@@ -3192,8 +3442,71 @@ function sideDone(r) {
   ];
 }
 
+// --------------------------------------------------------------- Apple TV
+// Apps on an Apple TV on the same network (appletv.py): it's paired once, with the code it shows, then the IPA picked (the
+// Install tab's) goes there. What siboot put there is refreshed from here, too.
+
+const tv = (what, args) => act('tv', Object.assign({do: what}, args));
+const TV_STEPS = ['Connect the Apple TV and this iPhone to the same network.',
+                  'On the Apple TV, open Settings › Remotes and Devices › Remote App and Devices, and stay on that page.',
+                  'Tap Pair here, then type the code the Apple TV shows.'];
+
+function tvBody() {
+  const c = S.custom, tvs = S.tvs, many = tvs.length > 1;
+  if (!tvs.length) {
+    return [taskBox('appletv'), card(sectionTitle('link', 'Pair your Apple TV'), steps(TV_STEPS),
+      primary('Pair', () => tv('pair'), {icon: 'link', disabled: busy()}),
+      meta('Apps made for Apple TV are signed with your Apple ID, as on this iPhone, and last 7 days on a free one.'))];
+  }
+  return [
+    taskBox('appletv'), tvs.map(tvCard),
+    card(sectionTitle('install', 'Install an app'), importControl(), taskBox('install'),
+      c && !c.tv && h('p', {class: 'error'}, c.name + ' isn’t an Apple TV app.'),
+      tvs.map(t => button('Install on ' + t.name, () => tv('install', {id: t.id}),
+        {primary: !many, icon: 'install', key: t.id, disabled: !c || !c.tv || busy() || !!ui.upload})),
+      meta('Only apps made for Apple TV (tvOS) run there. They use your Apple ID’s App IDs, too.')),
+    card(h('div', {class: 'rows'}, pageRow('Pair another Apple TV', null, () => localPopup({build: () => popup({art: 'AppleTVLogo',
+      title: 'Pair another Apple TV', body: steps(TV_STEPS), actions: [
+        primary('Pair', () => { closeLocal(); tv('pair'); }, {icon: 'link', disabled: busy()}), closing('Cancel', closeLocal)]})}), {icon: 'link'}))),
+  ];
+}
+
+function tvCard(t) {
+  const forget = () => localPopup({title: 'Forget ' + t.name + '?', ok: 'Forget', danger: true, onok: () => tv('forget', {id: t.id}).then(j => j.ok && toast(j.message)),
+    message: t.apps.length ? 'siboot can’t refresh its apps any more: each stops opening once its days run out.' : 'To install apps there again, pair it again.'});
+  return h('section', {class: 'card', 'data-k': t.id}, sectionTitle('tv', raw(t.name)), t.tvos && meta('tvOS ' + t.tvos),
+    t.apps.length ? h('div', {class: 'rows'}, t.apps.map(a => appRow(a, () => tvAppPopup(t.id, a.bundle_id),
+                                                                     () => tv('refresh', {id: t.id, bundle_id: a.bundle_id}))))
+                  : meta('Apps siboot installs on it show up here, with how long they have left.'),
+    h('div', {class: 'btns'}, t.apps.length > 1 && secondary('Refresh all', () => tv('refresh', {id: t.id}), {icon: 'refresh', disabled: busy()}),
+      secondary('Forget', forget, {icon: 'trash', disabled: busy()})));
+}
+
+function tvAppPopup(id, bundle_id) {
+  localPopup({build: () => {
+    const t = S.tvs.find(x => x.id === id), a = t && t.apps.find(x => x.bundle_id === bundle_id);
+    if (!a) return popup({icon: 'tv', title: 'Not on this Apple TV any more', actions: [closing('Close', closeLocal)]});
+    const run = (what, args) => { closeLocal(); tv(what, Object.assign({id, bundle_id}, args)); };
+    return popup({icon: 'tv', title: raw(a.name),
+      body: h('div', {class: 'rows'}, kv('Installed on', raw(t.name)), kv('Identifier', a.bundle_id), kv('Version', a.version),
+        kv('Expires', a.expires ? fmtDate(a.expires) : '')),
+      actions: [primary('Refresh', () => run('refresh'), {icon: 'refresh', disabled: busy()}), signAgain(a, () => run('refresh', {again: true})),
+        deleteApp(a, () => run('delete')), closing('Close', closeLocal)]});
+  }});
+}
+
+/** The Apple TVs with apps of siboot's, on My apps: how long the first of those to run out has left. */
+function tvRows() {
+  const tvs = S.tvs.filter(t => t.apps.length);
+  return tvs.length > 0 && card(sectionTitle('tv', 'On Apple TV'), h('div', {class: 'rows'}, tvs.map(t => {
+    const e = expiry(t.apps[0].expires);
+    return pageRow(raw(t.name), null, () => go('tools/appletv'), {key: t.id, strong: true,
+      note: [t.apps.length === 1 ? '1 app' : t.apps.length + ' apps', ' · ', h('span', {class: e.tone}, e.text)]});
+  })));
+}
+
 const TOOL_BODIES = {apps: appsBody, certs: certsBody, pairing: pairingBody, jit: jitBody,
-                     entitlements: entitlementsBody, sources: sourcesBody};
+                     entitlements: entitlementsBody};
 
 // -------------------------------------------------------------------- About
 
@@ -3211,7 +3524,9 @@ function aboutBody() {
       h('div', {class: 'rows'}, pageRow('Release notes', null, () => go('about/notes'), {icon: 'list'}),
         pageRow('Report a problem', null, () => openReport(), {icon: 'warn', note: 'As an issue on GitHub, with the log'}))),
     card(sectionTitle('heart', 'Thanks to'), h('div', {class: 'rows'},
+      credit('Cyberfilo', 'Many of SideInstaller’s features and fixes', 'https://github.com/Cyberfilo'),
       credit('BariStore', 'The a-Shell engine (MIT)', 'https://github.com/barismd/BariStore'),
+      credit('WatchBridge', 'How an app gets to the Apple Watch (MIT)', 'https://github.com/AdminZachary/WatchBridge'),
       credit('idevice', 'Device protocols (MIT)', 'https://github.com/jkcoxson/idevice'),
       credit('ldprobe', 'The way to connect with no VPN', 'https://github.com/zhosix/ldprobe'),
       credit('StikDebug', 'JIT', 'https://github.com/StephenDev0/StikDebug'),
@@ -3238,8 +3553,9 @@ function notesBody() {
   if (!n.list) return h('div', {class: 'center'}, spinner());
   const piece = p => typeof p === 'string' ? raw(p) : p.strong ? h('strong', null, raw(p.strong)) : p.code ? h('code', null, raw(p.code))
     : h('button', {class: 'linkish', type: 'button', onclick: () => openLink(p.url)}, raw(p.text));
-  const block = ([kind, depth, pieces]) => kind === 'heading' ? h('div', {class: 'subhead'}, pieces.map(piece))
-    : h('div', {class: 'note ' + kind, style: '--d:' + Math.min(depth, 3)}, pieces.map(piece));
+  // They're in English in every language, so from the left.
+  const block = ([kind, depth, pieces]) => kind === 'heading' ? h('div', {class: 'subhead', dir: 'ltr'}, pieces.map(piece))
+    : h('div', {class: 'note ' + kind, dir: 'ltr', style: '--d:' + Math.min(depth, 3)}, pieces.map(piece));
   const tag = v => v.version === S.version.split('-')[0] ? h('span', {class: 'tag'}, 'Installed')
                  : newer(v.version, S.version) && h('span', {class: 'tag accent'}, 'New');
   return [n.list.map(v => card(h('div', {class: 'section-title', 'data-k': v.version}, h('span', null, v.version), tag(v),
@@ -3287,7 +3603,8 @@ function settingsPage() {
   }
   const wg = S.loopback.wireguard;
   return {title: 'Settings', body: settingsBody, of: [S.account, S.accounts, S.anisette, S.anisette_servers, S.device, S.downloads,
-    S.settings, S.signing, ui.pair, ui.importing, ui.log, taskFor('settings'), taskFor('signing'), taskFor('about'), S.version, busy(),
+    S.settings, S.silent, S.proxy, S.signing, ui.pair, ui.importing, ui.log, taskFor('settings'), taskFor('signing'), taskFor('about'),
+    taskFor('proxy'), S.version, busy(),
     wg && wg.error]};
 }
 
@@ -3354,12 +3671,12 @@ function drawSheet() {
 
 /** A row that opens a page, with what's there at its end. */
 const pageRow = (label, value, onclick, o = {}) => h('button', {class: 'row choice', type: 'button', 'data-k': o.key || label.raw || label, onclick},
-  o.icon && icon(o.icon, 'accent'),
+  o.icon && icon(o.icon, 'accent'), o.art && h('img', {class: 'appicon', src: logo(o.art), alt: ''}),
   h('div', {class: 'grow text'}, h('div', {class: o.strong ? 'strong break' : 'break'}, label), o.note && h('div', {class: 'meta break'}, o.note)),
   value != null && value !== '' && h('span', {class: 'meta'}, value), icon('chevron', 'muted'));
-const switchRow = (label, key) => h('label', {class: 'row', 'data-k': key}, h('span', {class: 'grow'}, label),
+const switchRow = (label, key, turnedOn) => h('label', {class: 'row', 'data-k': key}, h('span', {class: 'grow'}, label),
   h('input', {type: 'checkbox', class: 'switch', role: 'switch', checked: !!(S.settings || {})[key],
-              onchange: e => saveSetting({[key]: e.target.checked})}));
+              onchange: e => { const on = e.target.checked; saveSetting({[key]: on}).then(() => on && turnedOn && turnedOn()); }}));
 
 const LOOPBACK_IP = '10.7.0.1';
 function deviceIp() {
@@ -3414,9 +3731,31 @@ function colorRows(key, title) {
 }
 
 const LANGUAGES = [['en', 'English'], ['es', 'Español'], ['it', 'Italiano'], ['vi', 'Tiếng Việt'], ['fr', 'Français'], ['zh-Hans', '简体中文'],
-                   ['ja', '日本語'], ['ko', '한국어'], ['pt-BR', 'Português'], ['tr', 'Türkçe']];
+                   ['zh-Hant', '繁體中文'], ['ja', '日本語'], ['ko', '한국어'], ['pt-BR', 'Português'], ['tr', 'Türkçe'], ['nl', 'Nederlands'],
+                   ['ru', 'Русский'], ['ar', 'العربية']];
 /** The page starts again, in the language picked: its table comes with it (page(), web.py). */
 const pickLanguage = async language => { if ((await act('settings', {settings: {language}})).ok) location.reload(); };
+
+/** Settings › Proxy: what siboot asks of the internet goes through it, once the internet was reached that way. */
+function proxyCard() {
+  const p = S.proxy, use = args => act('proxy_use', args);
+  return card(sectionTitle('route', 'Proxy'),
+    meta('For a network that blocks Apple or GitHub. Signing in, the sources and downloads go through it; installing on this iPhone doesn’t.'),
+    p && h('div', {class: 'rows'}, pageRow(raw(p.server), p.kind === 'socks5' ? 'SOCKS5' : 'HTTP', proxyPopup, {key: 'proxy'}),
+      customSwitch('Use the proxy', p.on, busy(), on => use({on}))),
+    taskBox('proxy'),
+    h('div', {class: 'btns'}, p ? secondary('Remove the proxy', () => use({forget: true}), {danger: true, disabled: busy()})
+                                : secondary('Set up a proxy', proxyPopup, {disabled: busy()})));
+}
+function proxyPopup() {
+  const p = S.proxy || {};
+  localPopup({icon: 'route', title: 'Proxy', ok: 'Connect',
+    fields: [{placeholder: 'Kind', value: p.kind || 'http', options: [['http', 'HTTP'], ['socks5', 'SOCKS5']]},
+             {placeholder: 'Address and port', value: p.server || '', inputmode: 'url'},
+             {placeholder: 'User name, if it has one', value: p.user || '', autocomplete: 'off'},
+             {placeholder: p.user ? 'Password (unchanged)' : 'Password, if it has one', type: 'password', autocomplete: 'off'}],
+    check: async ([kind, server, user, password]) => (await act('proxy', {kind, server, user, password})).ok === true});
+}
 
 function settingsBody() {
   const a = S.account, d = S.device;
@@ -3469,12 +3808,16 @@ function settingsBody() {
         d.paired && secondary('Forget pairing', () => localPopup({title: 'Forget the pairing?', ok: 'Forget', danger: true,
           message: S.self_pair ? 'siboot pairs again next time.' : 'siboot needs a pairing file imported again.',
           onok: () => act('forget_pairing')}), {danger: true, disabled: busy()}))),
+    proxyCard(),
     card(sectionTitle('palette', 'Colors'), colorRows('main_color', 'Main color'), colorRows('secondary_color', 'Secondary color'),
       meta('Cards, popups and quiet buttons use a dark shade of the secondary color.')),
     card(sectionTitle('globe', 'Language'), h('div', {class: 'rows'}, h('label', {class: 'row'}, h('span', {class: 'grow'}, 'App language'),
       h('select', {class: 'pick', 'aria-label': 'App language', value: S.settings.language, onchange: e => pickLanguage(e.target.value)},
         h('option', {value: ''}, 'Auto'), LANGUAGES.map(([code, name]) => h('option', {value: code, selected: code === S.settings.language}, raw(name))))))),
-    card(sectionTitle('sound', 'Sounds'), h('div', {class: 'rows'}, switchRow('Sound effects', 'sounds'))),
+    card(sectionTitle('sound', 'Sounds'), h('div', {class: 'rows'}, switchRow('Sound effects', 'sounds', () => sound('rise')),
+        S.settings.sounds && switchRow('Also in Silent Mode', 'sounds_silent', () => sound('rise'))),
+      S.settings.sounds && S.silent && !S.settings.sounds_silent &&
+        meta('Nothing plays now: this iPhone is in Silent Mode, as far as iOS says.')),
     card(sectionTitle('file', 'Downloads'),
       S.downloads.length ? h('div', {class: 'rows'}, S.downloads.map(f => h('div', {class: 'row', 'data-k': f.file},
         h('div', {class: 'grow text'}, h('div', {class: 'strong'}, raw(f.name + ' ' + f.version)),
@@ -3518,7 +3861,7 @@ function accountCard() {
                   kv('Type', a.free == null ? '' : a.free ? 'Free' : 'Paid'))
               : meta('Not signed in.'),
     h('div', {class: 'rows'}, pageRow('Developer portal', null, () => openSettings('portal'),
-      {note: 'App IDs, profiles, certificates, app groups and devices'})),
+      {art: 'PortalLogo', note: 'App IDs, profiles, certificates, app groups and devices'})),
     h('div', {class: 'btns'},
       secondary(a.email ? 'Add an Apple ID' : 'Sign in', () => act('account_add'), {icon: a.email ? 'plus' : null, disabled: busy()}),
       a.team && secondary('Change team', () => act('forget_team'), {disabled: busy()}),
@@ -3760,13 +4103,15 @@ const PORTAL = {
     title: 'App IDs', none: 'No App IDs yet.', by: 'name or bundle ID', other: 'identifier',
     about: () => S.account.free === false ? 'Each app signed for your team has one, by its bundle ID.'
       : 'Each app signed for your team has one, by its bundle ID. A free Apple ID gets 10 in 7 days, and each expires after 7 days.' +
-        (S.portal && S.portal.left != null ? ' ' + S.portal.left + ' left now.' : ''),
+        (S.portal && S.portal.left != null ? ' ' + S.portal.left + ' left now.' : '') +
+        ((S.app_ids || []).some(a => a.user === '') ? ' One marked Free belongs to no app on this iPhone, so another can use it: pick it under Customize.' : ''),
     add: ['Register an App ID', () => formPopup('app_id', {title: 'Register an App ID', ok: 'Register', fields: [
       {placeholder: 'Name', autocapitalize: 'words', autocorrect: 'off', enterkeyhint: 'next'},
       {placeholder: 'Bundle ID, like com.example.app', enterkeyhint: 'go'}],
       send: (name, identifier) => act('add_app_id', {name, identifier})})],
-    row: a => { const e = expiry(a.expires); return pageRow(raw(a.name), a.expires ? h('span', {class: e.tone}, e.text) : null,
-      () => openSettings('portal/app_ids/' + a.id), {key: a.id, note: a.identifier, strong: true}); },
+    row: a => { const e = expiry(a.expires), by = usedBy(a); return pageRow(raw(a.name), null, () => openSettings('portal/app_ids/' + a.id),
+      {key: a.id, strong: true, note: [h('div', null, a.identifier), h('div', null, by && h('span', {class: a.user ? null : 'positive'}, by),
+        by && a.expires && ' · ', a.expires && h('span', {class: e.tone}, e.text))]}); },
   },
   profiles: {
     title: 'Profiles', none: 'No provisioning profiles.', by: 'name or App ID', other: 'identifier',
@@ -3852,7 +4197,8 @@ function appIdBody(id) {
   const until = a.expires ? fmtDate(a.expires) : '';
   return [
     taskBox('portal'),
-    card(h('div', {class: 'rows'}, kv('Bundle ID', a.identifier), kv('App ID', a.id), kv('Expires', a.expires ? fmtDate(a.expires) : '')),
+    card(h('div', {class: 'rows'}, kv('Bundle ID', a.identifier), kv('App ID', a.id), kv('Expires', a.expires ? fmtDate(a.expires) : ''),
+        a.user != null && kv('Used by', raw(a.user) || 'No app on this iPhone')),
       h('div', {class: 'btns'},
         secondary('Save its profile', () => askFile('app_profile', {id}), {icon: 'share', disabled: !idle}),
         secondary('Delete', () => localPopup({title: 'Delete this App ID?', ok: 'Delete', danger: true,
@@ -3911,6 +4257,36 @@ async function loadLog() {
 }
 
 // ------------------------------------------------------------------ popups
+
+/** What a link asks for (`siboot open …`, links.py). Nothing is added or downloaded before a tap here. */
+function linkPopup(l) {
+  const done = () => { ui.followed = l.id; render(); act('link_done', {id: l.id}, true); };
+  const then = (action, to) => act(action, {url: l.url}).then(j => { if (j.ok) { done(); go(to); } });
+  const say = (ic, title, text, ...actions) => popup({icon: ic, tone: ic === 'warn' ? 'warning' : null, title,
+    body: [text && h('p', {class: 'msg'}, text), l.url && !l.error && h('p', {class: 'meta break'}, raw(l.url))],
+    actions: [actions, closing(actions.length ? 'Cancel' : 'Close', done)]});
+  if (l.error) return say('warn', 'The link can’t be opened', l.error);
+  if (l.kind === 'ipa') return say('install', 'Download this IPA?', 'You then install it from the Install tab.',
+    primary('Download', () => then('custom_link', 'install')));
+  if (l.kind === 'source') return l.have
+    ? say('link', 'You already have this source', null, primary('Show Sources', () => { done(); go('sources'); }))
+    : say('link', 'Add this source?', 'Its apps, their updates and its news show under Sources. Only add a source you trust: anyone can publish one.', primary('Add', () => then('add_source', 'sources')));
+  if (S.refreshing) return say('search', 'Looking for the app', h('span', {class: 'dotline'}, spinner(), 'Loading sources…'));
+  if (l.url && !l.have) return say('link', 'Add its source?', 'The app is in a source you don’t have yet.',
+    primary('Add', () => act('add_source', {url: l.url})));
+  return say('warn', 'The app isn’t there', (l.url ? 'This source doesn’t have ' : 'None of your sources has ') + l.app + '.');
+}
+/** A link that needs no answer: the app it's for was found, or JIT started with it. */
+function followLink() {
+  const l = S && S.link;
+  if (!l || l.error || ui.followed === l.id || !(l.key || l.kind === 'jit' || l.kind === 'lcjit')) return;
+  ui.followed = l.id;
+  act('link_done', {id: l.id}, true);
+  go(l.key ? 'sources/' + encodeURIComponent(l.key) : 'tools/jit');
+}
+/** A link that adds a source to siboot, for a web page or a message: in Base64, which nothing on its way changes. */
+const linkTo = url => 'ashell://siboot%20open%20source.' +
+  btoa(String.fromCharCode(...new TextEncoder().encode(url))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 /** The page's own popups: confirmations, an export's password, a file to save. */
 function localPopup(p) {
@@ -3985,6 +4361,10 @@ function drawOverlay() {
   } else if (S.mobile.connecting && busy()) {
     sig = shape = 'mobile-connecting';
     build = connectingPopup;
+  } else if (S.link && ui.followed !== S.link.id) {
+    sig = JSON.stringify([S.link, S.refreshing]);
+    shape = 'link' + S.link.id;
+    build = () => linkPopup(S.link);
   } else if (ui.local) {
     sig = shape = 'local' + ui.local.id;
     build = () => localBuild(ui.local);
@@ -4057,6 +4437,18 @@ function questionPopup(q) {
                   h('label', {class: 'otp-wrap'}, input, h('div', {class: 'boxes'}, boxes)),
                   ways.length > 0 && [h('div', {class: 'subhead'}, 'Other options'), h('div', {class: 'btns'}, ways)]],
                   actions: closing('Cancel', cancel)});
+  }
+  if (q.kind === 'pin') {
+    // How long an Apple TV's code is, Apple doesn't say: it's sent once Pair is tapped.
+    const input = textInput('q-pin', {type: 'text', inputmode: 'numeric', autocomplete: 'off', placeholder: 'Code', enterkeyhint: 'go'});
+    const send = () => {
+      const code = input.value.trim();
+      if (!code) return toast('Type the code first.', true);
+      answer(q.id, code);
+    };
+    input.addEventListener('keydown', e => { if (e.key === 'Enter') send(); });
+    return popup({art: 'AppleTVLogo', title: raw(q.title), body: [h('p', {class: 'msg'}, q.message), input],
+                  actions: [primary(q.button, send), closing('Cancel', cancel)]});
   }
   if (q.kind === 'choice') {
     return popup({icon: 'warn', tone: 'warning', title: q.title, body: q.message && h('p', {class: 'msg'}, q.message),

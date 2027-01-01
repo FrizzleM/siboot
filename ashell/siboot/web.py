@@ -43,8 +43,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import TCPServer
 
 from . import app as app_mod
-from . import ashell, awake, bridge as bridge_mod, catalog, devportal, language, location, maps, notes, owncert, routes
-from . import sounds, state, update
+from . import ashell, awake, bridge as bridge_mod, catalog, devportal, http, language, links, location, maps, notes
+from . import owncert, routes, share as share_mod, sounds, state, update
 from .apple import anisette
 from .device import wireguard
 from .log import line as log
@@ -53,9 +53,9 @@ CSP = ("default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline
        "img-src 'self' data: https:; media-src 'self' blob: mediastream:; base-uri 'none'; form-action 'none'; "
        "frame-ancestors 'none'")
 # SideInstaller's art.
-ART = ("SibootLogo", "AppLogo", "SideStoreLogo", "LiveContainerLogo", "MadeiraLogo", "AltStoreLogo", "AppsLogo",
-       "CertsLogo", "EntitlementsLogo", "JITLogo", "LocationLogo", "PairingLogo", "SideBySideLogo", "SourcesLogo",
-       "DownloadsLogo")
+ART = ("SibootLogo", "AppLogo", "SideStoreLogo", "LiveContainerLogo", "MadeiraLogo", "AltStoreLogo", "AppleTVLogo",
+       "AppsLogo", "CertsLogo", "EntitlementsLogo", "JITLogo", "LocationLogo", "PairingLogo", "PortalLogo", "SideBySideLogo",
+       "SourcesLogo", "DownloadsLogo")
 HEAD_WAIT = 15      # a request's head must come this soon (browsers open connections ahead of need)
 BODY_WAIT = 60      # an upload that sends nothing for this long has stopped
 PIECE = 4 << 20
@@ -133,7 +133,7 @@ def certificate_link(query):
     return p12, percent_decode(password).decode("utf-8", "replace")
 
 
-CERTIFICATE_PAGE = """<!doctype html><html lang="%s"><head><meta charset="utf-8">
+CERTIFICATE_PAGE = """<!doctype html><html %s><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>siboot</title>
 <style>body{font:17px -apple-system,system-ui,sans-serif;margin:0;padding:48px 24px;text-align:center;
 color:#111;background:#f2f2f7}@media(prefers-color-scheme:dark){body{color:#eee;background:#000}}
@@ -148,7 +148,7 @@ def certificate_page(accept, key):
     words = language.table(lang)
     say = lambda text: html.escape(words.get(text, text), quote=False)
     return CERTIFICATE_PAGE % (
-        lang, say("siboot has SideStore's certificate"),
+        language.attributes(lang), say("siboot has SideStore's certificate"),
         say("Go back to %@: siboot asks there before it signs with it.").replace("%@", ashell.app_name()), key,
         say("Open siboot here"))
 
@@ -162,7 +162,7 @@ def page(accept=""):
     words = json.dumps(language.table(lang), ensure_ascii=False).replace("<", "\\u003c")     # never ends the script
     return pkgutil.get_data(__package__, "web.html").replace(
         b'<html lang="en">',
-        ('<html lang="%s" data-colors="%s,%s">' % (lang, s["main_color"], s["secondary_color"])).encode(), 1).replace(
+        ('<html %s data-colors="%s,%s">' % (language.attributes(lang), s["main_color"], s["secondary_color"])).encode(), 1).replace(
         b"const WORDS = {};", ("const WORDS = %s;" % words).encode(), 1)
 
 
@@ -229,7 +229,26 @@ class Handler(BaseHTTPRequestHandler):
         self.connection.settimeout(BODY_WAIT)
         return self.rfile.read(n) if n else b""
 
+    def _share(self):
+        """A file handed to another app (share.py), which has no key."""
+        file = share_mod.find(self.path)
+        if file is None:
+            return self._send(404)
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", file.kind)
+            self.send_header("Content-Length", str(file.size))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            for piece in file.pieces():
+                self.wfile.write(piece)
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, socket.timeout, TimeoutError):
+            pass
+
     def do_GET(self):
+        if self.path.startswith("/share/") and (self.headers.get("Host") or "") in self._ours():
+            return self._share()
         r = self._route()
         if r is None:
             return
@@ -285,9 +304,10 @@ class Handler(BaseHTTPRequestHandler):
         if r is None:
             return
         origin = self.headers.get("Origin")
-        if origin is not None and origin not in ["http://" + h for h in self._ours()]:
-            return self._send(403)
         route, query = r
+        if origin is not None and origin not in ["http://" + h for h in self._ours()]:
+            log("page: %s refused, from %s" % (route[:40], origin[:80]))
+            return self._send(403)
         app = self.server.web.app
         if route == "/api/upload":
             return self._json(self._upload(app))
@@ -296,7 +316,7 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/route":
             return self._json(self._way(app, dict(urllib.parse.parse_qsl(query))))
         if route == "/api/hidden":
-            # The page went hidden (a beacon): another app came in front (ashell.open_url).
+            # The page went hidden: another app came in front (ashell.open_url).
             self._body(1 << 10)
             app.hidden_at = time.time()
             return self._send(204)
@@ -412,6 +432,7 @@ class Web:
 
     def __init__(self, app, port, key, on_quit, bridge=None):
         self.app, self.port, self.key, self.quit = app, port, key, on_quit
+        share_mod.Share.port = port
         self.bridge = bridge or bridge_mod.Bridge()
         self.server = None
         self.stopped = threading.Event()
@@ -619,6 +640,21 @@ def set_up_theirs(app, r):
     return {"ok": True, "message": {"choose": lambda: x.choose(r), "again": x.again, "clear": x.clear}[do]() or ""}
 
 
+def apple_tv(app, r, task):
+    """A tap on Tools › Apple TV (appletv.py)."""
+    tv, do, ident, bundle_id = app.tv, _s(r, "do"), _s(r, "id"), _s(r, "bundle_id")
+    if do == "forget":
+        if app.busy():
+            raise app_mod.Failure(app_mod.BUSY)
+        return {"ok": True, "message": tv.forget(ident)}
+    title, job = {
+        "pair": ("Pairing", lambda x: tv.pair()),
+        "install": ("Installing on Apple TV", lambda x: tv.install(ident)),
+        "refresh": ("Refreshing", lambda x: tv.refresh(ident, bundle_id or None, r.get("again") is True)),
+        "delete": ("Deleting", lambda x: tv.delete(ident, bundle_id))}[do]
+    return task("appletv", title, job)
+
+
 def action(app, r, web):
     """What a tap on the page asks for. Long work runs as a task, and the page
     follows it in the state."""
@@ -677,8 +713,11 @@ def action(app, r, web):
         if a == "apps":
             return task("apps", "Reading the iPhone", lambda x: x.load_apps())
         if a == "refresh":
+            only, again = r.get("bundle_id") if isinstance(r.get("bundle_id"), str) else None, r.get("again") is True
+            return task("apps", "Signing it again" if again else "Refreshing", lambda x: x.refresh(only, again))
+        if a == "update_apps":
             only = r.get("bundle_id") if isinstance(r.get("bundle_id"), str) else None
-            return task("apps", "Refreshing", lambda x: x.refresh(only))
+            return task("apps", "Updating", lambda x: x.update_apps(only))
         if a == "delete_app":
             bid = _s(r, "bundle_id")
             return task("apps", "Deleting", lambda x: x.delete_app(bid))
@@ -724,7 +763,8 @@ def action(app, r, web):
         if a == "pair_again":
             return task("pairing", "Pairing", lambda x: x.pair_again())
         if a == "app_ids":
-            return task("entitlements", "Reading the App IDs", lambda x: x.load_app_ids())
+            here = r.get("here") is True
+            return task("entitlements", "Reading the App IDs", lambda x: x.load_app_ids(here))
         if a == "capabilities":
             app_id, caps = _s(r, "app_id"), _strings(r, "capabilities")
             return task("entitlements", "Asking Apple", lambda x: x.add_capabilities(app_id, caps))
@@ -752,8 +792,18 @@ def action(app, r, web):
             patch = _dict(r, "settings")
             if isinstance(patch.get("device_ip"), str):
                 app.set_device_ip(patch.pop("device_ip"))
-            state.save_settings(patch)
+            state.save_settings({k: v for k, v in patch.items() if not k.startswith("proxy")})
             return ok
+        if a == "proxy":
+            # An address that isn't one is answered here, with its popup still open.
+            try:
+                address = http.proxy_typed(*(_s(r, k) for k in ("kind", "server", "user", "password")))
+            except ValueError:
+                raise app_mod.Failure("Enter the proxy's address and port, such as 192.168.1.5:7890.") from None
+            return task("proxy", "Trying the proxy", lambda x: x.set_proxy(address))
+        if a == "proxy_use":
+            on, forget = r.get("on") is True, r.get("forget") is True
+            return task("proxy", "Trying the proxy", lambda x: x.turn_proxy(on, forget))
         if a == "crashes":
             return task("report", "Looking for crash logs", lambda x: x.find_crashes())
         if a == "report":
@@ -782,6 +832,8 @@ def action(app, r, web):
             return locate(app, r, task)
         if a == "side":
             return set_up_theirs(app, r)
+        if a == "tv":
+            return apple_tv(app, r, task)
         if a == "sources_refresh":
             app.refresh_catalog()
             return ok
@@ -791,8 +843,37 @@ def action(app, r, web):
         if a == "remove_source":
             app.remove_source(_s(r, "url"))
             return ok
+        if a == "move_source":
+            app.move_source(_s(r, "url"), r.get("up") is True)
+            return ok
+        if a == "set_source":
+            app.set_source(_s(r, "url"), **{k: r[k] for k in ("off", "quiet") if isinstance(r.get(k), bool)})
+            return ok
+        if a == "import_sources":
+            text = _s(r, "text")
+            return task("sources", "Adding sources", lambda x: x.import_sources(text))
         if a == "source_history":
             return dict(app.source_history(_s(r, "key")), ok=True)
+        if a == "link":             # `siboot open …` found this siboot running, or started it (main.open_link)
+            app.open_link(links.read(_strings(r, "words")))
+            return ok
+        if a == "link_done":
+            app.link_done(_index(r, "id"))
+            return ok
+        if a == "add_scripts":
+            app.add_scripts(_files(r))
+            return ok
+        if a == "remove_script":
+            app.remove_script(_s(r, "name"))
+            return ok
+        if a == "home_icon":
+            bid, name, lc = _s(r, "bundle_id"), _s(r, "name"), r.get("lc") is True
+            return task("jit", "Making the icon", lambda x: x.add_home(bid, name, lc))
+        if a == "into_livecontainer":
+            # A source's version (`key`, `url`), else the imported IPA.
+            key, url = _s(r, "key"), _s(r, "url")
+            return task("install", "Installing in LiveContainer",
+                        lambda x: x.source_into_livecontainer(key, url) if key else x.custom_into_livecontainer())
         if a == "source_get":
             key, url = _s(r, "key"), _s(r, "url")
             return task("install", "Downloading from the source", lambda x: x.source_download(key, url))

@@ -72,9 +72,12 @@ class Developer:
         self.app.status("Reading the %s" % PARTS[part])
         if part == "app_ids":
             listed, left = p.app_ids_and_room(team.id)
+            # `user`: the app on this iPhone it belongs to, "" when it's free; None when that isn't known.
+            users = self.app.users_of(team.id, [a.identifier for a in listed])
             self.app._keep(app_ids=[{"id": a.id, "identifier": a.identifier, "name": a.name, "expires": a.expires,
                                      "capabilities": portal.capabilities(a.features),
-                                     "grouped": a.features.get(portal.APP_GROUPS) is True} for a in listed])
+                                     "grouped": a.features.get(portal.APP_GROUPS) is True,
+                                     "user": users.get(a.identifier)} for a in listed])
             self._keep(left=left if team.free else None)
         elif part == "certs":
             self.app._keep(certs=[c.json() for c in p.certificate_list(team.id)])

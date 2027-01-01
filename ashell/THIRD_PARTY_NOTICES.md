@@ -18,8 +18,8 @@ the certificate's machine name ("siboot"), the anisette server chosen in a
 file of its own, HTTP requests that can leave a redirect unfollowed,
 lockdownd's values, the iPhone's profiles and AMFI's Developer Mode switch,
 capabilities other than Increased Memory Limit, the certificate looked up by
-its key, and without BariStore's icons, LiveContainer copies, enterprise
-certificate and pairing-tool import. BariStore's own notices
+its key, and without BariStore's icons, enterprise certificate and
+pairing-tool import. BariStore's own notices
 (`THIRD_PARTY_NOTICES.md` on its `ashell` branch) say which projects its code
 reads protocols and behaviour from, a-Shell's source among them; siboot adds
 none.
@@ -47,6 +47,21 @@ of its own over a-Shell (its `bridge.py`), which is `bridge.py`, `objc.py` and
 `web.py`'s `Web.watch` here; and what a Shortcut's command needs (its 1.4.1 and
 1.4.2), which is `main.py`'s `Shortcut` and `task_taker`, and `ashell.py`'s
 `context` and `progress`.
+
+From BariStore 1.7.5 and BariStoreTV, its Apple TV module: the App ID of an app
+that's gone given to another, an App ID for each extension, all of an app's app
+groups, and superseded profiles removed (`install.py`, `sign/bundle.py`,
+`apple/portal.py`); what its signer takes that siboot's refused
+(`sign/codesign.py`); keep-alive probes answered, and an install whose answer
+got lost looked for (`device/tcp.py`, `app.py`); apps handed to LiveContainer
+(`share.py`) and its second and third copies (`sign/bundle.py`); links
+(`links.py`), Home Screen icons (`home.py`) and the user's own JIT scripts
+(`device/jsjit.py`); news, import, export and order in `sources.py`; the proxy
+(`http.py`); the Apple Watch (`device/watch.py`, below); the Apple TV
+(`appletv.py`, `device/rppairing.py`'s `Control.pair`, `device/session.py`,
+`pairing/mdns.py`, `pairing/netinfo.py`, and the tests' stand-in Apple TV,
+`tests/mock_tv.py`). Some of it is BariStore's code with siboot's names, some is
+written again.
 
 ```
 MIT License
@@ -77,6 +92,14 @@ siboot's own parts (`siboot/app.py`, `catalog.py`, `install.py`,
 `web.html`, `build.py`, `install.sh`, `tests/test_siboot.py`,
 `tests/test_install.py`) are siboot's rootshell build ([`../rootshell`](../rootshell))
 written again in Python for a-Shell, MIT as siboot's are.
+
+## WatchBridge
+
+How an app gets from the iPhone to its Watch (`siboot/device/watch.py`: the ports
+companion_proxy forwards, the pairing with the Watch's lockdownd, and the
+streaming_zip_conduit it's sent through) comes from
+[WatchBridge](https://github.com/AdminZachary/WatchBridge) by AdminZachary, by
+way of BariStore, under the MIT licence (copyright (c) 2025 nab138).
 
 ## SideInstaller
 

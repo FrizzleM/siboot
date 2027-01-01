@@ -304,6 +304,19 @@ class Page(Case):
         self.assertEqual([f["path"] for f in c["plugins"]], ["PlugIns/E.appex"])
         self.assertEqual((c["dylibs"], c["system"], c["url_schemes"]),
                          (["@rpath/F.framework/F", "@rpath/Old.dylib"], 1, True))
+        self.assertEqual((c["watch"], c["copies"], c["renews"], c["tv"]), (False, [], False, False))
+
+    def test_what_else_an_ipa_is(self):
+        """An Apple Watch app in it, LiveContainer, one that renews itself, one for Apple TV."""
+        def said(bundle_id="com.a", more=(), **info):
+            self.custom(app_files(info=dict(info, CFBundleIdentifier=bundle_id), more=list(more)))
+            c = self.act("customize")["contents"]
+            return c["watch"], c["copies"], c["renews"], c["tv"]
+        watch = [(APP + "Watch/W.app/Info.plist", plistlib.dumps({"CFBundleIdentifier": "com.a.watchkitapp"}), 0o644)]
+        self.assertEqual(said(more=watch), (True, [], False, False))
+        self.assertEqual(said("com.kdt.livecontainer"), (False, ["LiveContainer2", "LiveContainer3"], False, False))
+        self.assertEqual(said("com.SideStore.SideStore"), (False, [], True, False))
+        self.assertEqual(said(CFBundleSupportedPlatforms=["AppleTVOS"]), (False, [], False, True))
 
     def test_choices_are_kept_for_the_app(self):
         """By its own identifier: a newer copy has them, but for the version

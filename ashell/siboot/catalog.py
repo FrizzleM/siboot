@@ -109,6 +109,18 @@ def minimum_ios(build):
     return 26 if build == MADEIRA else None
 
 
+def holds_sidestore(names):
+    """Whether an IPA with these files has SideStore built in."""
+    return any("/Frameworks/SideStoreApp.framework/" in n or "/Frameworks/SideStore.framework/" in n for n in names)
+
+
+def renews_itself(bundle_id, sidestore_inside):
+    """Whether the app signs itself again: under another app's App ID it would
+    register its own the next time, and install a second copy of itself."""
+    return bundle_id in ("com.rileytestut.AltStore", "app.stik.store") or \
+        recognize(bundle_id, sidestore_inside) in (SIDEINSTALLER, SIDESTORE, LIVECONTAINER, MADEIRA)
+
+
 def recognize(bundle_id, sidestore_inside):
     """Which of SideInstaller's builds an IPA is, by its main app's bundle
     identifier and whether SideStore is built in: one brought as a custom

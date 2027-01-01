@@ -50,20 +50,26 @@ SideInstaller's tools:
 - **Install** SideInstaller, SideStore, LiveContainer + SideStore, Madeira, AltStore, or any IPA from
   Files or a link, each signed and set up exactly as SideInstaller sets it up.
   [Customize](ashell#customize) changes an app first: its name, icon and version, tweaks added, parts
-  left out.
-- **My apps** shows what siboot installed and how many days each has left, and refreshes them;
-  `siboot refresh` does it from a Shortcut ([how](ashell#refreshing-from-shortcuts)).
+  left out, its [Apple Watch app](ashell#apple-watch) sent along. With all 10 App IDs used, an app can
+  [take over one](ashell#app-ids) no app uses any more. Other apps can go
+  [straight into LiveContainer](ashell#livecontainer).
+- **My apps** shows what siboot installed and how many days each has left, refreshes them and updates
+  them; `siboot refresh` does the refresh from a Shortcut ([how](ashell#refreshing-from-shortcuts)).
 - **Tools:** the pairing file (export it, or hand it to SideStore, LiveContainer, StikDebug and the
-  rest), JIT, [the iPhone's location](ashell#location), installs on
-  [someone else's iPhone](ashell#side-by-side), certificates
-  ([one for two devices](ashell#one-certificate-on-two-devices), too), entitlements, every sideloaded
-  app on the iPhone, and app sources, with the versions your iOS runs.
+  rest), [JIT](ashell#jit) with Home Screen icons, [the iPhone's location](ashell#location), installs on
+  [someone else's iPhone](ashell#side-by-side) or [an Apple TV](ashell#apple-tv), certificates
+  ([one for two devices](ashell#one-certificate-on-two-devices), too), entitlements, and every
+  sideloaded app on the iPhone.
+- **Sources** lists the apps of [the sources you add](ashell#sources), with the versions your iOS runs,
+  and their news.
 - **Settings:** [several Apple IDs](ashell#several-apple-ids) or
   [your own certificate](ashell#signing-with-your-own-certificate) to sign with, your team in
   [Apple's developer portal](ashell#developer-portal) (App IDs, provisioning profiles, app groups,
-  devices), the anisette server and what siboot tells Apple about its device, siboot's colors, its
-  language (ten of them) and sounds, and a problem report that fills in a GitHub issue.
-- **Shortcuts:** what the tools do, as [commands](ashell#other-commands-in-a-shortcut).
+  devices), the anisette server and what siboot tells Apple about its device, [a proxy](ashell#proxy),
+  siboot's colors, its language (fourteen of them) and sounds, and a problem report that fills in a
+  GitHub issue.
+- **Shortcuts:** what the tools do, as [commands](ashell#other-commands-in-a-shortcut), and
+  [links](ashell#links) that add a source or get an IPA.
 
 And because it's open source, you don't have to take my word for any of it: everything it does is in
 this repository.

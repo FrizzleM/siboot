@@ -2,7 +2,8 @@
 PATCH with headers and a body, redirects followed, gzip and deflate answers
 unpacked, a body read whole or a piece at a time, a time limit, and a
 connection kept for the next request to the same host (GrandSlam's client
-keeps none). Plus the WebSocket anisette provisioning talks over.
+keeps none). Plus the WebSocket anisette provisioning talks over, and the
+HTTP or SOCKS5 proxy of Settings (BariStore's), which all of it goes through.
 
 TLS checks against the system's roots and Apple's own root (GrandSlam and
 the developer services present certificates under it). Errors name their
@@ -10,6 +11,7 @@ cause (DNS, refused, reset, TLS, time), not only "request failed"."""
 
 import base64
 import http.client
+import ipaddress
 import json as _json
 import os
 import pkgutil
@@ -22,6 +24,8 @@ import urllib.parse
 import urllib.request
 import zlib
 
+from . import state
+
 IDLE = 45.0          # an idle kept connection older than this is dropped
 
 
@@ -29,6 +33,21 @@ class HttpError(Exception):
     def __init__(self, message, timeout=False):
         super().__init__(message)
         self.timeout = timeout
+
+
+# What went wrong at a proxy: it can't be reached, it isn't one of that kind, it wants another user name or password, it
+# doesn't get through to the server, it didn't answer in time.
+GONE, OTHER, USER, CLOSED, LATE = "gone", "other", "user", "closed", "late"
+
+
+class ProxyError(HttpError):
+    """`why`: one of the above, for Settings › Proxy; the message is for
+    whatever needed the internet."""
+
+    def __init__(self, why, message, timeout=False):
+        super().__init__({GONE: "the proxy can't be reached: %s", USER: "the proxy refused the user name or password: %s",
+                          CLOSED: "the proxy doesn't get through to it: %s"}.get(why, "the proxy: %s") % message, timeout)
+        self.why = why
 
 
 def _tls_context():
@@ -216,14 +235,182 @@ class Response:
             self._conn = None
 
 
-def _proxy_for(scheme, host):
-    if urllib.request.proxy_bypass(host):
+def proxy_address(text):
+    """(kind, host, port, user, password) of a proxy: "host:port" or an
+    http:// address is an HTTP one, socks5:// (socks5h:// too) a SOCKS5 one;
+    with user:password@ or without (None). ValueError for anything else."""
+    p = urllib.parse.urlsplit(text if "://" in text else "http://" + text)
+    kind = {"http": "http", "socks5": "socks5", "socks5h": "socks5"}.get(p.scheme)
+    if not kind or not p.hostname or p.path not in ("", "/") or p.query or any(c.isspace() for c in text):
+        raise ValueError("not an HTTP or SOCKS5 proxy")
+    user, password = (None if p.username is None else urllib.parse.unquote(v or "") for v in (p.username, p.password))
+    if user is not None and max(len(user.encode()), len(password.encode())) > 255:
+        raise ValueError("too long for a proxy")
+    return kind, p.hostname, p.port or (80 if kind == "http" else 1080), user, password
+
+
+def proxy_typed(kind, server, user, password):
+    """The address of the proxy typed in Settings: a whole one in the server's
+    field does too. The saved one's password stays while the rest does and
+    none is typed. ValueError when it isn't one."""
+    server, user = server.strip(), user.strip()
+    server = server if "://" in server else "%s://%s" % (kind, server)
+    kind, host, port, *own = proxy_address(server)
+    if not urllib.parse.urlsplit(server).port:
+        raise ValueError("no port")
+    if user or password:
+        own = [user, password]
+    before = state.settings()["proxy"]
+    if own[0] and not own[1] and before and proxy_address(before)[:4] == (kind, host, port, own[0]):
+        own = proxy_address(before)[3:]
+    secret = "" if own[0] is None else ":".join(urllib.parse.quote(v, safe="") for v in own) + "@"
+    address = "%s://%s%s:%d" % (kind, secret, "[%s]" % host if ":" in host else host, port)
+    proxy_address(address)
+    return address
+
+
+def proxy_shown(settings):
+    """Settings' proxy as the page shows it, without its password; None when
+    there is none."""
+    try:
+        kind, host, port, user, _ = proxy_address(settings["proxy"])
+    except ValueError:
         return None
-    proxy = urllib.request.getproxies().get(scheme)
-    if not proxy:
-        return None
-    p = urllib.parse.urlsplit(proxy if "://" in proxy else "http://" + proxy)
-    return p.hostname, p.port or 80
+    return {"on": settings["proxy_on"], "kind": kind, "user": user or "",
+            "server": "%s:%d" % ("[%s]" % host if ":" in host else host, port)}
+
+
+def proxy_for(scheme, host):
+    """The proxy to reach `host` through (`proxy_address`): Settings', else the
+    environment's; None for none, and for this iPhone itself."""
+    try:
+        if host == "localhost" or ipaddress.ip_address(host).is_loopback:
+            return None
+    except ValueError:
+        pass        # a name
+    settings = state.settings()
+    proxy = settings["proxy"] if settings["proxy_on"] else ""
+    if not proxy and not urllib.request.proxy_bypass(host):
+        found = urllib.request.getproxies()
+        proxy = found.get(scheme) or found.get("all")
+    try:
+        return proxy_address(proxy) if proxy else None
+    except ValueError:
+        raise ProxyError(OTHER, "its address isn't an HTTP or SOCKS5 proxy's") from None
+
+
+def dial(host, port, timeout, proxy=None):
+    """A TCP connection to `host`, through `proxy` (`proxy_for`) if there is
+    one. It gets the name itself: a network that blocks a server often answers
+    for its name too."""
+    if proxy is None:
+        return socket.create_connection((host, port), timeout)
+    kind, *where, user, password = proxy
+    try:
+        sock = socket.create_connection(tuple(where), timeout)
+    except (OSError, UnicodeError) as e:
+        raise ProxyError(GONE, cause(e), isinstance(e, TimeoutError)) from e
+    try:
+        (_http_tunnel if kind == "http" else _socks_tunnel)(sock, host, port, user, password)
+        return sock
+    except BaseException as e:
+        sock.close()
+        if isinstance(e, OSError):
+            late = isinstance(e, TimeoutError)
+            raise ProxyError(LATE if late else OTHER, cause(e), late) from e
+        raise
+
+
+# What a proxy is tried with: where the sources are, and Apple.
+TRIED = ("raw.githubusercontent.com", "gsa.apple.com")
+
+
+def try_proxy(address, timeout=8.0):
+    """Whether each of TRIED answers over TLS through the proxy `address`, both
+    asked at once; ProxyError when neither does."""
+    proxy, got = proxy_address(address), {}
+
+    def ask(host):
+        try:
+            with dial(host, 443, timeout, proxy) as raw, tls_context().wrap_socket(raw, server_hostname=host):
+                got[host] = True
+        except Exception as e:
+            got[host] = e if isinstance(e, ProxyError) else ProxyError(CLOSED, "%s: %s" % (host, cause(e)))
+
+    threads = [threading.Thread(target=ask, args=(h,), daemon=True) for h in TRIED]
+    for t in threads:
+        t.start()
+    end = time.monotonic() + 2 * timeout
+    for t in threads:
+        t.join(max(0, end - time.monotonic()))
+    answers = [got.get(h) or ProxyError(LATE, "it did not answer in time", True) for h in TRIED]
+    if True not in answers:
+        raise answers[0]
+    return [a is True for a in answers]
+
+
+def _read_from(sock, n, why=OTHER):
+    """`why`: what it means that the proxy ends the connection here."""
+    data = b""
+    while len(data) < n:
+        try:
+            more = sock.recv(n - len(data))
+        except ConnectionError as e:
+            raise ProxyError(why, cause(e)) from e
+        if not more:
+            raise ProxyError(why, "it closed the connection")
+        data += more
+    return data
+
+
+def _http_tunnel(sock, host, port, user, password):
+    where = "%s:%d" % ("[%s]" % host if ":" in host else host.encode("idna").decode(), port)
+    head = "CONNECT %s HTTP/1.1\r\nHost: %s\r\n" % (where, where)
+    if user is not None:
+        head += "Proxy-Authorization: Basic %s\r\n" % base64.b64encode(("%s:%s" % (user, password)).encode()).decode()
+    sock.sendall((head + "\r\n").encode())
+    reply = b""
+    while not reply.endswith(b"\r\n\r\n"):         # no byte more: the rest is the server's
+        reply += _read_from(sock, 1)
+        if len(reply) > 65536:
+            raise ProxyError(OTHER, "its answer is too long")
+    status = reply.split(b"\r\n", 1)[0].decode("latin-1")
+    code = status.split(" ")[1] if status.startswith("HTTP/") and " " in status else ""
+    if len(code) != 3 or code[0] != "2":
+        # A web server that's no proxy says 4xx too, but for these.
+        closed = code in ("403", "429") or code[:1] == "5" and code not in ("501", "505")
+        raise ProxyError(USER if code == "407" else CLOSED if closed else OTHER, "it said %s" % status[:200])
+
+
+SOCKS_ERRORS = {1: "it failed", 2: "not allowed", 3: "network unreachable", 4: "host unreachable",
+                5: "connection refused", 6: "it did not answer in time"}
+
+
+def _socks_tunnel(sock, host, port, user, password):
+    """RFC 1928, and RFC 1929 for a password."""
+    sock.sendall(b"\5\1\0" if user is None else b"\5\2\0\2")
+    version, method = _read_from(sock, 2)
+    if version != 5:
+        raise ProxyError(OTHER, "it isn't a SOCKS5 proxy")
+    if method == 2 and user is not None:
+        u, p = user.encode(), password.encode()
+        sock.sendall(bytes([1, len(u)]) + u + bytes([len(p)]) + p)
+        if _read_from(sock, 2, USER)[1]:
+            raise ProxyError(USER, "they're wrong")
+    elif method:
+        raise ProxyError(USER, "it asks for them")
+    try:
+        ip = ipaddress.ip_address(host)
+        to = (b"\1" if ip.version == 4 else b"\4") + ip.packed
+    except ValueError:
+        name = host.encode("idna")
+        to = bytes([3, len(name)]) + name
+    sock.sendall(b"\5\1\0" + to + port.to_bytes(2, "big"))
+    _, code, _, kind = _read_from(sock, 4, CLOSED)
+    if code:
+        raise ProxyError(CLOSED, SOCKS_ERRORS.get(code, "error %d" % code))
+    _read_from(sock, {1: 4, 4: 16}.get(kind) or _read_from(sock, 1, CLOSED)[0], CLOSED)
+    _read_from(sock, 2, CLOSED)
 
 
 class Client:
@@ -236,24 +423,18 @@ class Client:
         self._idle = {}
         self._lock = threading.Lock()
 
-    def _connect(self, scheme, host, port, timeout):
-        proxy = _proxy_for(scheme, host)
-        if scheme == "https":
-            if proxy:
-                c = http.client.HTTPSConnection(proxy[0], proxy[1], timeout=timeout, context=tls_context())
-                c.set_tunnel(host, port)
-            else:
-                c = http.client.HTTPSConnection(host, port, timeout=timeout, context=tls_context())
-        elif proxy:
-            c = http.client.HTTPConnection(proxy[0], proxy[1], timeout=timeout)
-            c.set_tunnel(host, port)
-        else:
-            c = http.client.HTTPConnection(host, port, timeout=timeout)
+    def _connect(self, scheme, host, port, proxy, timeout):
+        c = http.client.HTTPSConnection(host, port, timeout=timeout, context=tls_context()) if scheme == "https" else \
+            http.client.HTTPConnection(host, port, timeout=timeout)
+        c._create_connection = lambda where, timeout, source=None: dial(host, port, timeout, proxy)
         return c
 
     def _take(self, key, timeout):
         if not self.fresh:
             with self._lock:
+                for other in [k for k in self._idle if k[:3] == key[:3] and k != key]:
+                    for conn, _ in self._idle.pop(other):       # through a proxy that's no longer used
+                        conn.close()
                 pool = self._idle.get(key, [])
                 while pool:
                     conn, since = pool.pop()
@@ -263,7 +444,7 @@ class Client:
                             conn.sock.settimeout(timeout)
                         return conn, True
                     conn.close()
-        return self._connect(key[0], key[1], key[2], timeout), False
+        return self._connect(*key, timeout), False
 
     def _release_to(self, key):
         def release(conn, keep):
@@ -299,7 +480,7 @@ class Client:
             if u.scheme not in ("http", "https") or not u.hostname:
                 raise HttpError("not a web address: %s" % url[:80])
             port = u.port or (443 if u.scheme == "https" else 80)
-            key = (u.scheme, u.hostname, port)
+            key = (u.scheme, u.hostname, port, proxy_for(u.scheme, u.hostname))
             target = (u.path or "/") + ("?" + u.query if u.query else "")
             resp = self._send(key, method, target, headers, body, timeout, url)
             if follow and resp.status in (301, 302, 303, 307, 308) and resp.headers.get("Location"):
@@ -329,6 +510,9 @@ class Client:
                 if kept and attempt == 0:
                     continue        # a kept connection the server closed: once more on a new one
                 raise HttpError(cause(e)) from e
+            except HttpError:       # the proxy's
+                conn.close()
+                raise
             except Exception as e:
                 conn.close()
                 raise HttpError(cause(e), isinstance(e, (socket.timeout, TimeoutError))) from e
@@ -436,20 +620,7 @@ def websocket(url, timeout=30.0):
     secure = u.scheme == "wss"
     port = u.port or (443 if secure else 80)
     try:
-        proxy = _proxy_for("https" if secure else "http", u.hostname)
-        if proxy:
-            raw = socket.create_connection(proxy, timeout=timeout)
-            raw.sendall(("CONNECT %s:%d HTTP/1.1\r\nHost: %s:%d\r\n\r\n" % (u.hostname, port, u.hostname, port)).encode())
-            reply = b""
-            while b"\r\n\r\n" not in reply:
-                data = raw.recv(4096)
-                if not data:
-                    raise HttpError("the proxy closed the connection")
-                reply += data
-            if b" 200" not in reply.split(b"\r\n", 1)[0]:
-                raise HttpError("the proxy refused: %s" % reply.split(b"\r\n", 1)[0].decode("latin-1"))
-        else:
-            raw = socket.create_connection((u.hostname, port), timeout=timeout)
+        raw = dial(u.hostname, port, timeout, proxy_for("https" if secure else "http", u.hostname))
         sock = tls_context().wrap_socket(raw, server_hostname=u.hostname) if secure else raw
         key = base64.b64encode(os.urandom(16)).decode()
         target = (u.path or "/") + ("?" + u.query if u.query else "")

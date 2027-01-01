@@ -11,6 +11,7 @@ import datetime
 import json
 import os
 import plistlib
+import time
 import uuid
 
 from .. import crypto, der, http, state
@@ -24,6 +25,7 @@ FREE_APP_IDS = 10           # App IDs a free team may hold at once (they expire 
 # An App ID's capabilities, by the keys Apple's `features` has them under
 # (fastlane's spaceship, AppService).
 APP_GROUPS = "APG3427HIY"
+WATCH, TV = "watchos", "tvos"      # a request's platform (Portal.call)
 FEATURES = {
     APP_GROUPS: "App Groups", "SKC3T5S89Y": "Associated Domains", "CPEQ28MX4E": "AutoFill Credential Provider",
     "AWEQ28MY3E": "Access Wi-Fi Information", "OM633U5T5G": "Apple Pay", "PKTJAN2017": "ClassKit",
@@ -68,6 +70,30 @@ class DevCert:
     @classmethod
     def listed(cls, c, content, key):
         return cls(content, key, _s(c, "serialNumber") or _s(c, "serialNum"), _s(c, "machineId"))
+
+
+def made_from(key, listed):
+    """The certificate made from `key` among those Apple `listed`, or None: of
+    several the one that lasts longest. One that has run out, or that Apple
+    says is revoked, is passed over, as iOS refuses what it signs."""
+    modulus, best, until = crypto.rsa_public_pkcs1(key), None, 0
+    for c in listed:
+        content = c.get("certContent")
+        if not isinstance(content, bytes):
+            continue
+        try:
+            info = der.cert_info(content)
+            if not spki_matches(info.spki, modulus):
+                continue
+        except ValueError:
+            continue
+        cert, status = DevCert.listed(c, content, key), _s(c, "status").lower()
+        # An unreadable date, or a status nobody has seen yet, is no reason to ask for another one.
+        if 0 < info.not_after <= time.time() or "revoked" in status or "expired" in status:
+            log("portal: certificate %s has siboot's key, but it has run out or is revoked: not signing with it" % cert.serial)
+        elif best is None or info.not_after > until:
+            best, until = cert, info.not_after
+    return best
 
 
 class Team:
@@ -235,15 +261,20 @@ class Portal:
         h["X-Apple-I-Identity-Id"] = self.account.adsid
         return h
 
-    def call(self, endpoint, team=None, body=None):
-        platform = "" if endpoint == "listTeams" else "ios/"
+    def call(self, endpoint, team=None, body=None, platform=""):
+        """`platform`: what the request is about when it isn't an iPhone or
+        iPad: "watchos" or "tvos". It's the iOS service all the same."""
         url = "https://developerservices2.apple.com/services/QH65B2/%s%s.action?clientId=XABBG36SBA" % (
-            platform, endpoint)
+            "" if endpoint == "listTeams" else "ios/", endpoint)
         body = dict(body or {})
         body.update({"clientId": "XABBG36SBA", "protocolVersion": "QH65B2",
                      "requestId": str(uuid.uuid4()).upper(), "userLocale": ["en_US"]})
         if team:
             body["teamId"] = team
+        if platform:
+            body["DTDK_Platform"] = platform
+        if platform == TV:
+            body["subPlatform"] = "tvOS"
         try:
             r = self.gs.http.post(url, headers=self._headers(), body=plistlib.dumps(body, fmt=plistlib.FMT_XML))
             text = r.read()
@@ -274,18 +305,16 @@ class Portal:
                  "kind": _s(d, "deviceClass"), "status": _s(d, "status"), "disabled": _s(d, "status") in ("r", "d")}
                 for d in _list(self.call("listDevices", team), "devices")]
 
-    def ensure_device(self, team, udid, name):
-        """Registers the device unless the team already has it."""
+    def ensure_device(self, team, udid, name, platform=""):
+        """Registers the device unless the team already has it (Apple lists
+        every kind at once)."""
         norm = lambda u: u.replace("-", "").lower()
         if any(norm(d["udid"]) == norm(udid) for d in self.devices(team)):
             return
-        self.call("addDevice", team, {"deviceNumber": udid, "name": name})
+        self.call("addDevice", team, {"deviceNumber": udid, "name": name}, platform)
 
     def add_device(self, team, udid, name, tv=False):
-        body = {"deviceNumber": udid, "name": name, "DTDK_Platform": "tvos" if tv else "ios"}
-        if tv:
-            body["subPlatform"] = "tvOS"
-        self.call("addDevice", team, body)
+        self.call("addDevice", team, {"deviceNumber": udid, "name": name}, TV if tv else "ios")
 
     def rename_device(self, team, device, name):
         body = dict(_device(device), name=name)
@@ -335,16 +364,7 @@ class Portal:
         key = load_key(self.home)
         if key is None:
             return None
-        modulus = crypto.rsa_public_pkcs1(key)
-        for c in self.certificates(team):
-            content = c.get("certContent")
-            if isinstance(content, bytes):
-                try:
-                    if spki_matches(der.cert_info(content).spki, modulus):
-                        return DevCert.listed(c, content, key)
-                except ValueError:
-                    pass
-        return None
+        return made_from(key, self.certificates(team))
 
     def revoke(self, team, serial):
         self.call("revokeDevelopmentCert", team, {"serialNumber": serial})
@@ -356,31 +376,22 @@ class Portal:
         another tool's, or siboot's on another device with this Apple ID,
         and revoking it stops that one's apps; the caller asks (CERTS_FULL)."""
         key = load_or_create_key(self.home)
-        modulus = crypto.rsa_public_pkcs1(key)
-        for c in self.certificates(team):
-            content = c.get("certContent")
-            if isinstance(content, bytes):
-                try:
-                    if spki_matches(der.cert_info(content).spki, modulus):
-                        return DevCert.listed(c, content, key)
-                except ValueError:
-                    pass
+        listed = made_from(key, self.certificates(team))
+        if listed is not None:
+            return listed
         machine_id = str(uuid.uuid4()).upper()
         submitted = self.call("submitDevelopmentCSR", team, {"csrContent": build_csr(key),
                                                              "machineName": MACHINE_NAME, "machineId": machine_id})
         request = submitted.get("certRequest") if isinstance(submitted.get("certRequest"), dict) else {}
         request_id = _s(request, "certRequestId")
-        for c in self.certificates(team):
-            content = c.get("certContent") if isinstance(c.get("certContent"), bytes) else b""
-            try:
-                matches_key = spki_matches(der.cert_info(content).spki, modulus)
-            except ValueError:
-                matches_key = False
-            if (request_id and _s(c, "certificateId") == request_id) or matches_key:
-                cert = DevCert.listed(c, content, key)
-                cert.machine_id = cert.machine_id or machine_id
-                log("portal: new certificate %s" % cert.serial)
-                return cert
+        listed = self.certificates(team)
+        cert = next((DevCert.listed(c, c["certContent"], key) for c in listed
+                     if request_id and _s(c, "certificateId") == request_id and isinstance(c.get("certContent"), bytes)),
+                    None) or made_from(key, listed)
+        if cert is not None:
+            cert.machine_id = cert.machine_id or machine_id
+            log("portal: new certificate %s" % cert.serial)
+            return cert
         raise PortalError("Apple issued a certificate but does not list it yet; try again in a minute")
 
     def app_ids(self, team):
@@ -432,45 +443,42 @@ class Portal:
             self.update_features(team, app, {APP_GROUPS: True})
         self.call("assignApplicationGroupToAppId", team, {"appIdId": app.id, "applicationGroups": list(group_ids)})
 
-    def group_id(self, team, group):
-        """The portal's id of an app group, created when missing; None when
-        the team refuses groups."""
-        for g in self.groups(team):
-            if g["identifier"] == group:
-                return g["id"]
-        try:
-            return self.add_group(team, group, "siboot %s" % group)
-        except Lost:
-            raise
-        except PortalError as e:
-            log("portal: cannot create group %s: %s" % (group, e))
-            return None
+    def group_ids(self, team, groups):
+        """The portal's id of each of these app groups, created when missing:
+        {group: id}, in their order, without those the team refuses."""
+        have = {g["identifier"]: g["id"] for g in self.groups(team)}
+        out = {}
+        for group in groups:
+            if not have.get(group):
+                try:
+                    have[group] = self.add_group(team, group, "siboot %s" % group)
+                except Lost:
+                    raise
+                except PortalError as e:
+                    log("portal: cannot create group %s: %s" % (group, e))
+            if have.get(group):
+                out[group] = have[group]
+        return out
 
-    def assign_group(self, team, app, group_id):
-        """Enables App Groups on the App ID when it is off and assigns the
-        group. False when the team refuses."""
-        if app.features.get(APP_GROUPS) is not True:
-            try:
-                self.update_features(team, app, {APP_GROUPS: True})
-            except Lost:
-                raise
-            except PortalError:
-                return False
+    def assign_groups(self, team, app, group_ids):
+        """Gives the App ID these app groups (`set_groups`). False when the
+        team refuses."""
         try:
-            self.call("assignApplicationGroupToAppId", team, {"appIdId": app.id, "applicationGroups": group_id})
+            self.set_groups(team, app, group_ids)
             return True
         except Lost:
             raise
-        except PortalError:
+        except PortalError as e:
+            log("portal: no app groups for %s: %s" % (app.identifier, e))
             return False
 
-    def profile(self, team, app):
+    def profile(self, team, app, platform=""):
         """The App ID's profile, which Apple keeps for the team as Xcode has
         it: made or renewed as it's asked for."""
-        return self._profile("downloadTeamProvisioningProfile", team, {"appIdId": app.id})
+        return self._profile("downloadTeamProvisioningProfile", team, {"appIdId": app.id}, platform)
 
-    def _profile(self, endpoint, team, body):
-        r = self.call(endpoint, team, body)
+    def _profile(self, endpoint, team, body, platform=""):
+        r = self.call(endpoint, team, body, platform)
         p = r.get("provisioningProfile") if isinstance(r.get("provisioningProfile"), dict) else {}
         if not isinstance(p.get("encodedProfile"), bytes):
             raise PortalError("Apple sent no provisioning profile")

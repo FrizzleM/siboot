@@ -1,5 +1,5 @@
 """siboot's own: what the Install tab installs (catalog), how each app is
-signed (install), what it's handed (handoff), Tools › Sources, the page's
+signed (install), what it's handed (handoff), the Sources tab, the page's
 server, and an install run through its eight steps with the iPhone and Apple
 stood in for. The Rust build's tests, ported, and more.
 
@@ -25,12 +25,14 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import helpers  # noqa: E402
 from helpers import identity, macho, make_ipa, scratch  # noqa: E402
-from siboot import app as app_mod, catalog, handoff, http as http_mod, install, main, mobiledata, sources, state, web  # noqa: E402
+from siboot import app as app_mod, catalog, crypto, handoff, http as http_mod, install, log as log_mod, main, mobiledata, sources, state, web  # noqa: E402
 from siboot.apple import gsa, portal  # noqa: E402
 from siboot.device import jit, services  # noqa: E402
 from siboot.pairing import identity as pairing_identity, netinfo  # noqa: E402
 from siboot.sign import bundle, p12  # noqa: E402
 
+from cryptography import x509  # noqa: E402
+from cryptography.hazmat.primitives import hashes, serialization  # noqa: E402
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM  # noqa: E402
 
 
@@ -194,6 +196,7 @@ class FakePortal:
         self.cert, self.refuse_memory = cert, refuse_memory
         self.calls = []
         self.listed = []
+        self.groups = {}        # the app groups of each App ID
 
     def certificates(self, team):
         """listAllDevelopmentCerts' dictionaries."""
@@ -209,16 +212,22 @@ class FakePortal:
         if self.refuse_memory:
             raise portal.PortalError("not for you")
 
-    def group_id(self, team, group):
-        self.calls.append(("group_id", group))
-        return "GRP-" + group
+    def group_ids(self, team, groups):
+        self.calls += [("group_id", g) for g in groups]
+        return {g: "GRP-" + g for g in groups}
 
-    def assign_group(self, team, app, group_id):
-        self.calls.append(("assign_group", app.identifier, group_id))
+    def assign_groups(self, team, app, group_ids):
+        self.calls.append(("assign_groups", app.identifier, list(group_ids)))
+        self.groups[app.identifier] = [g[4:] for g in group_ids]
         return True
 
-    def profile(self, team, app):
-        p = {"Entitlements": {"application-identifier": "%s.%s" % (team, app.identifier), "get-task-allow": True},
+    def ensure_device(self, team, udid, name, platform=""):
+        self.calls.append(("ensure_device", udid, platform))
+
+    def profile(self, team, app, platform=""):
+        self.calls.append(("profile", app.identifier, platform))
+        p = {"Entitlements": {"application-identifier": "%s.%s" % (team, app.identifier), "get-task-allow": True,
+                              "com.apple.security.application-groups": sorted(self.groups.get(app.identifier, []))},
              "ExpirationDate": datetime.datetime(2030, 1, 2, 3, 4, 5), "DeveloperCertificates": [self.cert.der]}
         return b"cms-head" + plistlib.dumps(p) + b"cms-tail"
 
@@ -399,6 +408,27 @@ class Certificates(unittest.TestCase):
         self.assertEqual(certs.apple_development, 2)
         self.assertEqual([c.serial for c in certs if c.current], ["IOS1"])
         self.assertEqual(p.certificate_with_key("T1", ident.key).serial, "IOS1")
+
+    def test_one_that_ran_out_or_was_revoked_is_not_signed_with(self):
+        def made(key, days, serial):
+            now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+            who = x509.Name([x509.NameAttribute(x509.oid.NameOID.COMMON_NAME, "Apple Development: Test")])
+            return (x509.CertificateBuilder().subject_name(who).issuer_name(who).public_key(key.public_key())
+                    .serial_number(serial).not_valid_before(now - datetime.timedelta(days=400))
+                    .not_valid_after(now + datetime.timedelta(days=days))
+                    .sign(key, hashes.SHA256(), crypto.BACKEND).public_bytes(serialization.Encoding.DER))
+        key, other = crypto.rsa_generate(2048), crypto.rsa_generate(2048)
+        listed = lambda serial, days, status="Issued", key=key: {
+            "serialNumber": serial, "status": status, "certificatePlatform": "ios", "certContent": made(key, days, 1)}
+        pick = lambda *certs: getattr(portal.made_from(key, certs), "serial", None)
+        old, short, long = listed("OLD", -1), listed("SHORT", 30), listed("LONG", 300)
+        self.assertEqual(pick(old, short, long), "LONG")
+        self.assertEqual(pick(long, short, old), "LONG")
+        self.assertEqual(pick(old, listed("GONE", 300, "Revoked"), listed("PAST", 300, "EXPIRED")), None)
+        self.assertEqual(pick(listed("GONE", 300, "Revoked"), short), "SHORT")
+        self.assertEqual(pick(listed("NEW", 30, "Something Apple adds later")), "NEW", "an unknown status is fine")
+        self.assertEqual(pick(listed("OTHER", 300, key=other), {"serialNumber": "EMPTY"},
+                              {"serialNumber": "BAD", "certContent": b"nothing"}), None)
 
     def test_a_full_team_says_what_was_left_out(self):
         asked = []
@@ -654,7 +684,8 @@ class Sources(unittest.TestCase):
         self.assertIn("refused", str(e.exception))
 
     def test_frizzlems_source_comes_first_and_stays(self):
-        sources.save_sources([{"url": "https://other", "name": "Other"}, {"url": sources.BUILT_IN, "name": "x"}])
+        # As up to 2.6.1, which didn't save it: first, until it's moved.
+        sources.save_sources([{"url": "https://other", "name": "Other"}])
         listed = sources.sources()
         self.assertEqual([s["url"] for s in listed], [sources.BUILT_IN, "https://other"])
         self.assertEqual([s["name"] for s in sources.suggested(listed)], ["SideStore", "AltStore", "LiveContainer + SideStore"])
@@ -724,6 +755,8 @@ class Page(unittest.TestCase):
             self.assertTrue(s.recv(64).startswith(b"HTTP/1.0 403"))
         self.assertEqual(self.request("POST", "/%s/api/action" % self.key, b'{"action":"check"}',
                                       {"Content-Type": "application/json", "Origin": "https://evil.example"})[0], 403)
+        self.assertEqual(self.request("POST", "/%s/api/hidden" % self.key, b"", {"Origin": "null"})[0], 403)
+        self.assertIn("page: /api/hidden refused, from null", log_mod.recent()[-1])
         self.assertEqual(self.request("POST", "/%s/api/action" % self.key, b'{"action":"check"}',
                                       {"Content-Type": "text/plain"})[0], 404)
         self.assertEqual(self.request("GET", "/%s/assets/SibootLogo.png" % self.key)[2][:4], b"\x89PNG")
@@ -889,11 +922,11 @@ class Run(unittest.TestCase):
         cert = portal.DevCert(b"der", None, "SERIAL", "MID")
         patch(install, "shared", lambda ctx: install.Shared(cert, []))
         self.signed = []
-        patch(install, "sign", lambda ctx, sh, ipa, build, rec, kept=None, own=None: self.signed.append((ipa, build)) or install.Prepared(
+        patch(install, "sign", lambda ctx, sh, ipa, build, rec, kept=None, own=None, entry=None: self.signed.append((ipa, build)) or install.Prepared(
             ipa=ipa, source=ipa, bundle_id="com.SideStore.SideStore.TEAM123456", original_id="com.SideStore.SideStore",
             name="SideStore", version="0.6.2", build=catalog.SIDESTORE, expires=1900000000, cert_serial="SERIAL",
             info={}, executable="Payload/A.app/A", sidestore_executable=None))
-        patch(install, "install", lambda session, prepared, status: status("Uploading", 50))
+        patch(install, "install", lambda session, prepared, status, landed=None: status("Uploading", 50))
         self.handed = []
         patch(handoff, "hand_over", lambda *a: self.handed.append(a[1:3]) or handoff.Handed())
         install.save([])
@@ -993,7 +1026,7 @@ class Run(unittest.TestCase):
         with open(custom, "wb") as f:
             f.write(ipa_bytes("com.example.mine"))
         siboot.set_custom(custom)
-        self.patch(install, "sign", lambda ctx, sh, ipa, build, rec, kept=None, own=None: install.Prepared(
+        self.patch(install, "sign", lambda ctx, sh, ipa, build, rec, kept=None, own=None, entry=None: install.Prepared(
             ipa=ipa, source=ipa, bundle_id="com.example.mine.TEAM123456", original_id="com.example.mine", name="A",
             version="1.0", build=None, expires=0, cert_serial="SERIAL", info={}, executable="", sidestore_executable=None))
         siboot.start_install()
@@ -1268,11 +1301,11 @@ class Tools(unittest.TestCase):
             "A1", "com.example.quick.TEAM123456", "Q", {}, 0))])
         self.signed = []
         self.signs = "slow"
-        patch(install, "sign", lambda ctx, sh, ipa, build, rec, kept=None, own=None: self.signed.append(ipa) or install.Prepared(
+        patch(install, "sign", lambda ctx, sh, ipa, build, rec, kept=None, own=None, entry=None: self.signed.append(ipa) or install.Prepared(
             ipa=ipa, source=ipa, bundle_id="com.example.%s.TEAM123456" % self.signs, original_id="com.example.slow", name="Slow",
             version="1", build=None, expires=1900000000, cert_serial="SERIAL", info={}, executable="",
             sidestore_executable=None))
-        patch(install, "install", lambda session, prepared, status: None)
+        patch(install, "install", lambda session, prepared, status, landed=None: None)
         ipa = os.path.join(scratch("kept"), "slow.ipa")
         with open(ipa, "wb") as f:
             f.write(b"PK")
@@ -1441,7 +1474,7 @@ class Tools(unittest.TestCase):
         os.remove(install.installed()[1].ipa)
         siboot = app_mod.App()
         t = self.task(siboot, "apps", lambda a: a.refresh("com.example.slow.TEAM123456"))
-        self.assertEqual(t["error"], "Refreshed 0 of 1. Slow: Slow: its IPA is gone; install it again from the Install tab")
+        self.assertEqual(t["error"], "Refreshed 0 of 1. Slow: its IPA is gone. Install it again from the Install tab")
         t = self.task(siboot, "apps", lambda a: a.refresh("com.not.mine"))
         self.assertIn("siboot didn't install this app", t["error"])
 
@@ -1646,12 +1679,12 @@ class MobileDataMode(unittest.TestCase):
         self.patch(catalog, "latest", lambda build, channel, ios: catalog.Release("0.6.2", "https://x", "v0.6.2"))
         self.patch(catalog, "download", lambda build, channel, release, dest, progress: self.ipa)
         self.patch(install, "shared", lambda ctx: install.Shared(portal.DevCert(b"der", None, "SERIAL", "MID"), []))
-        self.patch(install, "sign", lambda ctx, sh, ipa, build, rec, kept=None, own=None: install.Prepared(
+        self.patch(install, "sign", lambda ctx, sh, ipa, build, rec, kept=None, own=None, entry=None: install.Prepared(
             ipa=ipa, source=ipa, bundle_id="com.SideStore.SideStore.TEAM123456", original_id="com.SideStore.SideStore",
             name="SideStore", version="0.6.2", build=catalog.SIDESTORE, expires=1900000000, cert_serial="SERIAL",
             info={}, executable="Payload/A.app/A", sidestore_executable=None))
         self.installed_on = []
-        self.patch(install, "install", lambda session, prepared, status: self.installed_on.append(self.net["now"]))
+        self.patch(install, "install", lambda session, prepared, status, landed=None: self.installed_on.append(self.net["now"]))
         self.patch(handoff, "hand_over", lambda *a: handoff.Handed())
         install.save([])
 
@@ -2078,7 +2111,7 @@ class InLiveContainer(unittest.TestCase):
         self.patch(app_mod.App, "lc_id", lambda self, s: "com.kdt.livecontainer")
         self.patch(services, "app_container", lambda s, bid, docs: calls.setdefault("vended", (bid, docs)) and Afc(files))
         self.patch(app_mod.flow, "load_record", lambda: None)
-        self.patch(jit, "enable", lambda s, own, bid, name, progress, script, arguments=():
+        self.patch(jit, "enable", lambda s, own, bid, name, progress, script, arguments=(), js=None:
                    calls.update(enable=(s, bid, name, script, list(arguments))) or "started")
         self.assertEqual(a.enable_jit_lc("COM.EXAMPLE.EMU"), "started")
         self.assertEqual(calls["vended"], ("com.kdt.livecontainer", False))
@@ -2112,7 +2145,9 @@ class InLiveContainer(unittest.TestCase):
         # Tools › JIT's pick: kept in settings.json, known keys of the right type only.
         self.assertEqual(web.action(siboot, {"action": "settings", "settings": {
             "jit_scripts": {"com.example.app": "geode", "x": 3}, "nonsense": 1}}, None), {"ok": True})
-        self.assertEqual(siboot.snapshot()["settings"], dict(state.DEFAULTS, jit_scripts={"com.example.app": "geode"}))
+        its = dict(state.DEFAULTS, jit_scripts={"com.example.app": "geode"})
+        del its["proxy"]        # it has a password (test_proxy.py)
+        self.assertEqual(siboot.snapshot()["settings"], its)
 
     def test_the_launch_carries_the_arguments(self):
         sent = {}
@@ -2173,7 +2208,7 @@ class JitFromTheAppsCode(unittest.TestCase):
         a.facts = {"ProductType": "iPhone16,2", "OSVersion": "27.0"}
         self.patch(app_mod.App, "jit_device", lambda self: "session")
         self.patch(app_mod.flow, "load_record", lambda: None)
-        self.patch(jit, "enable", lambda s, own, bid, name, progress, script, arguments=(): chosen.append(script))
+        self.patch(jit, "enable", lambda s, own, bid, name, progress, script, arguments=(), js=None: chosen.append(script))
         a.enable_jit("com.x.emu.T", "Emu")
         self.assertEqual(chosen, [jit.LEGACY_JS])
         kept = install.installed()[0]

@@ -4,6 +4,7 @@ address the pairing's announcement names, the loopback's tunnel (WireGuard
 or LocalDevVPN), the addresses this iPhone reaches itself at with no VPN
 (`direct_addresses`), and whether Wi-Fi or mobile data is on (`links`)."""
 
+import ipaddress
 import re
 import socket
 import subprocess
@@ -191,6 +192,37 @@ def discover():
             except (OSError, ValueError, AttributeError):
                 wifi["ifindex"] = 0
     return info
+
+
+def networks():
+    """The networks another device can be on together with this iPhone, its
+    Wi-Fi's and its Personal Hotspot's: [{addr, mask, broadcast}]."""
+    info = discover()
+    found = [{"addr": e["addr"], "mask": e["mask"] or "255.255.255.0",
+              "broadcast": e["broadcast"] or _broadcast(e["addr"], e["mask"] or "255.255.255.0")}
+             for i in info["interfaces"] if re.fullmatch(r"(en|bridge)\d+", i["name"])
+             for e in i["inet"] if not _link_local(e["addr"])]
+    return found or ([info["wifi"]] if info["wifi"] else [])
+
+
+def beside(wifi, addr):
+    """Whether `addr` is another device's on the network `wifi` (`networks`,
+    discover's)."""
+    try:
+        net = ipaddress.ip_network("%s/%s" % (wifi["addr"], wifi["mask"]), strict=False)
+        a = ipaddress.ip_address(addr)
+    except ValueError:
+        return False
+    return a in net and addr != wifi["addr"] and a not in (net.network_address, net.broadcast_address)
+
+
+def neighbours(wifi):
+    """Every other address on the network `wifi`, to ask who is there: on a
+    big one, those that share this iPhone's first three numbers."""
+    net = ipaddress.ip_network("%s/%s" % (wifi["addr"], wifi["mask"]), strict=False)
+    if net.num_addresses > 1024:
+        net = ipaddress.ip_network(wifi["addr"] + "/24", strict=False)
+    return [str(a) for a in net.hosts() if str(a) != wifi["addr"]]
 
 
 def direct_of(text):
