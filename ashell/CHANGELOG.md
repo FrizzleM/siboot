@@ -51,6 +51,12 @@ Most of the rest comes from [BariStore](https://github.com/barismd/BariStore), w
 - **An install iOS refuses because its provisioning profile is banned (0xe8008024) says so**, and to use another Apple ID
   or, with a certificate of your own, to import another. It said to try again, or offered to spend more App IDs on the
   app's extensions. Also by gablilli (#30).
+- **SideStore's own sign-in no longer stops at one busy server.** The SideStore in LiveContainer's nightlies since 29
+  December moves on to another anisette server by itself, unless Auto Rotation is off, and siboot turned it off. In
+  those builds it now stays on, and installing one again turns it back on. Found by
+  [Maotechh](https://github.com/Maotechh) for SideInstaller.
+- **siboot's sign-in has three more servers to fall back on**: ani.sidestore.io, .app and .zip, which have moved to
+  Apple's Mac library. They're often busy, so siboot tries them after iLoader's, StikStore's and jkcoxson's.
 - IPAs with a library whose old signature is damaged, with an old library's 32-bit code, or with a Java file in them are
   signed now. siboot refused them.
 - A refresh looks at the app first. If another tool installed it again since, siboot signs it anew; a new profile alone

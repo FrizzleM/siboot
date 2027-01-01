@@ -726,7 +726,10 @@ A sign-in has to come from what Apple takes for a Mac or a PC. siboot gets that
 identity from an anisette server, which never sees your Apple Account or its
 password. **Auto** (Settings › Anisette server) starts with the server that
 worked last, then goes through those listed there, iLoader's first, until one
-works; one you pick yourself is the only one used.
+works; one you pick yourself is the only one used. ani.sidestore.io, .app and
+.zip come late: they've been on Apple's Mac library since December 2026, as
+iLoader's is, and take the same identities, but they're one machine with
+new.ani.sidestore.io, which is often busy.
 
 Since 25 December 2026 Apple answers a sign-in that doesn't say which app it
 comes from with error -20970, "Your account information was entered
@@ -755,6 +758,13 @@ next sign-ins. Apple asks for a verification code again after that, as for any
 new Mac. The identity your saved sign-in belongs to stays until another has
 signed in. If all are refused, siboot says that it isn't about your Apple
 Account, and what to try.
+
+SideStore signs in with the settings siboot gives it. Auto Rotation is off in
+them, since older builds would go on to servers Apple refuses. Builds that pass
+over those by themselves, as in LiveContainer's nightlies since 29 December 2026,
+keep it on: with it off, one busy server ends their sign-in. siboot tells them by
+their code. An install turns it on again there, even if you turned it off; Tools ›
+Pairing, which can't see that code, leaves it as it is.
 
 SideStore's own sign-in can stop at -29004 too. A new one that siboot installs
 gets the serial number with its other settings: that of siboot's identity where

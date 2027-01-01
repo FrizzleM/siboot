@@ -32,12 +32,17 @@ from ..log import line as log
 # SideInstaller Auto's order (2.7.0). The servers on Apple's macOS library,
 # which take each other's identities, iLoader's first; jkcoxson's two, on it as
 # well, but with identities of their own since December 2026 (-45061 both
-# ways); then the one on the Windows library.
+# ways); SideStore's other names; then the one on the Windows library.
 MAC = ["https://ani.iloader.app", "https://new.ani.sidestore.io", "https://ani3.stikstore.app",
        "https://ani2.stikstore.app", "https://ani2.iloader.app"]
 NEWER_MAC = ["https://mac-ani.jkcoxson.com", "https://ani.jkcoxson.com"]
+# On the macOS library since December 2026, Android's before. On 2027-01-01 each
+# took an identity made through ani.iloader.app, as the same machine. All three
+# are the machine behind new.ani.sidestore.io, which answered most requests
+# "server busy" that day, so they come after jkcoxson's.
+SIDESTORE = ["https://ani.sidestore.io", "https://ani.sidestore.app", "https://ani.sidestore.zip"]
 WINDOWS = ["https://win.ani.sidestore.io"]
-SERVERS = MAC + NEWER_MAC + WINDOWS
+SERVERS = MAC + NEWER_MAC + SIDESTORE + WINDOWS
 
 AKD_USER_AGENT = "akd/1.0 CFNetwork/808.1.4"
 # "Mac OS X", not "macOS": since 2026-11-19 Apple answers a client info with
@@ -123,7 +128,8 @@ def turned_down(e):
 def same_kind(server):
     """The servers that take the identities `server` makes, itself first
     (alone when it's none of ours)."""
-    return [server] + [s for group in (MAC, NEWER_MAC, WINDOWS) if server in group for s in group if s != server]
+    return [server] + [s for group in (MAC + SIDESTORE, NEWER_MAC, WINDOWS) if server in group
+                       for s in group if s != server]
 
 
 def chosen():

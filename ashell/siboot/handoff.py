@@ -48,10 +48,14 @@ SIDESTORE_CLIENT_INFO = "<MacBookPro18,3> <Mac OS X;26.6;25F84> <com.apple.AuthK
 SIDESTORE_USER_AGENT = "AuthKit/1 (Macintosh; OS X 26.6) (com.apple.akd/1.0)"
 # Anisette hosts SideStore keeps when they're picked already: the ones on
 # Apple's macOS library (lillq's pool isn't any more: it's offline).
-KEPT_HOSTS = tuple(catalog.host_of(s) for s in anisette.MAC + anisette.NEWER_MAC)
+KEPT_HOSTS = tuple(catalog.host_of(s) for s in anisette.MAC + anisette.SIDESTORE + anisette.NEWER_MAC)
 # Found only in SideStore binaries whose account importer asks for a
 # password, which would re-ask on every launch for a plain file.
 PROMPTING_IMPORTER = b"acctFileChecksum"
+# Found only in SideStore binaries whose sign-in goes on to another anisette
+# server by itself (`SignInFailover`, in LiveContainer's nightlies since
+# 2026-12-29), and passes over those on Apple's Android library.
+SIGN_IN_FAILOVER = b"signInAnisetteClientInfo"
 # Madeira's Info.plist key naming the version of the sign-in it reads.
 MADEIRA_SIGNING_KEY = "MadeiraSigningAccountVersion"
 # Anisette servers Madeira is given at most.
@@ -195,15 +199,23 @@ def update_plist(afc, path, edit):
     write_checked(afc, path, plistlib.dumps(d, fmt=plistlib.FMT_XML))
 
 
-def sidestore_anisette(prefs, sign_in=None):
+def sidestore_anisette(prefs, sign_in=None, fails_over=False):
     """Sets SideStore's anisette the way its users get past Apple's -80046,
     -29004 and 503s; what changed, for the log. `sign_in`: the one it's given
-    the anisette identity of (`account_config`), if any."""
+    the anisette identity of (`account_config`), if any. `fails_over`: a build
+    with `SIGN_IN_FAILOVER`, which needs auto-rotation on: with it off it signs
+    in through the picked server alone, and stops when that one is busy. Older
+    builds rotate onto servers Apple refuses (-80046). None: not known which,
+    so auto-rotation is left as it is."""
     changes = []
     if prefs.get("useOnDeviceAnisette") is not False:
         prefs["useOnDeviceAnisette"] = False
         changes.append("on-device anisette off")
-    if prefs.get("disableAnisetteRotation") is not True:
+    if fails_over:
+        if prefs.get("disableAnisetteRotation") is True:
+            prefs["disableAnisetteRotation"] = False
+            changes.append("auto-rotation on")
+    elif fails_over is False and prefs.get("disableAnisetteRotation") is not True:
         prefs["disableAnisetteRotation"] = True
         changes.append("auto-rotation off")
     picked = prefs.get("menuAnisetteURL") if isinstance(prefs.get("menuAnisetteURL"), str) else ""
@@ -354,11 +366,13 @@ def hand_over(session, build, bundle_id, record, signed, sign_in=None):
             given = sign_in if sign_in is not None and not signed.executable_contains(PROMPTING_IMPORTER) else None
             if prefs:
                 changed = []
+                # Tools › Pairing signed nothing (`write_into`).
+                fails_over = signed.executable_contains(SIGN_IN_FAILOVER) if signed.executable else None
 
                 def edit(p):
                     p["isPairingReset"] = False
                     p["activePairingProtocol"] = protocol
-                    changed.extend(sidestore_anisette(p, given))
+                    changed.extend(sidestore_anisette(p, given, fails_over))
 
                 try:
                     update_plist(afc, prefs, edit)

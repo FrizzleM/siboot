@@ -829,7 +829,8 @@ class Servers(unittest.TestCase):
     def test_order(self):
         self.assertEqual([gsa.host_of(s) for s in anisette.SERVERS], [
             "ani.iloader.app", "new.ani.sidestore.io", "ani3.stikstore.app", "ani2.stikstore.app", "ani2.iloader.app",
-            "mac-ani.jkcoxson.com", "ani.jkcoxson.com", "win.ani.sidestore.io"])
+            "mac-ani.jkcoxson.com", "ani.jkcoxson.com", "ani.sidestore.io", "ani.sidestore.app", "ani.sidestore.zip",
+            "win.ani.sidestore.io"])
 
     def test_which_take_each_others_identities(self):
         # What Madeira is handed: the server the identity is from, then those that take it.
@@ -837,10 +838,14 @@ class Servers(unittest.TestCase):
                          ["https://ani3.stikstore.app", "https://ani.iloader.app"])
         self.assertEqual(anisette.same_kind("https://ani.jkcoxson.com"),
                          ["https://ani.jkcoxson.com", "https://mac-ani.jkcoxson.com"])
+        self.assertEqual(anisette.same_kind("https://ani.iloader.app")[-3:], anisette.SIDESTORE)
+        self.assertEqual(anisette.same_kind("https://ani.sidestore.io")[:2],
+                         ["https://ani.sidestore.io", "https://ani.iloader.app"])
         self.assertEqual(anisette.same_kind("https://ani.example"), ["https://ani.example"])
 
     def test_sidestore_keeps_a_mac_server_not_lillqs(self):
         for url, kept in (("https://ani.jkcoxson.com", True), ("https://ani2.stikstore.app/", True),
+                          ("https://ani.sidestore.zip", True), ("https://ani.846969.xyz", False),
                           ("https://anisette.lillq.me", False)):
             prefs = {"menuAnisetteURL": url}
             handoff.sidestore_anisette(prefs)

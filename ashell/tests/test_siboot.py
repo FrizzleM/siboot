@@ -472,7 +472,7 @@ class Handoff(unittest.TestCase):
         self.assertEqual((j["version"], j["certificateData"], j["certificatePassword"]), ("2.0", "AQID", "MACHINE-ID"))
         self.assertEqual(base64.b64decode(j["anisetteIdentifier"]), bytes([7] * 16))
         self.assertNotIn("password", j)
-        prefs = {"menuAnisetteURL": "https://ani.sidestore.io",
+        prefs = {"menuAnisetteURL": "https://ani.npeg.us",
                  "customAnisetteClientInfo": "<MacBookPro18,3> <macOS;26.6;25F84>"}
         self.assertEqual(len(handoff.sidestore_anisette(prefs)), 5)
         self.assertEqual(prefs["menuAnisetteURL"], handoff.SIDESTORE_SERVER)
@@ -496,7 +496,7 @@ class Handoff(unittest.TestCase):
                 given = sign_in()
                 given.anisette_serial = made_with
             signed = handoff.Signed({})
-            signed.executable_contains = lambda needle: asks
+            signed.executable_contains = lambda needle: asks and needle == handoff.PROMPTING_IMPORTER
             handoff.hand_over(None, catalog.SIDESTORE, bid, record(), signed, given)
             self.assertEqual("/Documents/Account.sideconf" in files, given is not None and not asks)
             return plistlib.loads(files["/Library/Preferences/%s.plist" % bid]).get(key)
@@ -521,6 +521,37 @@ class Handoff(unittest.TestCase):
             for made_with, asks in ((None, False), ("MADE", True), ("", True)):
                 self.assertEqual(after(saved=old, opened=opened, made_with=made_with, asks=asks),
                                  handoff.anisette.SERIAL)
+
+    def test_sidestore_keeps_auto_rotation_where_its_sign_in_fails_over(self):
+        off, src = "disableAnisetteRotation", os.path.join(scratch("rotation"), "s.ipa")
+
+        def after(saved, binary):
+            bid = "com.SideStore.SideStore.R"
+            self.containers.clear()
+            files = self.containers.setdefault((bid, False), {})
+            files["/Library/Preferences/%s.plist" % bid] = plistlib.dumps({} if saved is None else {off: saved})
+            make_ipa(src, [("Payload/S.app/SideStore", binary, 0o755)])
+            handoff.hand_over(None, catalog.SIDESTORE, bid, record(), handoff.Signed({}, src, "Payload/S.app/SideStore"))
+            return plistlib.loads(files["/Library/Preferences/%s.plist" % bid]).get(off)
+
+        fails_over = b"..acctFileChecksum..signInAnisetteClientInfo.."
+        # Turned off by an earlier siboot, it's on again.
+        self.assertEqual([after(s, fails_over) for s in (None, False, True)], [None, False, False])
+        # Older builds would rotate onto servers Apple refuses.
+        self.assertEqual([after(s, b"..acctFileChecksum..") for s in (None, False, True)], [True, True, True])
+        # Tools › Pairing can't tell the build, and leaves it as the install set it.
+        for saved in (None, False, True):
+            session, bid = type("Session", (), {"udid": ""})(), "com.SideStore.SideStore.R"
+            path = "/Library/Preferences/%s.plist" % bid
+            self.containers.clear()
+            files = self.containers.setdefault((bid, False), {})
+            files[path] = plistlib.dumps({} if saved is None else {off: saved})
+            handoff.write_into(session, next(t for t in handoff.TARGETS if t.name == "SideStore"), bid, record())
+            prefs = plistlib.loads(files[path])
+            self.assertEqual((prefs.get(off), prefs["menuAnisetteURL"]), (saved, handoff.SIDESTORE_SERVER))
+        prefs = {off: True}
+        self.assertIn("auto-rotation on", handoff.sidestore_anisette(prefs, fails_over=True))
+        self.assertEqual(handoff.sidestore_anisette(prefs, fails_over=True), [], "a second pass changes nothing")
 
     def test_madeira_gets_only_https_servers(self):
         d = handoff.madeira_signing(sign_in())
