@@ -2,6 +2,15 @@
 
 About › Release notes shows them, newest first.
 
+## 2.6.2 (January 2027)
+
+- **Sign-in gets past Apple's error -20970**, "Your account information was entered incorrectly". Since 1 January Apple
+  refuses the serial number siboot 2.6.1 signed in with, whatever the address. siboot now uses another, as iLoader
+  2.4.9 does. Apple may ask for a verification code again.
+- SideStore gets the new number too. If its own sign-in stops at -20970, install it again with siboot, or give it a
+  pairing file under Pairing.
+- If you typed `C02000000000` yourself in Settings › Anisette server › Client config, reset it there.
+
 ## 2.6.1 (December 2026)
 
 - **Sign-in gets past Apple's error -29004 in seconds.** Apple turns down most new anisette identities made without a

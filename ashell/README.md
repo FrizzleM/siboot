@@ -832,6 +832,11 @@ cd ashell && python3 -c "import sys; sys.path.insert(0, '.'); from siboot import
 
 ## What's been tested
 
+- **2.6.2** (January 2027): [sign-in](#signing-in-to-apple) gets past error
+  -20970 with another serial number, as iLoader 2.4.9 does. Run from a Mac with
+  an empty address, through ani.iloader.app: the old number got -20970, and the
+  new one was read, also where 2.6.1's identity was saved. A real account, an
+  iPhone, and SideStore's sign-in after an install are still to be tried.
 - **2.6.1** (December 2026): [sign-in](#signing-in-to-apple) gets past error
   -29004 with a serial number, as SideInstaller 2.7.3 does. Run from a Mac with
   made-up addresses, through five anisette servers: 25 of 25 sign-ins got to
