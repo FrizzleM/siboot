@@ -8,6 +8,7 @@ import struct
 import time
 import uuid
 
+from .tcp import TcpError
 from ..log import line as log
 
 LOCKDOWN = ("com.apple.mobile.lockdown.remote.trusted", "com.apple.mobile.lockdown.remote.untrusted")
@@ -18,6 +19,11 @@ MISAGENT = ("com.apple.misagent.shim.remote",)
 HEARTBEAT = ("com.apple.mobile.heartbeat.shim.remote",)
 AMFI = ("com.apple.amfi.lockdown.shim.remote",)
 CRASHES = ("com.apple.crashreportcopymobile.shim.remote",)
+
+
+class Dropped(Exception):
+    """The connection went after iOS was told to install, before its answer:
+    the install may still be running, and may well succeed."""
 
 
 class ServiceError(Exception):
@@ -259,13 +265,16 @@ def install(session, ipa, progress):
         afc.close()
     secs = max(time.monotonic() - started, 0.001)
     log("install: sent %d MB in %.1f s (%.1f MB/s)" % (size // 1000000, secs, size / 1e6 / secs))
+    answered, asked = False, False
     try:
         s = ServiceConn.open(session, INSTALL)
         try:
             s.send({"Command": "Install", "ClientOptions": {"PackageType": "Developer"}, "PackagePath": remote})
+            asked = True
             while True:
                 reply = s.recv(timeout=300)
                 if "Error" in reply:
+                    answered = True
                     raise ServiceError("install failed: %s %s" % (reply.get("Error") or "error",
                                                                    reply.get("ErrorDescription") or ""))
                 status = reply.get("Status") or ""
@@ -275,6 +284,10 @@ def install(session, ipa, progress):
                 progress(status, pct if isinstance(pct, int) else 0)
         finally:
             s.close()
+    except Exception as e:
+        if asked and not answered and isinstance(e, (TcpError, OSError)):
+            raise Dropped(str(e)) from e
+        raise
     finally:
         try:
             afc = Afc.open(session)
@@ -336,7 +349,7 @@ def installed_apps(session):
         s.send({"Command": "Browse", "ClientOptions": {"ApplicationType": "User", "ReturnAttributes": [
             "CFBundleIdentifier", "CFBundleDisplayName", "CFBundleName", "CFBundleExecutable",
             "CFBundleShortVersionString", "CFBundleVersion", "SignerIdentity", "ProfileValidated", "Path",
-            "Entitlements", "MadeiraSigningAccountVersion"]}})
+            "Entitlements", "MadeiraSigningAccountVersion", "SibootInstallID"]}})
         apps = []
         while True:
             reply = s.recv()

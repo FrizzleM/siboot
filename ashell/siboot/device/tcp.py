@@ -318,6 +318,11 @@ class Stack:
                     c.changed.notify_all()
                 elif _lt(c.rcv_nxt, seq):
                     c.ooo[seq] = bytes(payload)
+            elif seq != c.rcv_nxt:
+                # An empty segment that is not where we are: a keepalive probe
+                # (one byte back, as BSD sends it) or a FIN sent again. The
+                # peer waits for an ACK and gives the connection up without.
+                need_ack = True
             if flags & FIN and (seq + len(payload)) & 0xFFFFFFFF == c.rcv_nxt and not c.fin_received:
                 c.rcv_nxt = (c.rcv_nxt + 1) & 0xFFFFFFFF
                 c.fin_received = c.eof = True

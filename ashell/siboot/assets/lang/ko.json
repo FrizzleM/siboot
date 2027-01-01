@@ -465,6 +465,8 @@
 "iOS only allows this without a passcode (%@). Show it in Settings instead.": "iOS는 암호가 없을 때만 이를 허용합니다(%@). 대신 설정에 표시하세요.",
 "iOS only lets siboot connect to this iPhone through a loopback VPN. You set it up once.": "iOS에서는 siboot가 루프백 VPN을 통해서만 이 iPhone에 연결할 수 있습니다. 설정은 한 번만 하면 됩니다.",
 "iOS refused the app's signature (%@). Try again.": "iOS가 앱의 서명을 거부했습니다(%@). 다시 시도하세요.",
+"The connection to this iPhone dropped while installing, and siboot couldn't confirm the result. Check the Home Screen before trying again.": "설치 중에 이 iPhone과의 연결이 끊겨 siboot가 결과를 확인하지 못했습니다. 다시 시도하기 전에 홈 화면을 확인하세요.",
+"iOS has banned this signing profile on this iPhone (0xe8008024). Trying again won't help: sign in with a different Apple ID.": "iOS가 이 iPhone에서 이 서명 프로파일을 차단했습니다(0xe8008024). 다시 시도해도 소용없습니다. 다른 Apple ID로 로그인하세요.",
 "iOS runs one VPN at a time, so turning on Loopback turns off any other.": "iOS는 한 번에 VPN을 하나만 실행하므로, Loopback을 켜면 다른 VPN은 꺼집니다.",
 "iOS stopped %@ for %@ s meanwhile.": "그동안 iOS가 %@을(를) %@초 동안 멈췄습니다.",
 "iOS stopped %@ for %@ while you were away, so Settings couldn't find siboot. Keep the Picture in Picture open, then open Developer Mode again.": "자리를 비운 동안 iOS가 %@을(를) %@ 동안 멈춰서 설정이 siboot를 찾지 못했습니다. 화면 속 화면을 열어 둔 채 개발자 모드를 다시 여세요.",

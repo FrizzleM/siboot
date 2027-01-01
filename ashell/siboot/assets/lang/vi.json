@@ -465,6 +465,8 @@
 "iOS only allows this without a passcode (%@). Show it in Settings instead.": "iOS chỉ cho phép khi không có mật mã (%@). Thay vào đó, hãy cho hiện trong Cài đặt.",
 "iOS only lets siboot connect to this iPhone through a loopback VPN. You set it up once.": "iOS chỉ cho siboot kết nối với iPhone này qua một VPN loopback. Bạn chỉ cần thiết lập một lần.",
 "iOS refused the app's signature (%@). Try again.": "iOS đã từ chối chữ ký của ứng dụng (%@). Hãy thử lại.",
+"The connection to this iPhone dropped while installing, and siboot couldn't confirm the result. Check the Home Screen before trying again.": "Kết nối với iPhone này bị ngắt trong khi cài đặt và siboot không thể xác nhận kết quả. Hãy kiểm tra Màn hình chính trước khi thử lại.",
+"iOS has banned this signing profile on this iPhone (0xe8008024). Trying again won't help: sign in with a different Apple ID.": "iOS đã cấm hồ sơ ký này trên iPhone này (0xe8008024). Thử lại sẽ không có tác dụng: hãy đăng nhập bằng Apple ID khác.",
 "iOS runs one VPN at a time, so turning on Loopback turns off any other.": "iOS chỉ chạy một VPN tại một thời điểm, nên bật Loopback sẽ tắt mọi VPN khác.",
 "iOS stopped %@ for %@ s meanwhile.": "Trong lúc đó iOS đã dừng %@ trong %@ giây.",
 "iOS stopped %@ for %@ while you were away, so Settings couldn't find siboot. Keep the Picture in Picture open, then open Developer Mode again.": "iOS đã dừng %@ trong %@ khi bạn rời đi, nên Cài đặt không tìm thấy siboot. Hãy giữ Hình trong hình mở, rồi mở lại Chế độ nhà phát triển.",

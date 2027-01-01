@@ -465,6 +465,8 @@
 "iOS only allows this without a passcode (%@). Show it in Settings instead.": "iOS buna yalnızca parola yoksa izin verir (%@). Bunun yerine Ayarlar'da göster.",
 "iOS only lets siboot connect to this iPhone through a loopback VPN. You set it up once.": "iOS, siboot'un bu iPhone'a yalnızca bir geri döngü VPN'i üzerinden bağlanmasına izin verir. Bunu bir kez kurarsın.",
 "iOS refused the app's signature (%@). Try again.": "iOS uygulamanın imzasını reddetti (%@). Yeniden dene.",
+"The connection to this iPhone dropped while installing, and siboot couldn't confirm the result. Check the Home Screen before trying again.": "Yükleme sırasında bu iPhone ile bağlantı koptu ve siboot sonucu doğrulayamadı. Yeniden denemeden önce Ana Ekranı kontrol edin.",
+"iOS has banned this signing profile on this iPhone (0xe8008024). Trying again won't help: sign in with a different Apple ID.": "iOS bu imzalama profilini bu iPhone'da yasakladı (0xe8008024). Yeniden denemek işe yaramaz: başka bir Apple ID ile giriş yapın.",
 "iOS runs one VPN at a time, so turning on Loopback turns off any other.": "iOS aynı anda tek VPN çalıştırır, bu yüzden Loopback'i açmak diğer VPN'leri kapatır.",
 "iOS stopped %@ for %@ s meanwhile.": "Bu sırada iOS %@ uygulamasını %@ sn durdurdu.",
 "iOS stopped %@ for %@ while you were away, so Settings couldn't find siboot. Keep the Picture in Picture open, then open Developer Mode again.": "Sen yokken iOS %@ uygulamasını %@ durdurdu, bu yüzden Ayarlar siboot'u bulamadı. Resim İçinde Resim'i açık tut, sonra Geliştirici Modu'nu yeniden aç.",
